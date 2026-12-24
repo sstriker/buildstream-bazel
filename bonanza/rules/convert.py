@@ -145,9 +145,9 @@ def add_to(lines, begin, end, attribute, labels):
     """Extends an attribute, that a list of strings is the value of."""
     entries = "".join('        "%s",\n' % label for label in labels)
     for i in range(begin, end):
-        single = re.fullmatch(r"    %s = \[(.+)\],\n" % attribute, lines[i])
+        single = re.fullmatch(r"    %s = \[(.+)\],(  #.*)?\n" % attribute, lines[i])
         if single:
-            lines[i] = "    %s = [\n        %s,\n%s    ],\n" % (attribute, single[1], entries)
+            lines[i] = "    %s = [\n        %s,\n%s    ],%s\n" % (attribute, single[1], entries, single[2] or "")
             return
         if lines[i] == "    %s = [\n" % attribute:
             lines[i] += entries
@@ -190,22 +190,47 @@ def use_cmake(lines):
         add_to(lines, begin, end, "srcs", ["@converter_tools//:cmake_modules"])
 
 
+WELL_KNOWN_PROTOS = (
+    "any", "api", "descriptor", "duration", "empty", "field_mask", "source_context", "struct",
+    "timestamp", "type", "wrappers",
+)
+
+
 def use_protobuf(lines):
-    """Has protoc import the .proto files that come with it, and not those of an installed one."""
+    """Has protoc import the .proto files of @protobuf, and not those of an installed one."""
     begin = 0
     for i, line in enumerate(lines):
         if line == "genrule(\n":
             begin = i
         if not line.startswith("    cmd = "):
             continue
-        for include in re.findall(r"-I (/[^ $\"]+)(?= )", line):
+        for include in re.findall(r'-I (/[^ $\\"]+)(?= )', line):
             if not os.path.exists(include + "/google/protobuf/any.proto"):
                 continue
-            protos = "@protobuf//:well_known_type_protos"
+            labels = ["@protobuf//src/google/protobuf:%s.proto" % name for name in WELL_KNOWN_PROTOS]
             lines[i] = lines[i].replace(
-                "-I %s " % include, "-I $$(set -- $(execpaths %s); echo $${1%%/google/protobuf/*}) " % protos)
+                "-I %s " % include, "-I $$(p=$(execpath %s); echo $${p%%/google/protobuf/*}) " % labels[0])
             end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
-            add_to(lines, begin, end, "srcs", [protos])
+            add_to(lines, begin, end, "srcs", labels)
+
+
+def prefer_headers(lines):
+    """Finds headers in some directories before those of other projects."""
+    copts = []
+    for directory in options["quote_includes"]:
+        copts += ["-iquote", "%s%s/%s" % (options["external_root"], package, directory)]
+    for i, line in enumerate(lines):
+        if copts and line in ("cc_binary(\n", "cc_library(\n", "cc_test(\n"):
+            end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
+            add_to(lines, i, end, "copts", copts)
+
+
+def replace_labels(lines):
+    """Uses other targets than those of the imports manifest."""
+    for old, new in options["replace_labels"].items():
+        # Those of all targets in a package if it ends with a colon.
+        label = re.compile(re.escape(old) + ("" if old.endswith(":") else r"(?![\w/.:+-])"))
+        lines[:] = [label.sub(lambda _: new, line) for line in lines]
 
 
 # Commands of genrules refer to some sources by their path in the main
@@ -240,6 +265,8 @@ for directory, _, files in os.walk(root):
         use_cmake(lines)
         use_protobuf(lines)
         use_rootfs(lines)
+        replace_labels(lines)
+        prefer_headers(lines)
         if umbrellas:
             lines = through_umbrella(lines)
         with open(path, "w", encoding="utf-8") as f:

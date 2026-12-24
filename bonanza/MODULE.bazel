@@ -265,30 +265,30 @@ corpus.project(
         "--dump-vars=true",
     ],
     extra_archives = {
+        "elements/grpc/third_party/cel-spec": [
+            "https://github.com/google/cel-spec/archive/refs/tags/v0.25.1.tar.gz",
+            "13583c5a312861648449845b709722676a3c9b43396b6b8e9cbe4538feb74ad2",
+            "cel-spec-0.25.1",
+        ],
         "elements/grpc/third_party/envoy-api": [
-            "https://github.com/envoyproxy/data-plane-api/archive/f8b75d1efa92bbf534596a013d9ca5873f79dd30.tar.gz",
-            "e525a6fb6e6ed3eef1eec6bef3da9b5708e471f0f9335a7604df14a4b386231e",
-            "data-plane-api-f8b75d1efa92bbf534596a013d9ca5873f79dd30",
+            "https://github.com/envoyproxy/data-plane-api/archive/6ef568cf4a67362849911d1d2a546fd9f35db2ff.tar.gz",
+            "ed5e6c319f8ebcdf24a9491f866a599bb9a3c193b859a94ad13bd31f85b46855",
+            "data-plane-api-6ef568cf4a67362849911d1d2a546fd9f35db2ff",
         ],
         "elements/grpc/third_party/googleapis": [
-            "https://github.com/googleapis/googleapis/archive/fe8ba054ad4f7eca946c2d14a63c3f07c0b586a0.tar.gz",
-            "0513f0f40af63bd05dc789cacc334ab6cec27cc89db596557cb2dfe8919463e4",
-            "googleapis-fe8ba054ad4f7eca946c2d14a63c3f07c0b586a0",
-        ],
-        "elements/grpc/third_party/opencensus-proto/src": [
-            "https://github.com/census-instrumentation/opencensus-proto/archive/v0.3.0.tar.gz",
-            "b7e13f0b4259e80c3070b583c2f39e53153085a6918718b1c710caf7037572b0",
-            "opencensus-proto-0.3.0/src",
+            "https://github.com/googleapis/googleapis/archive/2193a2bfcecb92b92aad7a4d81baa428cafd7dfd.tar.gz",
+            "3de3a199400eea7a766091aeb96c4b84c86266ad1f933f9933bbb7c359e727fe",
+            "googleapis-2193a2bfcecb92b92aad7a4d81baa428cafd7dfd",
         ],
         "elements/grpc/third_party/protoc-gen-validate": [
-            "https://github.com/bufbuild/protoc-gen-validate/archive/refs/tags/v1.0.4.tar.gz",
-            "92e29c2150675ce954c965bcaa559ca944704b75711533cfe03ce541dcf5a1dd",
-            "protoc-gen-validate-1.0.4",
+            "https://github.com/bufbuild/protoc-gen-validate/archive/refs/tags/v1.2.1.tar.gz",
+            "e4718352754df1393b8792b631338aa8562f390e8160783e365454bc11d96328",
+            "protoc-gen-validate-1.2.1",
         ],
         "elements/grpc/third_party/xds": [
-            "https://github.com/cncf/xds/archive/3a472e524827f72d1ad621c4983dd5af54c46776.tar.gz",
-            "dc305e20c9fa80822322271b50aa2ffa917bf4fd3973bcec52bfc28dc32c5927",
-            "xds-3a472e524827f72d1ad621c4983dd5af54c46776",
+            "https://github.com/cncf/xds/archive/ee656c7534f5d7dc23d44dd611689568f72017a6.tar.gz",
+            "49535f3c3370004309da50194c09bbfc528d4702424dd46e7d56a278a3dfc15d",
+            "xds-ee656c7534f5d7dc23d44dd611689568f72017a6",
         ],
     },
     imports_manifest = "@buildstream_bazel//:scripts/build-lens/grpc-imports.json",
@@ -297,9 +297,19 @@ corpus.project(
         "protobuf": "/tmp/protobuf-install",
         "re2": "/tmp/re2-install",
     },
-    sha256 = "86f0f28b75b1562c82b7fc5d436b4f5f5da6cb8d67f59e9fec5f8aa1fe924037",
-    strip_prefix = "grpc-1.68.0",
-    url = "https://github.com/grpc/grpc/archive/refs/tags/v1.68.0.tar.gz",
+    # The converted protobuf offers its own version of these.
+    quote_includes = ["third_party/upb"],
+    # Bonanza cannot build the C++ code of proto_library() targets yet, that the
+    # module in the registry depends on.
+    replace_labels = {
+        "@protobuf": "@corpus_protobuf//elements/protobuf:libprotobuf",
+        "@protobuf//:protoc": "@corpus_protobuf//elements/protobuf:protoc",
+        "@protobuf//:protoc_lib": "@corpus_protobuf//elements/protobuf:libprotoc",
+        "@protobuf//src/google/protobuf:": "@corpus_protobuf//elements/protobuf/src:google/protobuf/",
+    },
+    sha256 = "38f58596277fa632064cc0719b9ece4381c8c77461cb51e9b66ca149574b7865",
+    strip_prefix = "grpc-1.80.0",
+    url = "https://github.com/grpc/grpc/archive/refs/tags/v1.80.0.tar.gz",
 )
 corpus.project(
     name = "libevent",

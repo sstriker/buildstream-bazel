@@ -27,6 +27,8 @@ _project = tag_class(attrs = _ARCHIVE_ATTRS | {
     "imports_manifest": attr.label(),
     "install_export": attr.bool(default = True),
     "prune_subdirs": attr.string_list(),
+    "quote_includes": attr.string_list(),
+    "replace_labels": attr.string_dict(),
     "source_subdir": attr.string(),
     "split_packages": attr.bool(default = True),
 })
@@ -65,6 +67,8 @@ def _corpus_impl(module_ctx):
                 install_export = tag.install_export,
                 prefixes = _prefixes(tag),
                 prune_subdirs = tag.prune_subdirs,
+                quote_includes = tag.quote_includes,
+                replace_labels = tag.replace_labels,
                 sha256 = tag.sha256,
                 source_subdir = tag.source_subdir,
                 split_packages = tag.split_packages,

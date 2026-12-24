@@ -31,6 +31,8 @@ def _cmake_project_impl(rctx):
         "external_root": "external/{}/".format(rctx.name),
         "install_export": rctx.attr.install_export,
         "prune_subdirs": rctx.attr.prune_subdirs,
+        "quote_includes": rctx.attr.quote_includes,
+        "replace_labels": rctx.attr.replace_labels,
         "source_subdir": rctx.attr.source_subdir,
         "split_packages": rctx.attr.split_packages,
     }
@@ -54,6 +56,12 @@ cmake_project = repository_rule(
         "install_export": attr.bool(default = True, doc = "Convert install(EXPORT)."),
         "prune_subdirs": attr.string_list(
             doc = "<CMakeLists.txt>:<subdir> pairs of add_subdirectory() calls to leave out.",
+        ),
+        "quote_includes": attr.string_list(
+            doc = "Directories to search for quoted headers before any others, such as of vendored libraries.",
+        ),
+        "replace_labels": attr.string_dict(
+            doc = "Labels in BUILD files to replace, such as with targets of other converted projects.",
         ),
         "sha256": attr.string(mandatory = True),
         "source_subdir": attr.string(doc = "Directory that has the top-level CMakeLists.txt."),
