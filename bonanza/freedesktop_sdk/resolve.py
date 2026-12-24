@@ -33,22 +33,38 @@ PARALLEL_JOBS = {
 }
 JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
 
-# Changes to commands that fail on the file system of Bonanza's workers.
+# Workers don't store modification times. Files that the kernel evicts from its
+# cache get the time that build_element.py gives to sources. If other files are
+# newer, make and Cargo build them again. This makes all files equally old.
+RESET_TIMES = "find /buildstream-build ! -type l -exec touch -d @946684800 {} +\n"
+
+# Changes to commands that fail on Bonanza's workers, as regular expressions.
+# Bonanza doesn't provide the logs of actions that it stops after an hour, so stop
+# those that may take that long before it does.
 COMMAND_CHANGES = {
     # Files of dependencies can't be made writable. This is meant for new ones.
-    "components/ca-certificates.bst": (
-        "chmod -R u+w /etc/pki/ca-trust/extracted",
-        "chmod -R u+w /etc/pki/ca-trust/extracted || true",
-    ),
+    "components/ca-certificates.bst": [
+        (r"(chmod -R u\+w /etc/pki/ca-trust/extracted)$", r"\1 || true"),
+    ],
     # Symlinks that have the same target also have the same inode number, for which
     # File::Find gives up. Installing them copies the files that they refer to.
-    "components/po4a.bst": (
-        "perl Build.PL",
-        "for f in share/bash-completion/completions/*; do\n"
-        "  [ ! -L \"$f\" ] || cp --remove-destination \"$(readlink -f \"$f\")\" \"$f\"\n"
-        "done\n"
-        "perl Build.PL",
-    ),
+    "components/po4a.bst": [
+        (r"^perl Build\.PL", """for f in share/bash-completion/completions/*; do
+  [ ! -L "$f" ] || cp --remove-destination "$(readlink -f "$f")" "$f"
+done
+perl Build.PL"""),
+    ],
+    "components/rust.bst": [
+        (r"^python3 x\.py build", "timeout 3000 python3 x.py build"),
+        (r"^(DESTDIR=\S+) python3 x\.py -j1 install",
+         RESET_TIMES + r"\1 timeout 900 python3 x.py -j${MAXJOBS} install"),
+    ],
+    # It generates new configure scripts.
+    "cross-compilers/gcc-i686.bst": [
+        (r"^(if .*\n  mkdir bst_build_dir\n)", RESET_TIMES + r"\1"),
+        (r"^make $", "timeout 2700 make"),
+        (r"^(if .*\n  cd bst_build_dir\nfi\nmake -j1 )", RESET_TIMES + r"\1"),
+    ],
 }
 
 
@@ -164,12 +180,15 @@ def environment(element):
 
 def change_commands(name, result):
     """Applies COMMAND_CHANGES to an element."""
-    old, new = COMMAND_CHANGES[name]
     lists = [result["public"]["integration-commands"], result.get("commands", [])]
-    if not any(old in command for commands in lists for command in commands):
-        sys.exit("%s no longer has this command: %s" % (name, old))
-    for commands in lists:
-        commands[:] = [command.replace(old, new) for command in commands]
+    for old, new in COMMAND_CHANGES[name]:
+        changes = 0
+        for commands in lists:
+            for i, command in enumerate(commands):
+                commands[i], count = re.subn(old, new, command, flags=re.MULTILINE)
+                changes += count
+        if changes != 1:
+            sys.exit("%s has %d commands that match %s" % (name, changes, old))
 
 
 def resolve_element(element):
