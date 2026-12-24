@@ -20,7 +20,9 @@ rules in [`../rules`](../rules) are what convert CMake projects to BUILD files.
    after this.
 2. `repositories.bzl` declares a repository that has the sources of an element,
    for each element that has any. [`fetch.py`](../sources/fetch.py) downloads
-   them. The mirrors of freedesktop-sdk are tried first, then upstream.
+   them. The mirrors of freedesktop-sdk are tried first, then upstream. It is
+   the other way around for crates and Go modules, as GitLab limits the number
+   of requests.
 3. `element.bzl` runs `build_element.py`, which does what BuildStream would do
    to build the element: stage dependencies, run integration commands, stage
    sources, run commands, and collect the result.

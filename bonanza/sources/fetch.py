@@ -23,16 +23,12 @@ def log(message):
 
 def attempt(urls, function):
     """Tries mirrors in order, and all of them again if the network is flaky."""
-    for delay in (5, 15, 30, 60, 120, 240, None):
+    # GitLab tells to wait for an hour once it gets too many requests. Don't: the
+    # other servers may respond before that.
+    for delay in (5, 15, 30, 60, 60, 60, 120, 120, 240, 240, 600, None):
         for url in urls:
             try:
                 return function(url)
-            except urllib.error.HTTPError as e:
-                log("%s: %s" % (url, e))
-                # Servers that receive too many requests may tell how long to wait.
-                after = e.headers.get("Retry-After", "")
-                if e.code == 429 and delay and after.isdigit():
-                    delay = max(delay, min(int(after), 600))
             except (OSError, ValueError, subprocess.CalledProcessError) as e:
                 log("%s: %s" % (url, e))
         if delay:
@@ -109,7 +105,12 @@ def fetch(source, output):
     elif source.get("kind") == "docker":
         docker(source, output)
     elif "files" in source:
-        with concurrent.futures.ThreadPoolExecutor(4) as executor:
+        # Crates and Go modules: thousands of small files. The mirrors of
+        # freedesktop-sdk are on GitLab, which refuses that many requests. The
+        # registries are meant for it.
+        for file in source["files"]:
+            file["urls"].reverse()
+        with concurrent.futures.ThreadPoolExecutor(16) as executor:
             for _ in executor.map(
                     fetch, source["files"], ["%s/%d" % (output, i) for i in range(len(source["files"]))]):
                 pass

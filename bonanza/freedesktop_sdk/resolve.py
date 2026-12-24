@@ -83,8 +83,12 @@ def resolve_source(source):
         result["files"] = [{
             "module": m["module"],
             "version": m["version"],
-            "urls": urls(source, "%s/%s/@v/%s.zip" % (
-                source.proxy_url.rstrip("/"), escape_go(m["module"]), escape_go(m["version"]))),
+            "urls": [
+                # An alias may already end with a slash.
+                re.sub("(?<!:)//+", "/", url)
+                for url in urls(source, "%s/%s/@v/%s.zip" % (
+                    source.proxy_url.rstrip("/"), escape_go(m["module"]), escape_go(m["version"])))
+            ],
             "sha256": m["sha256sum"],
         } for m in source.ref]
     elif kind in ("tar", "zip", "remote"):
