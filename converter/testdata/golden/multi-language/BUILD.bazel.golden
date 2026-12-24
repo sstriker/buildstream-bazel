@@ -27,6 +27,7 @@ cc_library(
     includes = ["include"],  # keep
     linkstatic = True,  # keep
     visibility = ["//visibility:private"],
+    alwayslink = True,  # keep
 )
 
 cc_library(
@@ -41,6 +42,7 @@ cc_library(
     includes = ["include"],  # keep
     linkstatic = True,  # keep
     visibility = ["//visibility:private"],
+    alwayslink = True,  # keep
 )
 
 pkg_files(

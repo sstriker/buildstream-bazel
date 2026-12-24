@@ -3044,7 +3044,7 @@ func emitToIRDiagnostics(pkg *ir.Package, r *fileapi.Reply, g *ninja.Graph, opts
 	// to break a symbol cycle Bazel's single-position link can't. Set
 	// alwayslink on the in-codebase cc_library directly; surface a todo for
 	// a prebuilt whose wrapper the harvester didn't already flag AlwaysLink.
-	detectCyclicStaticArchives(r, pkg, opts.Imports, opts.HostPrefixDir, opts.Todos)
+	detectCyclicStaticArchives(r, pkg, cc.SubParent, opts.Imports, opts.HostPrefixDir, opts.Todos)
 
 	// Lens-3 coverage audit: dependency-coverage over the final
 	// package. Runs after every target (codemodel-derived + trace-
@@ -6534,6 +6534,7 @@ func splitCompileGroups(t *fileapi.Target, irt *ir.Target, cc *codegenContext, c
 
 	// Cross-language linkage: see wireCrossLanguageSubDeps.
 	wireCrossLanguageSubDeps(cc, subStart, langByName)
+	linkSplitSubsWhole(cc, subStart)
 
 	if len(subDeps) == 0 {
 		// Nothing actually split (e.g. all CGs ended up
@@ -6575,6 +6576,27 @@ func wireCrossLanguageSubDeps(cc *codegenContext, subStart int, langByName map[s
 		switch langByName[cc.Subs[i].Name] {
 		case "C", "CXX", "OBJC", "OBJCXX":
 			cc.Subs[i].Deps = appendUnique(cc.Subs[i].Deps, otherLangSubs...)
+		}
+	}
+}
+
+// linkSplitSubsWhole makes the split subs (those added from subStart on in
+// cc.Subs) alwayslink if there are several. CMake puts all objects in
+// one archive, where they can use each other in any way. A linker goes through
+// the archives of the subs once, only taking what is known to be needed by then
+// (LLVMSupport's Regex.cpp needs regcomp.c, which Bazel links earlier). Ordering
+// them by having them depend on each other would share their defines as well.
+func linkSplitSubsWhole(cc *codegenContext, subStart int) {
+	subs := cc.Subs[subStart:]
+	libraries := 0
+	for _, sub := range subs {
+		if sub.Kind == ir.KindCCLibrary {
+			libraries++
+		}
+	}
+	for i := range subs {
+		if libraries > 1 && subs[i].Kind == ir.KindCCLibrary {
+			subs[i].Alwayslink = true
 		}
 	}
 }

@@ -29,7 +29,11 @@ import (
 // cc_import the harvester's wrappergen owns, upstream of the converter) it
 // can't reach the wrapper — it emits an actionable todo naming the SCC + the
 // remedy. Over-detection is safe: alwayslink only ever links more objects.
-func detectCyclicStaticArchives(r *fileapi.Reply, pkg *ir.Package, imports *manifest.Resolver, hostPrefix string, tc *todos.Collector) {
+//
+// A library with several compile groups is a wrapper without objects of its
+// own. subParent maps the libraries that do have them to it, which get the
+// attribute as well.
+func detectCyclicStaticArchives(r *fileapi.Reply, pkg *ir.Package, subParent map[string]string, imports *manifest.Resolver, hostPrefix string, tc *todos.Collector) {
 	if r == nil || pkg == nil {
 		return
 	}
@@ -78,6 +82,11 @@ func detectCyclicStaticArchives(r *fileapi.Reply, pkg *ir.Package, imports *mani
 				// evidence missed, visible only in this consumer's codemodel.
 				prebuilt[ex.CMakeTarget] = base
 			}
+		}
+	}
+	for sub, parent := range subParent {
+		if irt := byName[sub]; irt != nil && irt.Kind == ir.KindCCLibrary && inCodebase[parent] {
+			irt.Alwayslink = true
 		}
 	}
 	emitCyclicArchiveTodos(tc, inCodebase, prebuilt)

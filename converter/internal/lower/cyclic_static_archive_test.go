@@ -15,8 +15,10 @@ import (
 // plus an informational todo so the auto-applied change is traceable.
 func TestDetectCyclicStaticArchives_InCodebaseAlwayslink(t *testing.T) {
 	pkg := &ir.Package{Targets: []ir.Target{
-		{Name: "foo", Kind: ir.KindCCLibrary},
+		{Name: "foo", Kind: ir.KindCCLibrary, Deps: []string{":foo_c"}},
 		{Name: "app", Kind: ir.KindCCBinary},
+		{Name: "foo_c", Kind: ir.KindCCLibrary, Srcs: []string{"foo.c"}},
+		{Name: "bar_c", Kind: ir.KindCCLibrary, Srcs: []string{"bar.c"}},
 	}}
 	r := &fileapi.Reply{Targets: map[string]fileapi.Target{
 		"foo::@": {Name: "foo", Type: "STATIC_LIBRARY", NameOnDisk: "libfoo.a"},
@@ -28,7 +30,7 @@ func TestDetectCyclicStaticArchives_InCodebaseAlwayslink(t *testing.T) {
 		}},
 	}}
 	tc := todos.New()
-	detectCyclicStaticArchives(r, pkg, nil, "", tc)
+	detectCyclicStaticArchives(r, pkg, map[string]string{"foo_c": "foo", "bar_c": "bar"}, nil, "", tc)
 
 	var foo *ir.Target
 	for i := range pkg.Targets {
@@ -38,6 +40,11 @@ func TestDetectCyclicStaticArchives_InCodebaseAlwayslink(t *testing.T) {
 	}
 	if foo == nil || !foo.Alwayslink {
 		t.Fatalf("in-codebase repeated archive must set Alwayslink: %+v", foo)
+	}
+	for _, sub := range pkg.Targets[2:] {
+		if want := sub.Name == "foo_c"; sub.Alwayslink != want {
+			t.Errorf("%s: Alwayslink = %v, want %v", sub.Name, sub.Alwayslink, want)
+		}
 	}
 	got := tc.Report(todos.Preamble{}, "").Todos
 	if len(got) != 1 || got[0].Kind != "cyclic-static-archive" || got[0].Disposition != todos.Informational {
@@ -73,7 +80,7 @@ func TestDetectCyclicStaticArchives_PrebuiltTodo(t *testing.T) {
 		}},
 	}}
 	tc := todos.New()
-	detectCyclicStaticArchives(r, pkg, res, "", tc)
+	detectCyclicStaticArchives(r, pkg, nil, res, "", tc)
 	got := tc.Report(todos.Preamble{}, "").Todos
 	if len(got) != 1 {
 		t.Fatalf("want 1 todo (only the un-flagged prebuilt), got %d: %+v", len(got), got)
