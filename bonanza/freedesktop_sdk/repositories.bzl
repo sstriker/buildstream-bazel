@@ -41,7 +41,7 @@ element_sources = repository_rule(
     implementation = _element_sources_impl,
     attrs = {
         "sources": attr.string(mandatory = True, doc = "The sources, in the format of resolve.py."),
-        "_fetch": attr.label(default = "//:fetch.py"),
+        "_fetch": attr.label(default = "@bonanza_sources//:fetch.py"),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

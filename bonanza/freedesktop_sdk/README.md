@@ -19,8 +19,8 @@ rules in [`../rules`](../rules) are what convert CMake projects to BUILD files.
    expanded, sources, and the layout of the sandbox. BuildStream is not needed
    after this.
 2. `repositories.bzl` declares a repository that has the sources of an element,
-   for each element that has any. `fetch.py` downloads them. The mirrors of
-   freedesktop-sdk are tried first, then upstream.
+   for each element that has any. [`fetch.py`](../sources/fetch.py) downloads
+   them. The mirrors of freedesktop-sdk are tried first, then upstream.
 3. `element.bzl` runs `build_element.py`, which does what BuildStream would do
    to build the element: stage dependencies, run integration commands, stage
    sources, run commands, and collect the result.

@@ -3,11 +3,17 @@
 module(name = "bonanza_freedesktop_sdk")
 
 bazel_dep(name = "bonanza_rootfs")
+bazel_dep(name = "bonanza_sources")
 bazel_dep(name = "platforms", version = "1.1.0")
 
 local_path_override(
     module_name = "bonanza_rootfs",
     path = "../rootfs",
+)
+
+local_path_override(
+    module_name = "bonanza_sources",
+    path = "../sources",
 )
 
 register_execution_platforms("//:worker")

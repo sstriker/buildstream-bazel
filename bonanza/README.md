@@ -13,6 +13,7 @@ freedesktop-sdk.
 
 - `rootfs` has a rootfs with a toolchain, assembled from a snapshot of Ubuntu's
   archive. Workers do not need to provide any programs but a shell.
+- `sources` downloads the sources of elements of freedesktop-sdk.
 - `rules` has the rules. `corpus.project()` declares a repository whose contents
   are the converted project. `corpus.install()` builds a project with CMake
   itself, for `find_package()` of other projects to find it during conversion.

@@ -1,0 +1,7 @@
+"""Downloads the sources of BuildStream elements.
+
+Repositories depend on all files of the modules whose scripts they run. This is
+separate, so that other changes do not cause all sources to be downloaded again.
+"""
+
+module(name = "bonanza_sources")
