@@ -44,10 +44,23 @@ _TOOLS = {
     "strip": "x86_64-linux-gnu-strip",
 }
 
+_COMPILERS = ["cpp", "gcc", "gfortran"]
+
 _WRAPPER = """#!/bin/sh
 root=${{0%/*}}/../root
 export LD_LIBRARY_PATH="${{0%/*}}/../hostlibs"
-exec "$root/usr/bin/{tool}"{flags} "$@"
+{prepare}exec "$root/usr/bin/{tool}"{flags} "$@"
+"""
+
+# Headers of the packages in the rootfs: GCC replaces "=" by the sysroot.
+_COMPILER_PREPARE = """\
+for arg; do
+    shift
+    case $arg in
+    -isystem/usr/*) arg="-isystem=${arg#-isystem}" ;;
+    esac
+    set -- "$@" "$arg"
+done
 """
 
 # -B lets GCC find the wrappers of as and ld.
@@ -64,7 +77,7 @@ exports_files(["enter.sh", "proot"])
 # Everything that is needed to run commands inside of the rootfs.
 filegroup(
     name = "rootfs",
-    srcs = ["enter.sh", "proot", "root"],
+    srcs = ["enter.sh", "proot", "proot.bin", "proot.py", "root"],
 )
 
 # What compile and link actions need. Like above, name directories instead of
@@ -133,15 +146,18 @@ def _ubuntu_rootfs_impl(rctx):
     )
     if result.return_code != 0:
         fail("Failed to assemble rootfs: " + result.stderr)
-    rctx.download(url = _PROOT_URL, output = "proot", sha256 = _PROOT_SHA256, executable = True)
+    rctx.download(url = _PROOT_URL, output = "proot.bin", sha256 = _PROOT_SHA256, executable = True)
     rctx.file("enter.sh", rctx.read(rctx.attr._enter), executable = True)
+    rctx.file("proot", rctx.read(rctx.attr._proot_sh), executable = True)
+    rctx.file("proot.py", rctx.read(rctx.attr._proot_py))
 
     for name, tool in _TOOLS.items():
         rctx.file(
             "bin/" + name,
             _WRAPPER.format(
                 tool = tool,
-                flags = _COMPILER_FLAGS if name in ("gcc", "gfortran", "cpp") else "",
+                flags = _COMPILER_FLAGS if name in _COMPILERS else "",
+                prepare = _COMPILER_PREPARE if name in _COMPILERS else "",
             ),
             executable = True,
         )
@@ -167,5 +183,7 @@ ubuntu_rootfs = repository_rule(
         "lock": attr.label(mandatory = True, doc = "Lockfile written by lock_rootfs.py."),
         "_enter": attr.label(default = "//:enter.sh"),
         "_make_rootfs": attr.label(default = "//:make_rootfs.py"),
+        "_proot_py": attr.label(default = "//:proot.py"),
+        "_proot_sh": attr.label(default = "//:proot.sh"),
     },
 )

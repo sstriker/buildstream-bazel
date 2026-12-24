@@ -4968,7 +4968,9 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 			//     supplies the same headers via its
 			//     default search path, and emitting them
 			//     as Bazel `includes` would leak host
-			//     state into the BUILD.
+			//     state into the BUILD. Directories of host
+			//     packages below it, which it doesn't search, do
+			//     need a copt: see isHostPackageInclude.
 			//   - A user-specified out-of-tree absolute
 			//     path with no hostPrefix relationship
 			//     (e.g. `/opt/vendor/include` hardcoded in
@@ -4982,32 +4984,7 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 			//     propagation. A separate audit tag for
 			//     the hardcode case can land if a real
 			//     downstream surfaces the need.
-			// find_package whole-include-tree umbrella: a
-			// find_package(<Pkg>) puts Pkg's entire include
-			// dir on this target's compile line (the dir
-			// resolves outside the source/build tree, so we'd
-			// otherwise drop it here). If the imports manifest
-			// declared this dir as one of an element's
-			// UmbrellaIncludeRoots, add the element's umbrella
-			// label to deps instead — a cc_library re-exporting
-			// the package's full public header surface — so
-			// headers the consumer #includes but never linked a
-			// specific target for (absl/functional/overload.h
-			// from protobuf, never in protobuf_ABSL_USED_TARGETS)
-			// resolve under Bazel's strict per-target headers.
-			if umbrella := imports.UmbrellaForIncludeDir(inc.Path); umbrella != "" {
-				if !stringSliceContains(irt.Deps, umbrella) {
-					irt.Deps = append(irt.Deps, umbrella)
-				}
-			}
-			if hostPrefix != "" {
-				if relUnder, inside := relativeIfInside(hostPrefix, inc.Path); inside {
-					tag := "cmake-elided-prefix-include=" + relUnder
-					if !stringSliceContains(irt.Tags, tag) {
-						irt.Tags = append(irt.Tags, tag)
-					}
-				}
-			}
+			recordOutOfTreeInclude(irt, inc.Path, hostPrefix, imports)
 			continue
 		}
 		// Re-anchor source-tree includes to labelRoot under the

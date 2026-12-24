@@ -32,6 +32,18 @@ transition cleanly.
 
 ## Next
 
+- **Bonanza rules: let conversions ask for their inputs.** `bonanza/rules`
+  converts a project in a repository rule that gets the project's entire
+  source tree, so an edit to any file repeats the conversion. The way that
+  Bonanza itself deals with this is progressive disclosure: a computation
+  starts with next to nothing, requests what it turns out to need, and depends
+  on only that. Applied to conversions, the converter (and the CMake that it
+  runs) would call back for files and directory listings. Unlike the
+  narrowing patterns that `cmd/write-a` uses, which predict what CMake reads
+  and need `audit-narrowing` to check them, that is exact by construction.
+  Needs a way for an action to have files provided on demand, or a conversion
+  that can be interrupted and resumed cheaply.
+
 - **Faithful SHARED-library conversion (`cc_shared_library`) — remaining:
   LLVM re-green + edge cases.** The WHOLE POINT of shared is FIDELITY —
   to build what cmake would actually build (the survey forces

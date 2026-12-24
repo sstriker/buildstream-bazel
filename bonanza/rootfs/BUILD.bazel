@@ -1,5 +1,7 @@
 exports_files([
     "enter.sh",
     "make_rootfs.py",
+    "proot.py",
+    "proot.sh",
     "rootfs.lock",
 ])
