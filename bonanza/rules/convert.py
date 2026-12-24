@@ -190,6 +190,24 @@ def use_cmake(lines):
         add_to(lines, begin, end, "srcs", ["@converter_tools//:cmake_modules"])
 
 
+def use_protobuf(lines):
+    """Has protoc import the .proto files that come with it, and not those of an installed one."""
+    begin = 0
+    for i, line in enumerate(lines):
+        if line == "genrule(\n":
+            begin = i
+        if not line.startswith("    cmd = "):
+            continue
+        for include in re.findall(r"-I (/[^ $\"]+)(?= )", line):
+            if not os.path.exists(include + "/google/protobuf/any.proto"):
+                continue
+            protos = "@protobuf//:well_known_type_protos"
+            lines[i] = lines[i].replace(
+                "-I %s " % include, "-I $$(set -- $(execpaths %s); echo $${1%%/google/protobuf/*}) " % protos)
+            end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
+            add_to(lines, begin, end, "srcs", [protos])
+
+
 # Commands of genrules refer to some sources by their path in the main
 # repository. This one is external.
 in_command = re.compile(r"(?:(?<![\w/.:@+-])|(?<=-I)|(?<=\$\$root/))(?=%s(?:/|\b))" % re.escape(package))
@@ -220,6 +238,7 @@ for directory, _, files in os.walk(root):
                 lines[i] = line.replace("$(GENDIR)", "$(BINDIR)/" + options["external_root"].rstrip("/"))
         response_files(lines)
         use_cmake(lines)
+        use_protobuf(lines)
         use_rootfs(lines)
         if umbrellas:
             lines = through_umbrella(lines)

@@ -1428,8 +1428,37 @@ func relocateGenruleOuts(rt *ir.Target, t ir.Target, dir string) {
 			cmd = strings.TrimSuffix(cmd, "$(RULEDIR)/"+dir) + "$(RULEDIR)"
 		}
 	}
+	cmd = ascendToOutputRoots(cmd, dir)
 	rt.GenruleOuts = outs
 	rt.GenruleCmd = cmd
+}
+
+// ascendToOutputRoots adjusts directory arguments naming a directory above the
+// package that a genrule landed in: with gens/src/proto as the package, protoc's
+// `--cpp_out=$(RULEDIR)/gens` becomes `--cpp_out=$(RULEDIR)/../..`.
+func ascendToOutputRoots(cmd, dir string) string {
+	up := ""
+	for d := pathDir(dir); d != ""; d = pathDir(d) {
+		up += "/.."
+		root := "$(RULEDIR)/" + d
+		var out strings.Builder
+		for {
+			before, after, found := strings.Cut(cmd, root)
+			out.WriteString(before)
+			if !found {
+				break
+			}
+			// Not a longer path that starts with it.
+			if after == "" || strings.ContainsRune(" \"';&|)", rune(after[0])) {
+				out.WriteString("$(RULEDIR)" + up)
+			} else {
+				out.WriteString(root)
+			}
+			cmd = after
+		}
+		cmd = out.String()
+	}
+	return cmd
 }
 
 // relocateGenruleSrcs rewrites a moved genrule's $(execpath <src>) /

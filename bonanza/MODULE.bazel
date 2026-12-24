@@ -96,6 +96,33 @@ corpus.install(
     strip_prefix = "Catch2-3.5.3",
     url = "https://github.com/catchorg/Catch2/archive/refs/tags/v3.5.3.tar.gz",
 )
+corpus.install(
+    name = "protobuf",
+    defines = [
+        "protobuf_BUILD_TESTS=OFF",
+        "protobuf_ABSL_PROVIDER=package",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install",
+        "CMAKE_CXX_STANDARD=17",
+    ],
+    destination = "/tmp/protobuf-install",
+    prefixes = {"abseil": "/tmp/absl-install"},
+    sha256 = "597071a340acc5346494c119ba3a541825c3f81071fc783521b24e29a485d60f",
+    strip_prefix = "protobuf-6.31.1",
+    url = "https://github.com/protocolbuffers/protobuf/archive/refs/tags/v6.31.1.tar.gz",
+)
+corpus.install(
+    name = "re2",
+    defines = [
+        "RE2_BUILD_TESTING=OFF",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install",
+        "CMAKE_CXX_STANDARD=17",
+    ],
+    destination = "/tmp/re2-install",
+    prefixes = {"abseil": "/tmp/absl-install"},
+    sha256 = "eb2df807c781601c14a260a507a5bb4509be1ee626024cb45acbd57cb9d4032b",
+    strip_prefix = "re2-2024-07-02",
+    url = "https://github.com/google/re2/archive/refs/tags/2024-07-02.tar.gz",
+)
 corpus.project(
     name = "abseil",
     imports_manifest = "@buildstream_bazel//:testdata/fidelity/abseil-imports.json",
@@ -213,6 +240,68 @@ corpus.project(
     url = "https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz",
 )
 corpus.project(
+    name = "grpc",
+    convert_flags = [
+        "--cmake-define",
+        "gRPC_BUILD_TESTS=OFF",
+        "--cmake-define",
+        "gRPC_BENCHMARK_PROVIDER=none",
+        "--cmake-define",
+        "gRPC_DOWNLOAD_ARCHIVES=OFF",
+        "--cmake-define",
+        "gRPC_ZLIB_PROVIDER=package",
+        "--cmake-define",
+        "gRPC_CARES_PROVIDER=package",
+        "--cmake-define",
+        "gRPC_SSL_PROVIDER=package",
+        "--cmake-define",
+        "gRPC_PROTOBUF_PROVIDER=package",
+        "--cmake-define",
+        "gRPC_ABSL_PROVIDER=package",
+        "--cmake-define",
+        "gRPC_RE2_PROVIDER=package",
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install;/tmp/protobuf-install;/tmp/re2-install;/usr",
+        "--dump-vars=true",
+    ],
+    extra_archives = {
+        "elements/grpc/third_party/envoy-api": [
+            "https://github.com/envoyproxy/data-plane-api/archive/f8b75d1efa92bbf534596a013d9ca5873f79dd30.tar.gz",
+            "e525a6fb6e6ed3eef1eec6bef3da9b5708e471f0f9335a7604df14a4b386231e",
+            "data-plane-api-f8b75d1efa92bbf534596a013d9ca5873f79dd30",
+        ],
+        "elements/grpc/third_party/googleapis": [
+            "https://github.com/googleapis/googleapis/archive/fe8ba054ad4f7eca946c2d14a63c3f07c0b586a0.tar.gz",
+            "0513f0f40af63bd05dc789cacc334ab6cec27cc89db596557cb2dfe8919463e4",
+            "googleapis-fe8ba054ad4f7eca946c2d14a63c3f07c0b586a0",
+        ],
+        "elements/grpc/third_party/opencensus-proto/src": [
+            "https://github.com/census-instrumentation/opencensus-proto/archive/v0.3.0.tar.gz",
+            "b7e13f0b4259e80c3070b583c2f39e53153085a6918718b1c710caf7037572b0",
+            "opencensus-proto-0.3.0/src",
+        ],
+        "elements/grpc/third_party/protoc-gen-validate": [
+            "https://github.com/bufbuild/protoc-gen-validate/archive/refs/tags/v1.0.4.tar.gz",
+            "92e29c2150675ce954c965bcaa559ca944704b75711533cfe03ce541dcf5a1dd",
+            "protoc-gen-validate-1.0.4",
+        ],
+        "elements/grpc/third_party/xds": [
+            "https://github.com/cncf/xds/archive/3a472e524827f72d1ad621c4983dd5af54c46776.tar.gz",
+            "dc305e20c9fa80822322271b50aa2ffa917bf4fd3973bcec52bfc28dc32c5927",
+            "xds-3a472e524827f72d1ad621c4983dd5af54c46776",
+        ],
+    },
+    imports_manifest = "@buildstream_bazel//:scripts/build-lens/grpc-imports.json",
+    prefixes = {
+        "abseil": "/tmp/absl-install",
+        "protobuf": "/tmp/protobuf-install",
+        "re2": "/tmp/re2-install",
+    },
+    sha256 = "86f0f28b75b1562c82b7fc5d436b4f5f5da6cb8d67f59e9fec5f8aa1fe924037",
+    strip_prefix = "grpc-1.68.0",
+    url = "https://github.com/grpc/grpc/archive/refs/tags/v1.68.0.tar.gz",
+)
+corpus.project(
     name = "libevent",
     sha256 = "7180a979aaa7000e1264da484f712d403fcf7679b1e9212c4e3d09f5c93efc24",
     strip_prefix = "libevent-release-2.1.12-stable",
@@ -303,6 +392,34 @@ corpus.project(
 corpus.project(
     name = "openblas",
     convert_flags = [
+        "--cmake-define",
+        "CMAKE_SYSTEM_NAME=Linux",
+        "--cmake-define",
+        "CMAKE_SYSTEM_PROCESSOR=x86_64",
+        "--cmake-define",
+        "CORE=HASWELL",
+        "--cmake-define",
+        "TARGET=HASWELL",
+        "--cmake-define",
+        "TARGET_CORE=HASWELL",
+        "--cmake-define",
+        "BUILD_TESTING=OFF",
+        "--cmake-define",
+        "BUILD_BENCHMARKS=OFF",
+        "--cmake-define",
+        "NO_CBLAS=1",
+    ],
+    sha256 = "f1003466ad074e9b0c8d421a204121100b0751c96fc6fcf3d1456bd12f8a00a1",
+    strip_prefix = "OpenBLAS-0.3.28",
+    url = "https://github.com/OpenMathLib/OpenBLAS/archive/refs/tags/v0.3.28.tar.gz",
+)
+corpus.project(
+    name = "openblas-clapack",
+    convert_flags = [
+        "--cmake-define",
+        "NOFORTRAN=1",
+        "--cmake-define",
+        "C_LAPACK=1",
         "--cmake-define",
         "CMAKE_SYSTEM_NAME=Linux",
         "--cmake-define",
@@ -418,6 +535,7 @@ use_repo(
     "corpus_glm",
     "corpus_glog",
     "corpus_googletest",
+    "corpus_grpc",
     "corpus_libevent",
     "corpus_libpng",
     "corpus_libxml2",
@@ -425,6 +543,7 @@ use_repo(
     "corpus_mbedtls",
     "corpus_nlohmann_json",
     "corpus_openblas",
+    "corpus_openblas_clapack",
     "corpus_protobuf",
     "corpus_re2",
     "corpus_sdl",

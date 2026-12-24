@@ -148,6 +148,31 @@ func TestEmitSplit_CodegenGenrule_OutputRootAndToolRelabel(t *testing.T) {
 	}
 }
 
+// If the directory of the outputs is a package too, the genrule moves there, and
+// the output root is above it.
+func TestEmitSplit_CodegenGenrule_OutputRootAbovePackage(t *testing.T) {
+	pkg := &ir.Package{
+		Name: "p",
+		Targets: []ir.Target{
+			{
+				Name:        "gen_x",
+				Kind:        ir.KindGenrule,
+				GenruleOuts: []string{"gens/src/proto/x.pb.cc", "gens/src/proto/x.pb.h"},
+				GenruleCmd:  "protoc --cpp_out=$(RULEDIR)/gens --log=$(RULEDIR)/gensX -I elements/p x.proto && test -d $(RULEDIR)/gens/src",
+			},
+			{Name: "consumer", Kind: ir.KindCCLibrary, Srcs: []string{"gens/src/proto/x.pb.cc"}, Hdrs: []string{"gens/src/proto/x.pb.h"}, Includes: []string{"gens", "gens/src/proto"}},
+		},
+	}
+	tree, err := bazel.EmitSplit(pkg, bazel.Options{BazelPackagePath: "elements/p"})
+	if err != nil {
+		t.Fatalf("EmitSplit: %v", err)
+	}
+	want := `"protoc --cpp_out=$(RULEDIR)/../.. --log=$(RULEDIR)/gensX -I elements/p x.proto && test -d $(RULEDIR)/.."`
+	if body := string(tree["gens/src/proto"]); !strings.Contains(body, want) {
+		t.Errorf("want %s in:\n%s", want, body)
+	}
+}
+
 // A codegen TOOL (grpc_cpp_plugin) that carries cmake's global -I<build>/gens
 // must NOT get a dep on the gens/ include-root header lib it transitively
 // produces — that's a cycle (tool → gens_headers → generated reflection.pb.h →
