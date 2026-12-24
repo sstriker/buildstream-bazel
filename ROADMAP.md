@@ -37,6 +37,12 @@ transition cleanly.
   can build those of its bootstrap. The later ones, and the kinds of elements
   that only those use (Flatpak images, for one), have yet to be tried. The
   result should then be compared to that of BuildStream.
+- **Bonanza: let elements of freedesktop-sdk share a worker's processors.**
+  Elements run a fixed number of jobs, as `resolve.py` decides. Workers can
+  provide a jobserver instead (Bonanza's `jobserver_slots` option). To use it,
+  `resolve.py` must drop `-j` and `MAKEFLAGS`, which make tools ignore it, and
+  `build_element.py` must mount its FIFO in the sandbox. Both rebuild
+  everything.
 - **Bonanza rules: the rest of the corpus.** `bonanza/README.md` lists what
   builds. `buildbox` needs its wrapper of `protoc` to use the converted protobuf
   and grpc. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit.
