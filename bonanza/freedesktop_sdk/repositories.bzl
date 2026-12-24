@@ -49,6 +49,15 @@ element_sources = repository_rule(
 def _package(name):
     return name.removesuffix(".bst").replace(":", "/")
 
+# Modules of build_element.py for kinds of sources and types of elements.
+_MODULES = {
+    "cargo2": "cargo_vendor.py",
+    "collect_integration": "images.py",
+    "compose": "images.py",
+    "flatpak_image": "images.py",
+    "go_mod_vendor": "go_vendor.py",
+}
+
 def _elements_repo_impl(rctx):
     lock = json.decode(rctx.read(rctx.attr.lock))
     for name, element in lock["elements"].items():
@@ -69,6 +78,13 @@ def _elements_repo_impl(rctx):
             attributes["sources"] = "@{}//:sources".format(rctx.attr.repositories[name])
         if [s for s in element["sources"] if "path" in s and "urls" not in s]:
             attributes["project"] = "@project//:project"
+        modules = {
+            _MODULES[kind]: None
+            for kind in [element.get("type")] + [s["kind"] for s in element["sources"]]
+            if kind in _MODULES
+        }
+        if modules:
+            attributes["modules"] = ["@bonanza_freedesktop_sdk//:" + m for m in modules]
 
         # All elements in a single package would exceed the maximum size of
         # BUILD files.

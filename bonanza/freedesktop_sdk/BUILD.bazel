@@ -14,5 +14,7 @@ exports_files([
     "build_element.py",
     "cargo_vendor.py",
     "elements.json",
+    "go_vendor.py",
+    "images.py",
     "namespaces.py",
 ])

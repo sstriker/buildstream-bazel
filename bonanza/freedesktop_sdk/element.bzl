@@ -15,7 +15,7 @@ def _bst_element_impl(ctx):
     output = ctx.actions.declare_directory(ctx.label.name + ".artifact")
 
     # Bonanza does not provide ctx.files for attributes with allow_single_file.
-    inputs = [ctx.file.element, ctx.file._cargo_vendor, ctx.file._driver, ctx.file._namespaces] + ctx.files._rootfs
+    inputs = [ctx.file.element, ctx.file._driver, ctx.file._namespaces] + ctx.files._rootfs + ctx.files.modules
     inputs += [f for f in [ctx.file.sources, ctx.file.project] if f]
     arguments = ctx.actions.args()
     arguments.add(ctx.file._enter.dirname)
@@ -45,9 +45,12 @@ bst_element = rule(
             doc = "All elements to stage, and the names that the element refers to them by.",
         ),
         "element": attr.label(allow_single_file = [".json"], mandatory = True),
+        "modules": attr.label_list(
+            allow_files = [".py"],
+            doc = "Parts of the driver that only some elements need.",
+        ),
         "project": attr.label(allow_single_file = True),
         "sources": attr.label(allow_single_file = True),
-        "_cargo_vendor": attr.label(allow_single_file = True, default = "//:cargo_vendor.py"),
         "_driver": attr.label(allow_single_file = True, default = "//:build_element.py"),
         "_enter": attr.label(allow_single_file = True, default = "@ubuntu_rootfs//:enter.sh"),
         "_namespaces": attr.label(allow_single_file = True, default = "//:namespaces.py"),

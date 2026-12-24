@@ -26,9 +26,10 @@ import tempfile
 import time
 import zipfile
 
-import cargo_vendor
 import namespaces
 
+# Modules that only a few elements need are imported where they are used, and are
+# only inputs of those elements. Otherwise changing them rebuilds everything.
 START = time.monotonic()
 
 # Like BuildStream, give all sources the same modification time. Otherwise make
@@ -302,41 +303,12 @@ class Build:
     stage_pypi = stage_cpan
 
     def stage_cargo2(self, source, path, destination):
+        import cargo_vendor
         cargo_vendor.vendor(source, path, destination, self.checkout)
 
     def stage_go_mod_vendor(self, source, path, destination):
-        """Mimics "go mod vendor"."""
-        with open(destination + "/go.mod", encoding="utf-8") as f:
-            lines = [line.split() for line in f]
-        explicit = {p[0] for p in lines if len(p) > 1 and p[1].startswith("v")}
-        # replace <module> <version> => <module> <version>
-        replaced = {(p[4], p[5]): (p[1], p[2]) for p in lines if len(p) == 6 and p[0] == "replace"}
-        if any(len(p) > 3 and p[0] == "replace" and len(p) != 6 for p in lines):
-            sys.exit("Unsupported replace directive in go.mod")
-        vendor = destination + "/vendor"
-        os.makedirs(vendor, exist_ok=True)
-        output = []
-        for i, module in enumerate(source["files"]):
-            name, version = module["module"], module["version"]
-            original, original_version = replaced.get((name, version), (name, version))
-            directory = "%s/%s" % (vendor, original)
-            self.unzip("%s/%d/file" % (path, i), directory, "%s@%s/" % (name, version))
-            if original in explicit:
-                output.append("# %s %s" % (original, original_version) + (
-                    " => %s %s" % (name, version) if original != name or original_version != version else ""))
-                go = ""
-                if os.path.exists(directory + "/go.mod"):
-                    with open(directory + "/go.mod", encoding="utf-8") as f:
-                        go = next(("; " + line.rstrip("\n") for line in f if line.startswith("go ")), "")
-                output.append("## explicit" + go)
-            else:
-                output.append("# " + name)
-            for root, directories, files in os.walk(directory):
-                directories.sort()
-                if "go.mod" in files or any(f.endswith(".go") for f in files):
-                    output.append(os.path.relpath(root, vendor))
-        with open(vendor + "/modules.txt", "a", encoding="utf-8") as f:
-            f.writelines(line + "\n" for line in output)
+        import go_vendor
+        go_vendor.vendor(source, path, destination, self.unzip)
 
     def stage_zip(self, source, path, destination):
         prefix = ""
@@ -478,119 +450,23 @@ class Build:
             if spec["pass-integration"]:
                 public["integration-commands"] = \
                     artifact.public["integration-commands"] + public["integration-commands"]
-        elif kind == "compose":
-            result = self.compose(result)
-        elif kind == "flatpak_image":
-            result = self.flatpak_image()
         elif kind == "files":
             for path, content in spec["files"].items():
                 write(Tree(result).locate(path), content)
             os.makedirs(result, exist_ok=True)
-        elif kind == "collect_integration":
-            path = Tree(result).locate(spec["path"])
-            write(path, "#!/bin/sh\nset -e\n\n" + "".join(
-                "# integration commands from %s\n" % name + "".join(c + "\n\n" for c in commands)
-                for _, names in spec["layout"] for name in names
-                if (commands := self.artifacts[name].public["integration-commands"])))
-            os.chmod(path, 0o755)
+        elif kind in ("collect_integration", "compose", "flatpak_image"):
+            import images
+            result = getattr(images, kind)(self, result)
         self.collect(result)
         with open(self.output + "/public.json", "w", encoding="utf-8") as f:
             json.dump(public, f, indent=0, sort_keys=True)
         shutil.rmtree(self.tmp, ignore_errors=True)
         log("Done")
 
-    def flatpak_image(self):
-        spec, everything, install = self.spec, "/buildstream/allfiles", "/buildstream/install"
-        for location, names in spec["layout"]:
-            for name in names:
-                artifact = self.artifacts[name]
-                if location == everything and (spec["include"] or spec["exclude"]):
-                    artifact.stage(self.stage, location, artifact.filter(spec["include"], spec["exclude"], True))
-                else:
-                    artifact.stage(self.stage, location)
-        for path in ("/proc", "/dev", "/tmp", everything, install + "/files"):
-            self.stage.directory(path)
-        for component in spec["component-ids"]:
-            self.run(" ".join([
-                "appstreamcli", "compose", "--components", component, "--result-root", install,
-                "--prefix", spec["directory"], "--data-dir", everything + spec["directory"] + "/share",
-                "--origin", component, everything,
-            ]), spec["public"]["environment"], "/")
-        self.stage.resolved = {"": ""}
-        root = "%s/%s" % (self.stage.root, self.stage.directory(install))
-        source = "%s/%s" % (self.stage.root, self.stage.directory(everything))
-        if spec["component-type"] == "application":
-            os.makedirs(root + "/export", exist_ok=True)
-        for section, values in spec["metadata"].items():
-            if section.startswith("Extension "):
-                os.makedirs("%s/files/%s" % (root, values["directory"]), exist_ok=True)
-        merge(source + "/" + spec["directory"].strip("/"), root + "/files")
-        if spec["component-type"] == "runtime":
-            merge(source + "/etc", root + "/files/etc")
-        write(root + "/metadata", "".join(
-            "[%s]\n%s\n" % (section, "".join("%s = %s\n" % item for item in values.items()))
-            for section, values in spec["metadata"].items()))
-        return root
-
-    def compose(self, result):
-        spec = self.spec
-        names = [n for _, dependencies in spec["layout"] for n in dependencies]
-        selection = bool(spec["include"] or spec["exclude"] or not spec["include-orphans"])
-        if spec["integrate"]:
-            self.stage_dependencies()
-            if not selection:
-                self.integrate()
-                return self.stage.root
-            before = listing(self.stage.root)
-            self.integrate()
-            after = listing(self.stage.root)
-        else:
-            before = after = set()
-        # What dependencies install, plus what integration commands add.
-        tree = Tree(result)
-        for name in names:
-            artifact = self.artifacts[name]
-            selected = artifact.filter(spec["include"], spec["exclude"], spec["include-orphans"])
-            artifact.stage(tree, selected=lambda p, s=selected: s(p) and not (p in before and p not in after))
-        for path in sorted(after):
-            source = "%s/%s" % (self.stage.root, path)
-            existing = os.path.lexists("%s/%s" % (result, path))
-            if path in before and not existing:
-                continue
-            if os.path.isdir(source) and not os.path.islink(source):
-                tree.directory(path)
-            elif not existing or not os.path.samestat(os.lstat(source), os.lstat("%s/%s" % (result, path))):
-                full = tree.replace(path)
-                if full:
-                    os.rename(source, full)
-        return result
-
 
 def write(path, content):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
-
-
-def merge(source, destination):
-    """Moves the contents of a directory into another."""
-    if os.path.isdir(source):
-        os.makedirs(destination, exist_ok=True)
-        for name in os.listdir(source):
-            target = "%s/%s" % (destination, name)
-            full = "%s/%s" % (source, name)
-            if os.path.isdir(full) and not os.path.islink(full) and os.path.isdir(target):
-                merge(full, target)
-            else:
-                if os.path.lexists(target):
-                    os.unlink(target)
-                os.rename(full, target)
-
-
-def listing(root):
-    return {
-        os.path.relpath(os.path.join(directory, name), root)
-        for directory, names, files in os.walk(root) for name in names + files
-    }
 
 
 def main():
