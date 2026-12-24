@@ -21,11 +21,15 @@ from buildstream.types import _PipelineSelection, _Scope
 
 COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
-# Hundreds of elements wait for these, so that there is often nothing else for a
-# worker to do. The others use as many jobs as this machine has processors, at
-# most eight.
-PARALLEL_ELEMENTS = ["components/_private/gcc-base.bst", "components/llvm.bst", "components/rust.bst"]
-PARALLEL_JOBS = 12
+# The number of jobs of elements that hundreds of others wait for, so that there
+# is often nothing else for a worker to do. LLVM needs all 16 processors of a
+# worker, as Bonanza stops actions after an hour. The others use as many jobs as
+# this machine has processors, at most eight.
+PARALLEL_JOBS = {
+    "components/_private/gcc-base.bst": 12,
+    "components/llvm.bst": 16,
+    "components/rust.bst": 16,
+}
 JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
 
 
@@ -132,9 +136,10 @@ def layout(element, locations):
 
 def environment(element):
     result = element.get_environment()
-    if element._get_full_name() in PARALLEL_ELEMENTS:
+    jobs = PARALLEL_JOBS.get(element._get_full_name())
+    if jobs:
         for name in set(JOBS_VARIABLES) & set(result):
-            result[name] = re.sub(r"^(-j)?\d+$", r"\g<1>%d" % PARALLEL_JOBS, result[name])
+            result[name] = re.sub(r"^(-j)?\d+$", r"\g<1>%d" % jobs, result[name])
     return result
 
 
