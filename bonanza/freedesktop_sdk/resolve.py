@@ -22,15 +22,34 @@ from buildstream.types import _PipelineSelection, _Scope
 COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
 # The number of jobs of elements that hundreds of others wait for, so that there
-# is often nothing else for a worker to do. LLVM needs all 16 processors of a
-# worker, as Bonanza stops actions after an hour. The others use as many jobs as
-# this machine has processors, at most eight.
+# is often nothing else for a worker to do, or that would take too long: Bonanza
+# stops actions after an hour, so that LLVM needs all 16 processors of a worker.
+# The others use as many jobs as this machine has processors, at most eight.
 PARALLEL_JOBS = {
     "components/_private/gcc-base.bst": 12,
     "components/llvm.bst": 16,
     "components/rust.bst": 16,
+    "cross-compilers/gcc-i686.bst": 12,
 }
 JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
+
+# Changes to commands that fail on the file system of Bonanza's workers.
+COMMAND_CHANGES = {
+    # Files of dependencies can't be made writable. This is meant for new ones.
+    "components/ca-certificates.bst": (
+        "chmod -R u+w /etc/pki/ca-trust/extracted",
+        "chmod -R u+w /etc/pki/ca-trust/extracted || true",
+    ),
+    # Symlinks that have the same target also have the same inode number, for which
+    # File::Find gives up. Installing them copies the files that they refer to.
+    "components/po4a.bst": (
+        "perl Build.PL",
+        "for f in share/bash-completion/completions/*; do\n"
+        "  [ ! -L \"$f\" ] || cp --remove-destination \"$(readlink -f \"$f\")\" \"$f\"\n"
+        "done\n"
+        "perl Build.PL",
+    ),
+}
 
 
 def private(obj, cls, name):
@@ -141,6 +160,16 @@ def environment(element):
         for name in set(JOBS_VARIABLES) & set(result):
             result[name] = re.sub(r"^(-j)?\d+$", r"\g<1>%d" % jobs, result[name])
     return result
+
+
+def change_commands(name, result):
+    """Applies COMMAND_CHANGES to an element."""
+    old, new = COMMAND_CHANGES[name]
+    lists = [result["public"]["integration-commands"], result.get("commands", [])]
+    if not any(old in command for commands in lists for command in commands):
+        sys.exit("%s no longer has this command: %s" % (name, old))
+    for commands in lists:
+        commands[:] = [command.replace(old, new) for command in commands]
 
 
 def resolve_element(element):
@@ -278,7 +307,10 @@ def main():
         for element in app.stream.load_selection(targets, selection=_PipelineSelection.ALL):
             # The only junctions that contribute elements are other
             # configurations of the project itself.
-            elements[element._get_full_name()] = resolve_element(element)
+            name = element._get_full_name()
+            elements[name] = resolve_element(element)
+            if name in COMMAND_CHANGES:
+                change_commands(name, elements[name])
     # Most elements have the same ones, which make up most of the lockfile.
     shared = {"environment": [], "split-rules": []}
     for element in elements.values():
