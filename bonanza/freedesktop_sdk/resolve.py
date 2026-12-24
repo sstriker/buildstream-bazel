@@ -103,12 +103,18 @@ def resolve_source(source):
     return result
 
 
+def names(elements):
+    """Elements of a junction can have the same name as those of the project."""
+    # Plugins get a proxy for elements other than their own.
+    return [getattr(e, "_plugin", e)._get_full_name() for e in elements]
+
+
 def layout(element, locations):
     """Which elements to stage where, in the order of BuildStream."""
     if not locations:
-        return [["/", [e.name for e in element.dependencies()]]]
+        return [["/", names(element.dependencies())]]
     return [
-        [location, [e.name for e in element.dependencies([d for d, _ in locations[location]])]]
+        [location, names(element.dependencies([d for d, _ in locations[location]]))]
         for location in sorted(locations)
     ]
 
@@ -162,7 +168,7 @@ def resolve_element(element):
     elif kind == "filter":
         result |= {
             "type": kind,
-            "layout": [["/", [e.name for e in element._dependencies(_Scope.BUILD, recurse=False)]]],
+            "layout": [["/", names(element._dependencies(_Scope.BUILD, recurse=False))]],
             "include": element.include,
             "exclude": element.exclude,
             "include-orphans": element.include_orphans,
@@ -172,7 +178,7 @@ def resolve_element(element):
         locations = private(element, "FlatpakImageElement", "layout")
         result |= {
             "type": kind,
-            "layout": [[location, [e.name for e in element.dependencies(locations[location])]]
+            "layout": [[location, names(element.dependencies(locations[location]))]
                        for location in sorted(locations)],
             "directory": element.directory,
             "include": element.include,
@@ -184,7 +190,7 @@ def resolve_element(element):
     elif kind == "collect_integration":
         result |= {
             "type": kind,
-            "layout": [["/", [e.name for e in element.dependencies() if e.name not in element.ignore]]],
+            "layout": [["/", names(e for e in element.dependencies() if e.name not in element.ignore)]],
             "path": element.script_path,
         }
     elif kind == "collect_manifest":
