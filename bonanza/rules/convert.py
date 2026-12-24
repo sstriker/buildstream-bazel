@@ -173,9 +173,26 @@ def use_rootfs(lines):
         add_to(lines, begin, end, "srcs", ["@ubuntu_rootfs//:rootfs"])
 
 
+def use_cmake(lines):
+    """Replaces the path of the CMake that the project got converted with."""
+    cmake = re.compile(r'%s(?=[ "\\])' % re.escape(shutil.which("cmake")))
+    begin = 0
+    for i, line in enumerate(lines):
+        if line == "genrule(\n":
+            begin = i
+        if not line.startswith("    cmd = ") or not cmake.search(line):
+            continue
+        # Commands that change the directory keep the original one in $root.
+        root = "$$root/" if 'root=\\"$$PWD\\"' in line else ""
+        lines[i] = cmake.sub(lambda _: root + "$(execpath @converter_tools//:cmake/bin/cmake)", line)
+        end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
+        add_to(lines, begin, end, "tools", ["@converter_tools//:cmake/bin/cmake"])
+        add_to(lines, begin, end, "srcs", ["@converter_tools//:cmake_modules"])
+
+
 # Commands of genrules refer to some sources by their path in the main
 # repository. This one is external.
-in_command = re.compile(r"(?:(?<![\w/.:@+-])|(?<=-I))(?=%s(?:/|\b))" % re.escape(package))
+in_command = re.compile(r"(?:(?<![\w/.:@+-])|(?<=-I)|(?<=\$\$root/))(?=%s(?:/|\b))" % re.escape(package))
 
 
 def response_files(lines):
@@ -202,6 +219,7 @@ for directory, _, files in os.walk(root):
                 # Bonanza lacks the former, and this is not the main repository.
                 lines[i] = line.replace("$(GENDIR)", "$(BINDIR)/" + options["external_root"].rstrip("/"))
         response_files(lines)
+        use_cmake(lines)
         use_rootfs(lines)
         if umbrellas:
             lines = through_umbrella(lines)

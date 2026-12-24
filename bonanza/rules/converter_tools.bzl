@@ -46,7 +46,16 @@ def _converter_tools_impl(rctx):
 
     # The module cache is read-only, which rctx.delete() does not deal with.
     rctx.execute(["sh", "-c", "chmod -R u+w gopath && rm -rf go gocache gopath .config"])
-    rctx.file("BUILD.bazel", "exports_files(glob([\"bin/*\"]))\n")
+    rctx.file("BUILD.bazel", """\
+exports_files(glob(["bin/*"]) + ["cmake/bin/cmake"], visibility = ["//visibility:public"])
+
+# What cmake needs to run scripts, next to it.
+filegroup(
+    name = "cmake_modules",
+    srcs = glob(["cmake/share/**"]),
+    visibility = ["//visibility:public"],
+)
+""")
 
 converter_tools = repository_rule(
     implementation = _converter_tools_impl,
