@@ -793,6 +793,14 @@ func attachGeneratedSource(irt *ir.Target, path string, inCG, dropNonCc bool, em
 // the genfiles -I propagates without any special-casing in the split transform.
 func stageSiblingGeneratedHeaders(pkg *ir.Package) {
 	isHdr := func(p string) bool { return cclang.IsHeaderExt(strings.ToLower(filepath.Ext(p))) }
+	generated := map[string]bool{}
+	for _, t := range pkg.Targets {
+		if t.Kind == ir.KindGenrule {
+			for _, o := range t.GenruleOuts {
+				generated[o] = true
+			}
+		}
+	}
 	sib := map[string][]string{} // genrule source-output -> sibling header outputs
 	for _, t := range pkg.Targets {
 		if t.Kind != ir.KindGenrule {
@@ -804,12 +812,20 @@ func stageSiblingGeneratedHeaders(pkg *ir.Package) {
 				hdrs = append(hdrs, o)
 			}
 		}
-		if len(hdrs) == 0 {
-			continue
-		}
 		for _, o := range t.GenruleOuts {
-			if !isHdr(o) {
-				sib[o] = hdrs
+			if isHdr(o) {
+				continue
+			}
+			all := hdrs[:len(hdrs):len(hdrs)]
+			// Two commands may also share the work, with cmake ordering them
+			// through DEPENDS of the .c on the .h (SDL's wayland-scanner calls).
+			for _, in := range t.Srcs {
+				if isHdr(in) && generated[in] && filepath.Dir(in) == filepath.Dir(o) {
+					all = appendUnique(all, in)
+				}
+			}
+			if len(all) > 0 {
+				sib[o] = all
 			}
 		}
 	}
@@ -823,6 +839,50 @@ func stageSiblingGeneratedHeaders(pkg *ir.Package) {
 			stageSiblingHeadersForTarget(t, sib)
 		default:
 			continue
+		}
+	}
+}
+
+// stageCommandSources declares the source files that a genrule's command names,
+// but that the project's add_custom_command(DEPENDS) lacks. cmake runs such a
+// command regardless, as the source tree is always there, whereas a sandbox
+// only has the declared inputs. SDL's wayland-scanner calls depend on the
+// header generated from the same .xml instead of on the .xml itself.
+func stageCommandSources(pkg *ir.Package, sourceRoot, packagePath string) {
+	if sourceRoot == "" {
+		return
+	}
+	generated := map[string]bool{}
+	for _, t := range pkg.Targets {
+		for _, o := range t.GenruleOuts {
+			generated[o] = true
+		}
+	}
+	prefix := ""
+	if packagePath != "" {
+		prefix = strings.TrimSuffix(packagePath, "/") + "/"
+	}
+	for i := range pkg.Targets {
+		t := &pkg.Targets[i]
+		if t.Kind != ir.KindGenrule {
+			continue
+		}
+		declared := func(path string) bool {
+			for _, in := range append(t.Srcs[:len(t.Srcs):len(t.Srcs)], t.GenruleTools...) {
+				if in == path || strings.HasSuffix(in, ":"+path) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, word := range strings.Fields(t.GenruleCmd) {
+			path, ok := strings.CutPrefix(strings.Trim(word, `"'`), prefix)
+			if !ok || !filepath.IsLocal(path) || generated[path] || declared(path) {
+				continue
+			}
+			if info, err := os.Stat(filepath.Join(sourceRoot, path)); err == nil && info.Mode().IsRegular() {
+				t.Srcs = append(t.Srcs, path)
+			}
 		}
 	}
 }
@@ -2455,6 +2515,7 @@ func emitStandaloneCustomCommands(pkg *ir.Package, g *ninja.Graph, opts Options,
 		// attach the producing genrule's sibling header outputs to that target's
 		// hdrs. Element-relative; split's hdrs relabel re-homes them cross-package.
 		stageSiblingGeneratedHeaders(pkg)
+		stageCommandSources(pkg, hostSrc, opts.BazelPackagePath)
 
 		// Resolve each cc_library consumer's UTILITY (tablegen) dependencies
 		// to the generated `.inc` headers it #includes, now that the
