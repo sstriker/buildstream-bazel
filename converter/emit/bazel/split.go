@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1844,6 +1845,9 @@ func rewriteTarget(t ir.Target, dir string, plan *splitPlan, local bool, exports
 		allPackageLocalHdrs(rt.Hdrs) && allPackageLocalHdrs(rt.TextualHdrs) {
 		rt.IncludePrefix = dir
 	}
+	if searchesOwnPackage(t, dir, plan) && !slices.Contains(rt.Includes, ".") {
+		rt.Includes = append(slices.Clone(rt.Includes), ".")
+	}
 	// A producer whose generated output is consumed cross-package (see
 	// plan.publicize) must be public so the output is reachable from the
 	// consumer's package — its outputs inherit this visibility.
@@ -1858,6 +1862,21 @@ func rewriteTarget(t ir.Target, dir string, plan *splitPlan, local bool, exports
 	// No-op (no churn) for the dup-free common case.
 	rt.Srcs = dedupKeepOrder(rt.Srcs)
 	return rt
+}
+
+// searchesOwnPackage reports whether a RootInclude target needs
+// includes = ["."] because it stays in the element's root package: its headers
+// keep their path, but that is relative to the package, which is not searched
+// unless it is the root of the workspace. The attribute is only valid if it
+// isn't.
+func searchesOwnPackage(t ir.Target, dir string, plan *splitPlan) bool {
+	return t.RootInclude && dir == "" && plan.base != "" &&
+		(hasSubdirPath(t.Hdrs) || hasSubdirPath(t.TextualHdrs))
+}
+
+// hasSubdirPath reports whether any of the paths has a directory component.
+func hasSubdirPath(paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool { return strings.Contains(p, "/") })
 }
 
 // dedupKeepOrder returns s with later duplicate entries removed, preserving

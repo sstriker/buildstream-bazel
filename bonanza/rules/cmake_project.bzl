@@ -18,13 +18,17 @@ def _cmake_project_impl(rctx):
         stripPrefix = rctx.attr.strip_prefix,
         output = root,
     )
-    for url, spec in rctx.attr.extra_archives.items():
-        output, sha256, strip_prefix = spec
-        rctx.download_and_extract(url = url, sha256 = sha256, stripPrefix = strip_prefix, output = root + "/" + output)
+    for output, spec in rctx.attr.extra_archives.items():
+        url, sha256, strip_prefix = spec
+        rctx.download_and_extract(url = url, sha256 = sha256, stripPrefix = strip_prefix, output = output)
+
+    for path in rctx.attr.delete:
+        rctx.delete("{}/{}".format(root, path))
 
     options = {
         "convert_flags": rctx.attr.convert_flags,
         "element": rctx.attr.element,
+        "external_root": "external/{}/".format(rctx.name),
         "install_export": rctx.attr.install_export,
         "prune_subdirs": rctx.attr.prune_subdirs,
         "source_subdir": rctx.attr.source_subdir,
@@ -39,9 +43,12 @@ cmake_project = repository_rule(
     implementation = _cmake_project_impl,
     attrs = ROOTFS_ATTRS | {
         "convert_flags": attr.string_list(doc = "Extra flags of convert-element-cmake."),
+        "delete": attr.string_list(
+            doc = "Paths in the archive to leave out, for projects that exceed the worker's limits.",
+        ),
         "element": attr.string(mandatory = True, doc = "Name of the package below elements/."),
         "extra_archives": attr.string_list_dict(
-            doc = "Archives to extract into the sources: URL to [directory, sha256, strip prefix].",
+            doc = "Other archives to extract: directory in the repository to [url, sha256, strip prefix].",
         ),
         "imports_manifest": attr.label(doc = "Maps targets of other projects to labels."),
         "install_export": attr.bool(default = True, doc = "Convert install(EXPORT)."),

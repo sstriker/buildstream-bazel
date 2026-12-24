@@ -11,10 +11,12 @@ import shutil
 import subprocess
 import sys
 
+import compact
+
 options = json.loads(sys.argv[1])
 package = "elements/" + options["element"]
 root = os.path.abspath(package)
-source = os.path.join(root, options["source_subdir"])
+source = os.path.normpath(os.path.join(root, options["source_subdir"]))
 os.makedirs("conversion")
 
 # The project's own Bazel support would conflict with the converter's output.
@@ -91,18 +93,63 @@ if status:
 
 # Packages that model find_package() of a project whose include directory
 # exposes the headers of all of its targets.
+umbrellas = {}
 if len(sys.argv) > 2:
     with open(sys.argv[2]) as f:
         elements = json.load(f)["elements"]
     for element in elements:
         label = element.get("umbrella_label")
-        if label:
+        if label and label.startswith("//"):
             directory, _, name = label.removeprefix("//").partition(":")
             os.makedirs(directory, exist_ok=True)
             with open(directory + "/BUILD.bazel", "w") as f:
                 f.write('load("@rules_cc//cc:defs.bzl", "cc_library")\n\ncc_library(\n'
                         '    name = %s,\n    visibility = ["//visibility:public"],\n    deps = %s,\n)\n'
                         % (json.dumps(name), json.dumps(element["umbrella_deps"])))
+            for dep in element["umbrella_deps"]:
+                module = umbrellas.setdefault(dep.partition("//")[0], (label, set()))
+                module[1].add(dep)
+
+
+
+def through_umbrella(lines):
+    """Replaces libraries that are private to their project by its umbrella.
+
+    CMake lists all libraries that end up on the command line of the linker,
+    including ones that the project does not expose to others.
+    """
+    listed = set()
+    for line in lines:
+        if not line.startswith("        "):
+            listed.clear()
+        dep = re.fullmatch(r' +"((@[^/"]+)//[^"]+)",\n', line)
+        label, public = umbrellas.get(dep[2] if dep else None, (None, ()))
+        if label and dep[1] not in public:
+            line = line.replace(dep[1], label)
+        entry = line.strip()
+        if entry.startswith('"//') or dep:
+            if entry in listed:
+                continue
+            listed.add(entry)
+        yield line
+
+
+# Commands of genrules refer to some sources by their path in the main
+# repository. This one is external.
+in_command = re.compile(r"(?:(?<![\w/.:@+-])|(?<=-I))(?=%s(?:/|\b))" % re.escape(package))
+for directory, _, files in os.walk(root):
+    if "BUILD.bazel" in files:
+        path = os.path.join(directory, "BUILD.bazel")
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+        for i, line in enumerate(lines):
+            if line.startswith("    cmd = "):
+                lines[i] = in_command.sub(lambda _: options["external_root"], line)
+        if umbrellas:
+            lines = through_umbrella(lines)
+        with open(path, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        compact.compact(directory)
 
 if not os.path.exists("BUILD.bazel"):
     open("BUILD.bazel", "w").close()

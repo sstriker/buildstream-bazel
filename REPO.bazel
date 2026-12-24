@@ -8,5 +8,4 @@ ignore_directories([
     "examples",
     "experiments",
     "rules_buildstream_bazel",
-    "testdata",
 ])

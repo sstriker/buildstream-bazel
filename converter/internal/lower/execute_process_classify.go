@@ -1,6 +1,7 @@
 package lower
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/shadow"
@@ -788,6 +789,15 @@ func Classify(call shadow.ExecuteProcessCall) ClassifyResult {
 		}
 	}
 
+	// `<tool> --version` only reports on the tool, whichever tool it is
+	// (SDL asks wayland-scanner). The answer is used at configure time.
+	if len(realArgv) == 2 && realArgv[1] == "--version" && call.OutputFile == "" {
+		return ClassifyResult{
+			Bucket: BucketProbe,
+			Reason: realDriver + " --version is a tool version query" + outputContext(call),
+		}
+	}
+
 	// File-producing fallback. OUTPUT_FILE is the strong
 	// signal; without it we have no idea what the call did and
 	// can't lift it.
@@ -971,6 +981,10 @@ func codegenRecognitionDriver(argv []string) (string, []string) {
 //   - Lowercases the result so case-insensitive filesystems
 //     (Windows, macOS HFS+) classify identically to the
 //     canonical lower-case driver-map keys.
+//   - Strips the version of a dual-use driver (`python3.12` →
+//     `python3`, `gcc-13` → `gcc`). FindPython3 and friends
+//     resolve links, so this is the spelling that a call through
+//     ${Python3_EXECUTABLE} has on most distributions.
 //
 // Pure string ops; no filesystem access.
 func executeProcessDriverBasename(arg0 string) string {
@@ -989,8 +1003,17 @@ func executeProcessDriverBasename(arg0 string) string {
 	if strings.HasSuffix(strings.ToLower(base), ".exe") {
 		base = base[:len(base)-len(".exe")]
 	}
-	return strings.ToLower(base)
+	base = strings.ToLower(base)
+	if unversioned := driverVersionSuffix.ReplaceAllString(base, ""); dualUseProbeDrivers[unversioned] {
+		return unversioned
+	}
+	return base
 }
+
+// driverVersionSuffix matches the version in the name of a tool, except
+// for a major version that directly follows the name: "python3" is a
+// name of its own.
+var driverVersionSuffix = regexp.MustCompile(`(-[0-9]+)?(\.[0-9]+)*$`)
 
 // realExecuteProcessDriver returns the canonical driver basename of an argv
 // after peeling leading shell wrappers (env / sh / bash / taskset / nice /

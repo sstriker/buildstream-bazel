@@ -9,6 +9,7 @@ of those scripts that builds depend on are reproduced by finish().
 """
 import argparse
 import concurrent.futures
+import fnmatch
 import hashlib
 import os
 import shutil
@@ -27,6 +28,18 @@ PRUNE = [
     "usr/lib/udev", "usr/bin/X11",
     "var", "boot", "home", "media", "mnt", "opt", "srv", "run",
     "etc/ssl/certs", "etc/systemd", "etc/init.d", "etc/cron.daily", "etc/apt",
+]
+
+# Large files that no conversion or build of the corpus uses. The actions of
+# repository rules get a writable copy of all files in every directory that they
+# access, and those copies count towards the worker's limit on the size of files
+# written by an action (maximumFilePoolSizeBytes, 1 GB by default).
+PRUNE_FILES = [
+    "usr/bin/*lto-dump*",
+    "usr/lib/gcc/*/lib?san.a", "usr/lib/gcc/*/libhwasan.a",
+    "usr/lib/x86_64-linux-gnu/lib?san.so.*", "usr/lib/x86_64-linux-gnu/libhwasan.so.*",
+    # Drivers of Mesa: only its headers and the libraries that load them matter.
+    "usr/lib/x86_64-linux-gnu/libLLVM*", "usr/lib/x86_64-linux-gnu/libgallium-*",
 ]
 
 # Normally created by update-alternatives in maintainer scripts.
@@ -83,6 +96,8 @@ def unpack(deb, root):
             name = os.path.normpath(member.name)
             if name == "." or any(name == p or name.startswith(p + "/") for p in PRUNE):
                 continue
+            if any(fnmatch.fnmatchcase(name, p) for p in PRUNE_FILES):
+                continue
             parent, path = resolve(name)
             os.makedirs(parent, exist_ok=True)
             if member.isdir():
@@ -127,13 +142,20 @@ def finish(root):
         f.write("root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n")
     with open(os.path.join(root, "etc/group"), "w") as f:
         f.write("root:x:0:\nnogroup:x:65534:\n")
-    # Links into pruned directories and to files that maintainer scripts would
-    # have created.
+    # Drop links into pruned directories and to files that maintainer scripts
+    # would have created. Let the others point to their final target: Bonanza
+    # used to crash on links to links in directories that are action inputs
+    # (fixed by "Don't crash if symlinks point to symlinks in unloaded
+    # directories").
     for directory, dirs, files in os.walk(root):
         for name in dirs + files:
             p = os.path.join(directory, name)
-            if os.path.islink(p) and not os.path.exists(p):
+            if os.path.islink(p):
+                target = os.path.relpath(os.path.realpath(p), directory)
+                exists = os.path.exists(p)
                 os.unlink(p)
+                if exists:
+                    os.symlink(target, p)
 
 
 def main():

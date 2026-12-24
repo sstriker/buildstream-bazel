@@ -15,12 +15,14 @@ _ARCHIVE_ATTRS = {
 }
 
 _install = tag_class(attrs = _ARCHIVE_ATTRS | {
+    "build": attr.bool(default = True),
     "defines": attr.string_list(),
     "destination": attr.string(mandatory = True),
 })
 
 _project = tag_class(attrs = _ARCHIVE_ATTRS | {
     "convert_flags": attr.string_list(),
+    "delete": attr.string_list(),
     "extra_archives": attr.string_list_dict(),
     "imports_manifest": attr.label(),
     "install_export": attr.bool(default = True),
@@ -30,8 +32,11 @@ _project = tag_class(attrs = _ARCHIVE_ATTRS | {
 })
 
 def _prefixes(tag):
+    # Repos of this extension are not visible to the module that declares it,
+    # so form canonical labels.
+    tools = str(Label("@converter_tools//:BUILD.bazel"))
     return {
-        "@{}_install//:BUILD.bazel".format(name): destination
+        tools.replace("converter_tools//", name + "_install//"): destination
         for name, destination in tag.prefixes.items()
     }
 
@@ -41,6 +46,7 @@ def _corpus_impl(module_ctx):
         for tag in module.tags.install:
             cmake_install(
                 name = tag.name + "_install",
+                build = tag.build,
                 defines = tag.defines,
                 destination = tag.destination,
                 prefixes = _prefixes(tag),
@@ -52,6 +58,7 @@ def _corpus_impl(module_ctx):
             cmake_project(
                 name = "corpus_" + tag.name.replace("-", "_"),
                 convert_flags = tag.convert_flags,
+                delete = tag.delete,
                 element = tag.name,
                 extra_archives = tag.extra_archives,
                 imports_manifest = tag.imports_manifest,

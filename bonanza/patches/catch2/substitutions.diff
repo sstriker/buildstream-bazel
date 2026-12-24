@@ -1,0 +1,15 @@
+diff --git BUILD.bazel BUILD.bazel
+--- BUILD.bazel
++++ BUILD.bazel
+@@ -34,9 +34,9 @@
+         "#cmakedefine CATCH_CONFIG_CPP17_VARIANT": "",
+         "#cmakedefine CATCH_CONFIG_DEPRECATION_ANNOTATIONS": "",
+         "#cmakedefine CATCH_CONFIG_DISABLE_EXCEPTIONS_CUSTOM_HANDLER": "",
+-        "#cmakedefine CATCH_CONFIG_DISABLE_EXCEPTIONS": "",
++        "#cmakedefine CATCH_CONFIG_DISABLE_EXCEPTIONS\n": "\n",
+         "#cmakedefine CATCH_CONFIG_DISABLE_STRINGIFICATION": "",
+-        "#cmakedefine CATCH_CONFIG_DISABLE": "",
++        "#cmakedefine CATCH_CONFIG_DISABLE\n": "\n",
+         "#cmakedefine CATCH_CONFIG_ENABLE_ALL_STRINGMAKERS": "",
+         "#cmakedefine CATCH_CONFIG_ENABLE_OPTIONAL_STRINGMAKER": "",
+         "#cmakedefine CATCH_CONFIG_ENABLE_PAIR_STRINGMAKER": "",

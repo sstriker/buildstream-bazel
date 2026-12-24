@@ -18,6 +18,11 @@ def run_in_rootfs(rctx, arguments, timeout = 3600):
     """
     tools = str(rctx.path(rctx.attr._tools).dirname)
     binds = [tools]
+
+    # Some projects download things while being configured.
+    for path in ["/etc/hosts", "/etc/resolv.conf"]:
+        if rctx.path(path).exists:
+            binds.append(path)
     for arg in arguments:
         if type(arg) == "path":
             binds.append(str(arg.dirname))

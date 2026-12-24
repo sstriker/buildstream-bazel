@@ -1,0 +1,8 @@
+# There is no --extra_execution_platforms, so MODULE.bazel registers this one.
+common --platforms=//:worker
+common --host_platform=//:worker
+
+# The converted projects are configured with BUILD_SHARED_LIBS=OFF. Link like
+# CMake does then: against static libraries. The default is to link tests
+# against shared ones, but the libraries hide symbols that tests refer to.
+common --dynamic_mode=off

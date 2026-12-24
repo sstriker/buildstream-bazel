@@ -18,6 +18,8 @@ def _converter_tools_impl(rctx):
         stripPrefix = "cmake-{}-linux-x86_64".format(_CMAKE_VERSION),
         output = "cmake",
     )
+    rctx.delete("cmake/bin/ccmake")
+    rctx.delete("cmake/bin/cmake-gui")
     rctx.delete("cmake/doc")
     rctx.delete("cmake/man")
     rctx.download_and_extract(url = _GO_URL, sha256 = _GO_SHA256, stripPrefix = "go", output = "go")

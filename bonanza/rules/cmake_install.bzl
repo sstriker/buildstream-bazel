@@ -13,6 +13,10 @@ def _cmake_install_impl(rctx):
         stripPrefix = rctx.attr.strip_prefix,
         output = "src",
     )
+    if not rctx.attr.build:
+        rctx.execute(["mv", "src", "prefix"])
+        rctx.file("BUILD.bazel", "")
+        return
     run_in_rootfs(rctx, ["python3", rctx.path(rctx.attr._install), "src", "prefix", rctx.attr.destination] + rctx.attr.defines)
     rctx.delete("src")
     rctx.file("BUILD.bazel", "")
@@ -20,6 +24,7 @@ def _cmake_install_impl(rctx):
 cmake_install = repository_rule(
     implementation = _cmake_install_impl,
     attrs = ROOTFS_ATTRS | {
+        "build": attr.bool(default = True, doc = "If not set, provide the sources as they are."),
         "defines": attr.string_list(),
         "destination": attr.string(mandatory = True),
         "sha256": attr.string(mandatory = True),

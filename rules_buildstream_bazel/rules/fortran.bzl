@@ -62,7 +62,11 @@ def _impl(ctx):
     )
     comp_ctx = dep_cc_info.compilation_context
 
-    include_args = []
+    # The driver makes f951 include finclude/math-vector-fortran.h of the C
+    # library. f951 only looks for that in the directories to search, so a
+    # toolchain whose path is relative to the exec root needs the latter there.
+    include_args = ["-I."]
+
     # cc-rule `includes` semantics: each dir is PACKAGE-relative and searched
     # in BOTH the source tree and the generated (bin) tree; workspace_root
     # carries the `external/<repo>` prefix when the rendered project is consumed

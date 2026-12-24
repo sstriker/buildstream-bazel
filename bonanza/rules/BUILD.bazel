@@ -1,4 +1,5 @@
 exports_files([
+    "compact.py",
     "convert.py",
     "install.py",
 ])

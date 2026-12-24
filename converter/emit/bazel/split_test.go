@@ -686,6 +686,30 @@ func TestEmit_Split_RootIncludeRootPackageNoPrefix(t *testing.T) {
 	}
 }
 
+// TestEmit_Split_RootIncludeRootPackageSubdirHeaders: re2 has its sources in
+// re2/, but declares its only target in the root package. The compile of
+// `#include "re2/re2.h"` needs the package in the include path, unless the
+// package is the root of the workspace, which Bazel always searches (and
+// rejects as an entry of includes).
+func TestEmit_Split_RootIncludeRootPackageSubdirHeaders(t *testing.T) {
+	for base, want := range map[string]bool{"elements/x": true, "": false} {
+		pkg := &ir.Package{
+			Name: "x",
+			Targets: []ir.Target{
+				{Name: "re2", Kind: ir.KindCCLibrary, Srcs: []string{"re2/re2.cc"}, Hdrs: []string{"re2/re2.h"}, RootInclude: true},
+			},
+			SubPackages: map[string]string{"re2": ""},
+		}
+		tree, err := bazel.EmitSplit(pkg, bazel.Options{BazelPackagePath: base})
+		if err != nil {
+			t.Fatalf("EmitSplit: %v", err)
+		}
+		if got := contains(string(tree[""]), `includes = ["."]`); got != want {
+			t.Errorf("package %q: includes = [\".\"] is %v, want %v:\n%s", base, got, want, tree[""])
+		}
+	}
+}
+
 // TestEmit_Split_RootIncludeSourceKeyNoPrefix: in the SourceKey regime hdrs
 // stay element-root-relative (they already carry the `glm/` prefix), so a
 // RootInclude target must NOT get include_prefix — that would double-prefix

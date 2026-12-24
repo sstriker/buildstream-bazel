@@ -33,6 +33,12 @@ local_path_override(
 
 # Changes that Bonanza needs, copied from its own MODULE.bazel.
 single_version_override(
+    module_name = "catch2",
+    # Bonanza does not accept substitutions whose keys are prefixes of others.
+    patches = ["//:patches/catch2/substitutions.diff"],
+)
+
+single_version_override(
     module_name = "protobuf",
     patches = ["//:patches/protobuf/repo_name.diff"],
 )
@@ -44,7 +50,16 @@ single_version_override(
 
 single_version_override(
     module_name = "rules_cc",
-    patches = ["//:patches/rules_cc/repo_name.diff"],
+    patches = [
+        "//:patches/rules_cc/repo_name.diff",
+        # Bonanza does not provide cc_internal.rule_class(), which is only
+        # called for libraries that have alwayslink set.
+        "//:patches/rules_cc/rule_class.diff",
+        # Rules that link without the "cpp_link" exec group, such as
+        # fortran_library(), test for a toolchain by a label that has no
+        # canonical form in Bonanza.
+        "//:patches/rules_cc/toolchain_type.diff",
+    ],
 )
 
 single_version_override(
@@ -56,6 +71,119 @@ register_execution_platforms("//:worker")
 
 # The projects of docs/survey-corpus.md, with the flags of scripts/build-lens/.
 corpus = use_extension("@bonanza_rules//:extensions.bzl", "corpus")
+
+# Dependencies that find_package() has to locate during conversion.
+corpus.install(
+    name = "abseil",
+    defines = ["ABSL_PROPAGATE_CXX_STD=ON"],
+    destination = "/tmp/absl-install",
+    sha256 = "4314e2a7cbac89cac25a2f2322870f343d81579756ceff7f431803c2c9090195",
+    strip_prefix = "abseil-cpp-20260107.1",
+    url = "https://github.com/abseil/abseil-cpp/archive/refs/tags/20260107.1.tar.gz",
+)
+corpus.install(
+    name = "bde_tools",
+    build = False,
+    destination = "/tmp/bde-tools",
+    sha256 = "7796f2db05ef009f4ee7c036c4c5861bc12a45dc39f5b9539bd53794f6a1e783",
+    strip_prefix = "bde-tools-4.38.0.0",
+    url = "https://github.com/bloomberg/bde-tools/archive/refs/tags/4.38.0.0.tar.gz",
+)
+corpus.install(
+    name = "catch2",
+    destination = "/tmp/catch2-install",
+    sha256 = "8d723b0535c94860ef8cf6231580fa47d67a3416757ecb10639e40d748ab6c71",
+    strip_prefix = "Catch2-3.5.3",
+    url = "https://github.com/catchorg/Catch2/archive/refs/tags/v3.5.3.tar.gz",
+)
+corpus.project(
+    name = "abseil",
+    imports_manifest = "@buildstream_bazel//:testdata/fidelity/abseil-imports.json",
+    sha256 = "4314e2a7cbac89cac25a2f2322870f343d81579756ceff7f431803c2c9090195",
+    strip_prefix = "abseil-cpp-20260107.1",
+    url = "https://github.com/abseil/abseil-cpp/archive/refs/tags/20260107.1.tar.gz",
+)
+corpus.project(
+    name = "bde",
+    convert_flags = [
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/bde-tools",
+        "--cmake-define",
+        "CMAKE_INSTALL_LIBDIR=lib",
+    ],
+    prefixes = {"bde_tools": "/tmp/bde-tools"},
+    prune_subdirs = [
+        "groups/CMakeLists.txt:bdl",
+        "groups/CMakeLists.txt:bal",
+        "groups/CMakeLists.txt:bbl",
+        "CMakeLists.txt:standalones",
+        "thirdparty/CMakeLists.txt:\"inteldfp/LIBRARY\"",
+        "thirdparty/CMakeLists.txt:pcre2",
+    ],
+    sha256 = "0a8eba6db1a643208f91d3c806bd51a3e7bf6f77ad7c58c200097d4dd961d323",
+    strip_prefix = "bde-4.38.0.0",
+    url = "https://github.com/bloomberg/bde/archive/refs/tags/4.38.0.0.tar.gz",
+)
+corpus.project(
+    name = "boost-core",
+    sha256 = "0444b7741bcf20f80ff6a4d191a920f6aba92d26734c81fa481f8fd0a274b487",
+    strip_prefix = "core-boost-1.90.0",
+    url = "https://github.com/boostorg/core/archive/refs/tags/boost-1.90.0.tar.gz",
+)
+corpus.project(
+    name = "brotli",
+    sha256 = "816c96e8e8f193b40151dad7e8ff37b1221d019dbcb9c35cd3fadbfe6477dfec",
+    strip_prefix = "brotli-1.2.0",
+    url = "https://github.com/google/brotli/archive/refs/tags/v1.2.0.tar.gz",
+)
+corpus.project(
+    name = "catch2",
+    sha256 = "8d723b0535c94860ef8cf6231580fa47d67a3416757ecb10639e40d748ab6c71",
+    strip_prefix = "Catch2-3.5.3",
+    url = "https://github.com/catchorg/Catch2/archive/refs/tags/v3.5.3.tar.gz",
+)
+corpus.project(
+    name = "cryptoauthlib",
+    convert_flags = [
+        "--cmake-define",
+        "ATCA_MBEDTLS=ON",
+    ],
+    sha256 = "8b74a84f0a0e2f20de2200cde4ce1ece2f98c6061a4aff76fdb9fabcb30d84d2",
+    strip_prefix = "cryptoauthlib-3.8.0",
+    url = "https://github.com/MicrochipTech/cryptoauthlib/archive/refs/tags/v3.8.0.tar.gz",
+)
+corpus.project(
+    name = "curl",
+    convert_flags = [
+        "--cmake-define",
+        "BUILD_TESTING=ON",
+        "--cmake-define",
+        "BUILD_LIBCURL_DOCS=OFF",
+        "--cmake-define",
+        "ENABLE_CURL_MANUAL=OFF",
+    ],
+    sha256 = "78baef817c33a0a11b990d031a706dc1486f614b581e22949fc101add32c4cc8",
+    strip_prefix = "curl-curl-8_11_1",
+    url = "https://github.com/curl/curl/archive/refs/tags/curl-8_11_1.tar.gz",
+)
+corpus.project(
+    name = "eigen",
+    convert_flags = [
+        "--cmake-define",
+        "EIGEN_BUILD_TESTING=OFF",
+        "--cmake-define",
+        "EIGEN_BUILD_BLAS=OFF",
+        "--cmake-define",
+        "EIGEN_BUILD_LAPACK=OFF",
+        "--cmake-define",
+        "EIGEN_BUILD_DOC=OFF",
+        "--cmake-define",
+        "EIGEN_BUILD_DEMOS=OFF",
+    ],
+    sha256 = "b93c667d1b69265cdb4d9f30ec21f8facbbe8b307cf34c0b9942834c6d4fdbe2",
+    strip_prefix = "eigen-3.4.1",
+    url = "https://gitlab.com/libeigen/eigen/-/archive/3.4.1/eigen-3.4.1.tar.gz",
+)
 corpus.project(
     name = "fmt",
     sha256 = "6cb1e6d37bdcb756dbbe59be438790db409cdb4868c66e888d5df9f13f7c027f",
@@ -63,13 +191,245 @@ corpus.project(
     url = "https://github.com/fmtlib/fmt/archive/refs/tags/11.0.2.tar.gz",
 )
 corpus.project(
+    name = "glm",
+    convert_flags = [
+        "--cmake-define",
+        "CMAKE_CXX_FLAGS=-w",
+    ],
+    sha256 = "9f3174561fd26904b23f0db5e560971cbf9b3cbda0b280f04d5c379d03bf234c",
+    strip_prefix = "glm-1.0.1",
+    url = "https://github.com/g-truc/glm/archive/refs/tags/1.0.1.tar.gz",
+)
+corpus.project(
+    name = "glog",
+    sha256 = "00e4a87e87b7e7612f519a41e491f16623b12423620006f59f5688bfd8d13b08",
+    strip_prefix = "glog-0.7.1",
+    url = "https://github.com/google/glog/archive/refs/tags/v0.7.1.tar.gz",
+)
+corpus.project(
+    name = "googletest",
+    sha256 = "65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c",
+    strip_prefix = "googletest-1.17.0",
+    url = "https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz",
+)
+corpus.project(
+    name = "libevent",
+    sha256 = "7180a979aaa7000e1264da484f712d403fcf7679b1e9212c4e3d09f5c93efc24",
+    strip_prefix = "libevent-release-2.1.12-stable",
+    url = "https://github.com/libevent/libevent/archive/refs/tags/release-2.1.12-stable.tar.gz",
+)
+corpus.project(
+    name = "libpng",
+    convert_flags = ["--cmake-script-bake=true"],
+    sha256 = "fecc95b46cf05e8e3fc8a414750e0ba5aad00d89e9fdf175e94ff041caf1a03a",
+    strip_prefix = "libpng-1.6.43",
+    url = "https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.43.tar.gz",
+)
+corpus.project(
+    name = "libxml2",
+    sha256 = "5c6060277173270356c3f1c321a640ab629bdabc5e5ba9095b99e00759ba0c39",
+    strip_prefix = "libxml2-2.15.3",
+    url = "https://github.com/GNOME/libxml2/archive/refs/tags/v2.15.3.tar.gz",
+)
+corpus.project(
+    name = "llvm",
+    convert_flags = [
+        "--cmake-define",
+        "LLVM_TARGETS_TO_BUILD=X86",
+        "--cmake-define",
+        "LLVM_INCLUDE_TESTS=OFF",
+        "--cmake-define",
+        "LLVM_INCLUDE_EXAMPLES=OFF",
+        "--cmake-define",
+        "LLVM_INCLUDE_BENCHMARKS=OFF",
+        "--cmake-define",
+        "LLVM_INCLUDE_DOCS=OFF",
+        "--cmake-define",
+        "LLVM_INCLUDE_TOOLS=OFF",
+        "--cmake-define",
+        "LLVM_ENABLE_BINDINGS=OFF",
+        "--cmake-define",
+        "LLVM_ENABLE_ASSERTIONS=ON",
+        "--cmake-define",
+        "LLVM_APPEND_VC_REV=OFF",
+        "--cmake-script-bake",
+    ],
+    # Not converted, but 60 000 files. The limit is 100 000 per action.
+    delete = [
+        "benchmarks",
+        "docs",
+        "examples",
+        "test",
+        "unittests",
+    ],
+    extra_archives = {
+        "elements/cmake": [
+            "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-20.1.8.tar.gz",
+            "a6cbad9b2243b17e87795817cfff2107d113543a12486586f8a055a2bb044963",
+            "llvm-project-llvmorg-20.1.8/cmake",
+        ],
+        "elements/third-party": [
+            "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-20.1.8.tar.gz",
+            "a6cbad9b2243b17e87795817cfff2107d113543a12486586f8a055a2bb044963",
+            "llvm-project-llvmorg-20.1.8/third-party",
+        ],
+    },
+    sha256 = "a6cbad9b2243b17e87795817cfff2107d113543a12486586f8a055a2bb044963",
+    strip_prefix = "llvm-project-llvmorg-20.1.8/llvm",
+    url = "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-20.1.8.tar.gz",
+)
+corpus.project(
+    name = "mbedtls",
+    convert_flags = [
+        "--cmake-define",
+        "ENABLE_TESTING=OFF",
+        "--cmake-define",
+        "ENABLE_PROGRAMS=OFF",
+    ],
+    sha256 = "8b54fb9bcf4d5a7078028e0520acddefb7900b3e66fec7f7175bb5b7d85ccdca",
+    strip_prefix = "mbedtls-3.6.2",
+    url = "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2",
+)
+corpus.project(
+    name = "nlohmann-json",
+    convert_flags = [
+        "--cmake-define",
+        "JSON_BuildTests=OFF",
+    ],
+    sha256 = "0d8ef5af7f9794e3263480193c491549b2ba6cc74bb018906202ada498a79406",
+    strip_prefix = "json-3.11.3",
+    url = "https://github.com/nlohmann/json/archive/refs/tags/v3.11.3.tar.gz",
+)
+corpus.project(
+    name = "openblas",
+    convert_flags = [
+        "--cmake-define",
+        "CMAKE_SYSTEM_NAME=Linux",
+        "--cmake-define",
+        "CMAKE_SYSTEM_PROCESSOR=x86_64",
+        "--cmake-define",
+        "CORE=HASWELL",
+        "--cmake-define",
+        "TARGET=HASWELL",
+        "--cmake-define",
+        "TARGET_CORE=HASWELL",
+        "--cmake-define",
+        "BUILD_TESTING=OFF",
+        "--cmake-define",
+        "BUILD_BENCHMARKS=OFF",
+        "--cmake-define",
+        "NO_CBLAS=1",
+    ],
+    sha256 = "f1003466ad074e9b0c8d421a204121100b0751c96fc6fcf3d1456bd12f8a00a1",
+    strip_prefix = "OpenBLAS-0.3.28",
+    url = "https://github.com/OpenMathLib/OpenBLAS/archive/refs/tags/v0.3.28.tar.gz",
+)
+corpus.project(
+    name = "protobuf",
+    convert_flags = [
+        "--cmake-define",
+        "protobuf_BUILD_TESTS=OFF",
+        "--cmake-define",
+        "protobuf_ABSL_PROVIDER=package",
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install",
+        "--dump-vars=true",
+    ],
+    imports_manifest = "@buildstream_bazel//:scripts/build-lens/protobuf-imports.json",
+    prefixes = {"abseil": "/tmp/absl-install"},
+    sha256 = "597071a340acc5346494c119ba3a541825c3f81071fc783521b24e29a485d60f",
+    strip_prefix = "protobuf-6.31.1",
+    url = "https://github.com/protocolbuffers/protobuf/archive/refs/tags/v6.31.1.tar.gz",
+)
+corpus.project(
+    name = "re2",
+    convert_flags = [
+        "--cmake-define",
+        "RE2_BUILD_TESTING=OFF",
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install;/usr",
+    ],
+    imports_manifest = "@buildstream_bazel//:scripts/build-lens/re2-imports.json",
+    prefixes = {"abseil": "/tmp/absl-install"},
+    sha256 = "eb2df807c781601c14a260a507a5bb4509be1ee626024cb45acbd57cb9d4032b",
+    strip_prefix = "re2-2024-07-02",
+    url = "https://github.com/google/re2/archive/refs/tags/2024-07-02.tar.gz",
+)
+corpus.project(
+    name = "sdl",
+    convert_flags = [
+        "--cmake-define",
+        "SDL_REVISION=SDL3-survey",
+    ],
+    sha256 = "8a6ddc3e70de897f7921da275ac71e375de89dad802aa2932649d1fea9068478",
+    strip_prefix = "SDL-release-3.2.10",
+    url = "https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.2.10.tar.gz",
+)
+corpus.project(
+    name = "spdlog",
+    convert_flags = [
+        "--cmake-define",
+        "SPDLOG_BUILD_TESTS=ON",
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/catch2-install",
+    ],
+    imports_manifest = "@buildstream_bazel//:scripts/build-lens/spdlog-imports.json",
+    prefixes = {"catch2": "/tmp/catch2-install"},
+    sha256 = "1586508029a7d0670dfcb2d97575dcdc242d3868a259742b69f100801ab4e16b",
+    strip_prefix = "spdlog-1.14.1",
+    url = "https://github.com/gabime/spdlog/archive/refs/tags/v1.14.1.tar.gz",
+)
+corpus.project(
+    name = "vtk",
+    convert_flags = [
+        "--cmake-script-bake=true",
+        "--cmake-script-trace=true",
+        "--cmake-define",
+        "VTK_GIT_DESCRIBE=v9.4.2",
+    ],
+    sha256 = "b2e1a2a9a0f8d839f26fc023853db0466f7651dbcf0654575319df5376d8f438",
+    strip_prefix = "VTK-9.4.2",
+    url = "https://github.com/Kitware/VTK/archive/refs/tags/v9.4.2.tar.gz",
+)
+corpus.project(
     name = "zlib",
     sha256 = "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c",
     strip_prefix = "zlib-1.3.1",
     url = "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz",
 )
+corpus.project(
+    name = "zstd",
+    sha256 = "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
+    source_subdir = "build/cmake",
+    strip_prefix = "zstd-1.5.7",
+    url = "https://github.com/facebook/zstd/archive/refs/tags/v1.5.7.tar.gz",
+)
 use_repo(
     corpus,
+    "corpus_abseil",
+    "corpus_bde",
+    "corpus_boost_core",
+    "corpus_brotli",
+    "corpus_catch2",
+    "corpus_cryptoauthlib",
+    "corpus_curl",
+    "corpus_eigen",
     "corpus_fmt",
+    "corpus_glm",
+    "corpus_glog",
+    "corpus_googletest",
+    "corpus_libevent",
+    "corpus_libpng",
+    "corpus_libxml2",
+    "corpus_llvm",
+    "corpus_mbedtls",
+    "corpus_nlohmann_json",
+    "corpus_openblas",
+    "corpus_protobuf",
+    "corpus_re2",
+    "corpus_sdl",
+    "corpus_spdlog",
+    "corpus_vtk",
     "corpus_zlib",
+    "corpus_zstd",
 )
