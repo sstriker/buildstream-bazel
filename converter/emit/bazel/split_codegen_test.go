@@ -189,6 +189,36 @@ func TestEmitSplit_CodegenTool_NoSelfOutputRootHeaderDep(t *testing.T) {
 	}
 }
 
+// A codegen tool may generate files into a directory whose header lib only has
+// headers of the source tree, like LLVM's include/. The tool needs these, and
+// there is no cycle.
+func TestEmitSplit_CodegenTool_OutputRootWithoutGeneratedHeaders(t *testing.T) {
+	pkg := &ir.Package{
+		Name: "p",
+		Targets: []ir.Target{
+			{Name: "tblgen", Kind: ir.KindCCBinary, Srcs: []string{"tblgen.cc"}, Deps: []string{":support"}, Includes: []string{"include"}},
+			{Name: "support", Kind: ir.KindCCLibrary, Srcs: []string{"support.cc"}, Hdrs: []string{"include/llvm/ADT.h", "include/llvm/config.h"}, Includes: []string{"include"}},
+			{
+				Name:         "gen_x",
+				Kind:         ir.KindGenrule,
+				GenruleOuts:  []string{"include/llvm/Attributes.inc"},
+				GenruleCmd:   "$(execpath tblgen) -o $(RULEDIR)/include/llvm/Attributes.inc",
+				GenruleTools: []string{"tblgen"},
+			},
+			{Name: "config", Kind: ir.KindWriteFile, WriteFileOut: "include/llvm/config.h"},
+		},
+	}
+	tree, err := bazel.EmitSplit(pkg, bazel.Options{BazelPackagePath: "elements/p"})
+	if err != nil {
+		t.Fatalf("EmitSplit: %v", err)
+	}
+	for _, name := range []string{"tblgen", "support"} {
+		if rule := sliceRule(string(tree[""]), name); !strings.Contains(rule, "//elements/p/include:include_headers") {
+			t.Errorf("%s should dep the header lib:\n%s", name, rule)
+		}
+	}
+}
+
 // sliceRule returns the substring of body for the rule named n (best-effort:
 // from its `name = "n"` line to the next blank line).
 func sliceRule(body, n string) string {

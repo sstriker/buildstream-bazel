@@ -923,6 +923,7 @@ func planSplit(pkg *ir.Package, local bool) *splitPlan {
 
 	incRoots, allHdrs, realNames := collectSplitIncludeRoots(pkg)
 	roots := assignHeadersToRoots(p, incRoots, allHdrs)
+	pruneCodegenToolRoots(p, pkg)
 	synthesizeHeaderLibNames(p, roots, realNames)
 
 	// The full sub-package set = root ∪ target-declaring dirs ∪
@@ -1068,6 +1069,39 @@ func propagateCodegenToolRoots(p *splitPlan, pkg *ir.Package) {
 				for r := range roots {
 					p.codegenToolRoots[d][r] = true
 				}
+			}
+		}
+	}
+}
+
+// pruneCodegenToolRoots keeps only the output-roots whose header lib (or one
+// nested below it, which it forwards) holds headers that a tool generates.
+// There is no cycle to prevent otherwise, and without the header lib nothing
+// puts the root on the include path: LLVM's llvm-min-tblgen writes
+// include/llvm/**/*.inc, but include/'s header lib only has the headers of the
+// source tree and configured ones, that all libraries linked into it need.
+func pruneCodegenToolRoots(p *splitPlan, pkg *ir.Package) {
+	byTool := map[string]bool{}
+	for _, t := range pkg.Targets {
+		if t.Kind == ir.KindGenrule && len(t.GenruleTools) > 0 {
+			for _, o := range t.GenruleOuts {
+				byTool[o] = true
+			}
+		}
+	}
+	generated := map[string]bool{}
+	for r, hdrs := range p.headersIn {
+		if slices.ContainsFunc(hdrs, func(h string) bool { return byTool[h] }) {
+			// r and all directories above it.
+			for dir := r; dir != ""; dir = pathDir(dir) {
+				generated[dir] = true
+			}
+		}
+	}
+	for _, roots := range p.codegenToolRoots {
+		for r := range roots {
+			if !generated[r] {
+				delete(roots, r)
 			}
 		}
 	}

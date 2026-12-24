@@ -176,6 +176,21 @@ def use_rootfs(lines):
 # Commands of genrules refer to some sources by their path in the main
 # repository. This one is external.
 in_command = re.compile(r"(?:(?<![\w/.:@+-])|(?<=-I))(?=%s(?:/|\b))" % re.escape(package))
+
+
+def response_files(lines):
+    """Adjusts the files that commands get arguments from, like the ones of VTK."""
+    begin = 0
+    for i, line in enumerate(lines):
+        if line == "write_file(\n":
+            begin = i
+        elif re.match(r'    out = ".*\.(args|data)",$', line) and begin:
+            end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
+            for j in range(begin, end):
+                if lines[j].startswith("        "):
+                    lines[j] = in_command.sub(lambda _: options["external_root"], lines[j])
+
+
 for directory, _, files in os.walk(root):
     if "BUILD.bazel" in files:
         path = os.path.join(directory, "BUILD.bazel")
@@ -183,7 +198,10 @@ for directory, _, files in os.walk(root):
             lines = f.readlines()
         for i, line in enumerate(lines):
             if line.startswith("    cmd = "):
-                lines[i] = in_command.sub(lambda _: options["external_root"], line)
+                line = in_command.sub(lambda _: options["external_root"], line)
+                # Bonanza lacks the former, and this is not the main repository.
+                lines[i] = line.replace("$(GENDIR)", "$(BINDIR)/" + options["external_root"].rstrip("/"))
+        response_files(lines)
         use_rootfs(lines)
         if umbrellas:
             lines = through_umbrella(lines)
