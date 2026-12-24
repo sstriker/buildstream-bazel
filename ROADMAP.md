@@ -32,6 +32,11 @@ transition cleanly.
 
 ## Next
 
+- **Bonanza: build all of freedesktop-sdk.** `bonanza/freedesktop_sdk`
+  describes all 991 elements that freedesktop-sdk's `make build` needs, and
+  can build those of its bootstrap. The later ones, and the kinds of elements
+  that only those use (Flatpak images, for one), have yet to be tried. The
+  result should then be compared to that of BuildStream.
 - **Bonanza rules: let conversions ask for their inputs.** `bonanza/rules`
   converts a project in a repository rule that gets the project's entire
   source tree, so an edit to any file repeats the conversion. The way that

@@ -1,0 +1,273 @@
+"""Writes the BuildStream elements that Bonanza should build to a lockfile.
+
+Usage, from a checkout of freedesktop-sdk, with BuildStream 2.8's Python:
+
+    python3 resolve.py <commit of the checkout> <output> <element>...
+
+BuildStream itself loads the project, so that includes, options, variables and
+junctions have the meaning that it gives to them. What remains is the sources to
+obtain, the order in which to stage dependencies, and the commands to run.
+"""
+
+import contextlib
+import io
+import json
+import re
+import sys
+
+from buildstream import BuildElement, Element, ScriptElement
+from buildstream._frontend.app import App
+from buildstream.types import _PipelineSelection, _Scope
+
+COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
+
+
+def private(obj, cls, name):
+    return getattr(obj, "_%s__%s" % (cls, name))
+
+
+def urls(source, url):
+    """All locations of a URL that has an alias, mirrors first."""
+    alias, colon, path = url.partition(":")
+    uris = source._get_project().get_alias_uris(alias, first_pass=False, tracking=False) if colon else []
+    return [uri._mirror + path for uri in uris] or [url]
+
+
+def escape_go(path):
+    """Module proxies may not distinguish upper case from lower case."""
+    return re.sub("[A-Z]", lambda m: "!" + m[0].lower(), path)
+
+
+def resolve_crate(source, crate):
+    result = {"name": crate.name, "version": crate.version}
+    if hasattr(crate, "commit"):
+        return result | {
+            "urls": urls(source, crate.repo_mirrored),
+            "commit": crate.commit,
+            "repo": source.translate_url(crate.repo, primary=False),
+            "query": crate.query or {},
+        }
+    url = source.url + "%s/%s-%s.crate" % (crate.name, crate.name, crate.version)
+    return result | {"urls": urls(source, url), "sha256": crate.sha}
+
+
+def resolve_source(source):
+    kind = source.get_kind()
+    result = {"kind": kind}
+    if source._directory:
+        result["directory"] = source._directory.strip("/")
+    if kind == "docker":
+        result |= {"registry": source.registry_url, "image": source.image.strip("/"), "digest": source.digest}
+    elif kind == "git_repo":
+        tag, depth, commit = re.fullmatch(r"(?:(.*)-(\d+)-g)?([0-9a-f]{40})", source.ref).groups()
+        result |= {"urls": urls(source, source.url), "commit": commit}
+        if tag:
+            result |= {"tag": tag, "depth": int(depth)}
+    elif kind == "git_module":
+        result |= {"urls": urls(source, source.original_url), "commit": source.mirror.ref, "path": source.path}
+    elif kind in ("anitya", "cpan"):
+        fetcher = source.fetcher
+        result |= {"urls": urls(source, fetcher.url + (fetcher.suffix or "")), "sha256": fetcher.sha256sum}
+        if getattr(source, "exclude", None):
+            result["exclude"] = list(source.exclude)
+    elif kind == "pypi":
+        fetcher = source.fetcher
+        result |= {"urls": urls(source, fetcher.url + fetcher.suffix), "sha256": fetcher.sha256sum}
+    elif kind == "cargo2":
+        result |= {
+            "vendor_dir": source.vendor_dir,
+            "registry": source.translate_url(source.url),
+            "files": [resolve_crate(source, crate) for crate in source.crates],
+        }
+    elif kind == "go_mod_vendor":
+        result["files"] = [{
+            "module": m["module"],
+            "version": m["version"],
+            "urls": urls(source, "%s/%s/@v/%s.zip" % (
+                source.proxy_url.rstrip("/"), escape_go(m["module"]), escape_go(m["version"]))),
+            "sha256": m["sha256sum"],
+        } for m in source.ref]
+    elif kind in ("tar", "zip", "remote"):
+        result |= {"urls": urls(source, source.original_url), "sha256": source.ref}
+        if kind == "remote":
+            result |= {"filename": source.filename, "executable": source.executable}
+        else:
+            result["base_dir"] = source.base_dir
+    elif kind in ("local", "patch", "patch_queue"):
+        result["path"] = source.path
+        if kind == "patch":
+            result["strip"] = source.strip_level
+    else:
+        # The build fails if it gets to an element that has this.
+        result["unsupported"] = True
+    return result
+
+
+def layout(element, locations):
+    """Which elements to stage where, in the order of BuildStream."""
+    if not locations:
+        return [["/", [e.name for e in element.dependencies()]]]
+    return [
+        [location, [e.name for e in element.dependencies([d for d, _ in locations[location]])]]
+        for location in sorted(locations)
+    ]
+
+
+def resolve_element(element):
+    kind = element.get_kind()
+    result = {"kind": kind, "sources": [resolve_source(s) for s in element.sources()]}
+    public = element.get_public_data("bst")
+    splits = public.get_mapping("split-rules", None)
+    result["public"] = {
+        "integration-commands": public.get_str_list("integration-commands", []),
+        "split-rules": {k: v.as_str_list() for k, v in splits.items()} if splits else {},
+        "environment": element.get_environment(),
+    }
+    if isinstance(element, BuildElement):
+        commands = private(element, "BuildElement", "commands")
+        subdir = element._command_subdir
+        root = element.get_variable("build-root")
+        result |= {
+            "type": "build",
+            "build-root": root,
+            "install-root": element.get_variable("install-root"),
+            "directory": "%s/%s" % (root, subdir) if subdir else root,
+            "layout": layout(element, private(element, "BuildElement", "layout")),
+            "commands": [c for group in COMMAND_GROUPS for c in commands[group]],
+        }
+        if private(element, "BuildElement", "digest_environment"):
+            result["unsupported"] = "digest-environment"
+    elif isinstance(element, ScriptElement):
+        commands = private(element, "ScriptElement", "commands")
+        result |= {
+            "type": "script",
+            "install-root": private(element, "ScriptElement", "install_root"),
+            "directory": private(element, "ScriptElement", "cwd") or "/",
+            "layout": layout(element, private(element, "ScriptElement", "layout")),
+            "commands": [c for group in commands.values() for c in group],
+        }
+    elif kind == "import":
+        result |= {"type": kind, "source": element.source, "target": element.target, "layout": []}
+    elif kind == "stack":
+        result |= {"type": kind, "layout": []}
+    elif kind == "compose":
+        result |= {
+            "type": kind,
+            "layout": layout(element, None),
+            "include": element.include,
+            "exclude": element.exclude,
+            "include-orphans": element.include_orphans,
+            "integrate": element.integration,
+        }
+    elif kind == "filter":
+        result |= {
+            "type": kind,
+            "layout": [["/", [e.name for e in element._dependencies(_Scope.BUILD, recurse=False)]]],
+            "include": element.include,
+            "exclude": element.exclude,
+            "include-orphans": element.include_orphans,
+            "pass-integration": element.pass_integration,
+        }
+    elif kind == "flatpak_image":
+        locations = private(element, "FlatpakImageElement", "layout")
+        result |= {
+            "type": kind,
+            "layout": [[location, [e.name for e in element.dependencies(locations[location])]]
+                       for location in sorted(locations)],
+            "directory": element.directory,
+            "include": element.include,
+            "exclude": element.exclude,
+            "component-type": element.component_type,
+            "component-ids": element.component_ids,
+            "metadata": {name: dict(element.metadata[name]) for name in element.metadata.sections()},
+        }
+    elif kind == "collect_integration":
+        result |= {
+            "type": kind,
+            "layout": [["/", [e.name for e in element.dependencies() if e.name not in element.ignore]]],
+            "path": element.script_path,
+        }
+    elif kind == "collect_manifest":
+        # This derives from the project's files alone.
+        directory = OutputDirectory()
+        element.assemble(directory)
+        result |= {"type": "files", "layout": [], "files": directory.files}
+    elif kind == "check_forbidden":
+        element.assemble(None)
+        result |= {"type": "files", "layout": [], "files": {}}
+    else:
+        result |= {"unsupported": "elements of kind " + kind, "layout": layout(element, None)}
+    return result
+
+
+class OutputDirectory:
+    """Stands in for the sandbox of elements that just write files."""
+
+    def __init__(self, path="", files=None):
+        self.path = path
+        self.files = {} if files is None else files
+
+    def get_virtual_directory(self):
+        return self
+
+    def open_directory(self, path, create=False):
+        return OutputDirectory(self.path + path.strip("/") + "/", self.files)
+
+    def exists(self, name):
+        return self.path + name in self.files
+
+    @contextlib.contextmanager
+    def open_file(self, name, mode):
+        output = io.StringIO()
+        yield output
+        self.files[self.path + name] = output.getvalue()
+
+
+def get_public_data(element, domain):
+    """Does not need the artifact, which only elements that replace the data have."""
+    changed = private(element, "Element", "dynamic_public")
+    return (changed or private(element, "Element", "public")).get_mapping(domain, None)
+
+
+def set_public_data(element, domain, data):
+    if private(element, "Element", "dynamic_public") is None:
+        element._Element__dynamic_public = private(element, "Element", "public").clone()
+    element._Element__dynamic_public[domain] = data
+
+
+def main():
+    commit, output, *targets = sys.argv[1:]
+    app = App.create({
+        "no_interactive": True, "colors": False, "directory": "", "config": "",
+        "log_file": "", "option": "",
+    })
+    Element.get_public_data = get_public_data
+    Element.set_public_data = set_public_data
+    elements = {}
+    with app.initialized():
+        for element in app.stream.load_selection(targets, selection=_PipelineSelection.ALL):
+            # The only junctions that contribute elements are other
+            # configurations of the project itself.
+            elements[element._get_full_name()] = resolve_element(element)
+    # Most elements have the same ones, which make up most of the lockfile.
+    shared = {"environment": [], "split-rules": []}
+    for element in elements.values():
+        for key, values in shared.items():
+            value = element["public"][key]
+            if value not in values:
+                values.append(value)
+            element["public"][key] = values.index(value)
+    with open(output, "w", encoding="utf-8") as f:
+        f.write('{"commit": %s,\n' % json.dumps(commit))
+        for key, values in shared.items():
+            f.write("%s: [\n%s\n],\n" % (json.dumps(key), ",\n".join(map(json.dumps, values))))
+        f.write('"elements": {\n')
+        f.write(",\n".join(
+            "%s: %s" % (json.dumps(name), json.dumps(elements[name], sort_keys=True))
+            for name in sorted(elements)
+        ))
+        f.write("\n}}\n")
+
+
+if __name__ == "__main__":
+    main()

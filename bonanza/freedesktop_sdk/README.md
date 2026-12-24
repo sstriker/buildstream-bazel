@@ -1,0 +1,57 @@
+# Building freedesktop-sdk with Bonanza
+
+This builds [freedesktop-sdk](https://gitlab.com/freedesktop-sdk/freedesktop-sdk)
+the way that BuildStream does, with every element being an action of Bonanza:
+
+    bonanza_bazel build @freedesktop_sdk//bootstrap/build/gcc-stage1
+
+`components/zlib.bst` becomes `@freedesktop_sdk//components/zlib`. Elements of
+a junction, like `cross-compilers/freedesktop-sdk-i686.bst:bootstrap/gcc.bst`,
+become `@freedesktop_sdk//cross-compilers/freedesktop-sdk-i686.bst/bootstrap/gcc`.
+
+This is not a conversion: elements run their own commands in a sandbox. The
+rules in [`../rules`](../rules) are what convert CMake projects to BUILD files.
+
+## How it works
+
+1. `resolve.py` uses BuildStream to load the project, and writes what it needs
+   to know about each element to `elements.json`: commands with all variables
+   expanded, sources, and the layout of the sandbox. BuildStream is not needed
+   after this.
+2. `repositories.bzl` declares a repository that has the sources of an element,
+   for each element that has any. `fetch.py` downloads them. The mirrors of
+   freedesktop-sdk are tried first, then upstream.
+3. `element.bzl` runs `build_element.py`, which does what BuildStream would do
+   to build the element: stage dependencies, run integration commands, stage
+   sources, run commands, and collect the result.
+
+Everything runs on the Python of [`../rootfs`](../rootfs), so workers need to
+provide nothing but a shell. The first element is an image that
+freedesktop-sdk publishes, and all others get built with the elements before
+them.
+
+Workers that permit unprivileged user namespaces are a lot faster, as `proot`
+has to be used elsewhere. GNU gettext takes 239 seconds instead of 518. Ubuntu
+needs the sysctl `kernel.apparmor_restrict_unprivileged_userns` to be 0.
+
+## Limits of the workers
+
+Actions of this project write more than those of most others. The
+`bonanza_worker` of the demo deployment allows for 1 GB and 100 000 files.
+`bootstrap/build/python3.bst` writes 979 MB by itself.
+
+## Updating
+
+In a checkout of freedesktop-sdk, using a Python that has BuildStream and the
+plugins that freedesktop-sdk needs:
+
+    python3 .../resolve.py $(git rev-parse HEAD) .../elements.json <element>...
+
+`elements.json` has the elements that `make build` of freedesktop-sdk builds.
+
+## Differences with BuildStream
+
+- Bonanza alters symlinks and does not store empty directories. Artifacts list
+  these in `tree.json`.
+- Commands have access to the network, if the worker has. BuildStream only
+  permits this for elements that ask for it.
