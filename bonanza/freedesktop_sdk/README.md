@@ -55,5 +55,7 @@ plugins that freedesktop-sdk needs:
 
 - Bonanza alters symlinks and does not store empty directories. Artifacts list
   these in `tree.json`.
+- Commands that change the owner of files do nothing. Workers do not permit it,
+  and artifacts do not record it in either case.
 - Commands have access to the network, if the worker has. BuildStream only
   permits this for elements that ask for it.
