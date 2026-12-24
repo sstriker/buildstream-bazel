@@ -365,6 +365,10 @@ type Options struct {
 	// sees the same map.
 	selectArmFamilies map[string]string
 
+	// linkKinds has the cc_library targets of the whole element that contain
+	// code (see linkKindsOf). EmitSplit sets it before partitioning.
+	linkKinds map[string]linkKind
+
 	// SourceKey, when non-empty, prefixes every source path in
 	// emitted cc_library/cc_binary/cc_test `srcs = [...]` with
 	// "@src_<SourceKey>//:" so project B references the bytes
@@ -451,6 +455,9 @@ func Emit(pkg *ir.Package) ([]byte, error) {
 // would see post-conversion.
 func EmitWithOptions(pkg *ir.Package, opts Options) ([]byte, error) {
 	opts.selectArmFamilies = pkg.SelectArmFamilies
+	if opts.linkKinds == nil {
+		opts.linkKinds = linkKindsOf(pkg)
+	}
 	// Pre-emit constraint pass. Catches the small set of
 	// Bazel-side semantic violations that have produced real
 	// operator bugs (empty genrule cmd #193, duplicate deps
@@ -1978,6 +1985,77 @@ func emitBoolFlagLoad(buf *bytes.Buffer, pkg *ir.Package) {
 	}
 }
 
+// linkKind tells how a cc_library takes part in linking.
+type linkKind int
+
+const (
+	linksArchive linkKind = iota + 1 // Members are used if something before it needs them.
+	linksObjects                     // alwayslink: all members are used.
+)
+
+func linkKindsOf(pkg *ir.Package) map[string]linkKind {
+	kinds := map[string]linkKind{}
+	for _, t := range pkg.Targets {
+		switch {
+		case t.Kind != ir.KindCCLibrary:
+		case t.Alwayslink:
+			kinds[t.Name] = linksObjects
+		case len(t.Srcs) > 0 || len(t.Deps) > 0:
+			kinds[t.Name] = linksArchive
+		}
+	}
+	return kinds
+}
+
+// objectsFirst moves object libraries to the front of sorted deps if there is
+// an archive before one of them. CMake passes $<TARGET_OBJECTS:x> to the linker
+// before any library, and linkers such as ld.bfd only take the members of an
+// archive that they know to be needed by then. OBJECT libraries seldom declare
+// what they need, so nothing else makes Bazel put these archives after them:
+// LLVM's obj.LLVMTableGenBasic uses LLVMSupport, which sorts before it.
+func objectsFirst(deps []string, kinds map[string]linkKind) (out []string, reordered bool) {
+	kind := func(dep string) linkKind {
+		if strings.HasPrefix(dep, "@") {
+			return linksArchive
+		}
+		return kinds[dep[strings.LastIndexByte(dep, ':')+1:]]
+	}
+	var others []string
+	seenArchive := false
+	for _, d := range deps {
+		switch kind(d) {
+		case linksObjects:
+			out = append(out, d)
+			reordered = reordered || seenArchive
+			continue
+		case linksArchive:
+			seenArchive = true
+		}
+		others = append(others, d)
+	}
+	if !reordered {
+		return deps, false
+	}
+	return append(out, others...), true
+}
+
+// markUnsorted keeps buildifier from sorting the flat list that expr starts with.
+func markUnsorted(expr build.Expr) {
+	for {
+		sum, ok := expr.(*build.BinaryExpr)
+		if !ok {
+			break
+		}
+		expr = sum.X
+	}
+	if list, ok := expr.(*build.ListExpr); ok && len(list.List) > 0 {
+		comments := list.List[0].Comment()
+		comments.Before = append(comments.Before, build.Comment{
+			Token: "# Objects go before the archives they use; do not sort.",
+		})
+	}
+}
+
 func ccTargetCall(t ir.Target, opts Options) (*build.CallExpr, error) {
 	// Compute the per-attribute baselines first (matching the
 	// existing single-platform sort/order conventions), then fold
@@ -1992,7 +2070,7 @@ func ccTargetCall(t ir.Target, opts Options) (*build.CallExpr, error) {
 	copts := escapeTokenizedList(append([]string(nil), t.Copts...)) // preserve order; flag order matters
 	defines := escapeTokenizedList(sortedCopy(t.Defines))
 	linkopts := escapeTokenizedList(append([]string(nil), t.LinkOpts...)) // preserve order
-	deps := sortedCopy(t.Deps)
+	deps, depsReordered := objectsFirst(sortedCopy(t.Deps), opts.linkKinds)
 	implementationDeps := sortedCopy(t.ImplementationDeps)
 
 	// cc_binary doesn't accept `hdrs` (Bazel 9 errors out where
@@ -2114,6 +2192,9 @@ func ccTargetCall(t ir.Target, opts Options) (*build.CallExpr, error) {
 				}
 			}
 		}
+	}
+	if depsReordered {
+		markUnsorted(v.DepsExpr)
 	}
 	// CUDA rules (cuda_library / cuda_binary / cuda_test from rules_cuda)
 	// accept a NARROWER attribute set than cc_*: they have no

@@ -44,6 +44,7 @@ import (
 // package; their cross-element labels keep the element-root form.
 func EmitSplit(pkg *ir.Package, opts Options) (map[string][]byte, error) {
 	local := opts.SourceKey == ""
+	opts.linkKinds = linkKindsOf(pkg)
 
 	// 1. Discover the package set and synthesize header libraries.
 	//    headerLibs maps an include-root dir → the synthesized header
