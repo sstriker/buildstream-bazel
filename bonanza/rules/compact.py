@@ -30,24 +30,81 @@ def _list(values):
     return "[\n%s    ]" % "".join("        %s,\n" % _quote(v) for v in values)
 
 
+class Source:
+    """A BUILD file that gets edited."""
+
+    def __init__(self, path):
+        self.path = path
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.calls = [s.value for s in ast.parse(text).body
+                      if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)]
+        # Offsets of the AST are in lines and UTF-8 bytes.
+        self.data = text.encode()
+        self.line_starts = [0]
+        for line in self.data.splitlines(keepends=True):
+            self.line_starts.append(self.line_starts[-1] + len(line))
+        self.edits = []
+
+    def begin(self, node):
+        return self.line_starts[node.lineno - 1] + node.col_offset
+
+    def end(self, node):
+        return self.line_starts[node.end_lineno - 1] + node.end_col_offset
+
+    def replace(self, node, replacement):
+        self.edits.append((self.begin(node), self.end(node), replacement))
+
+    def write(self):
+        out, position = [], 0
+        for start, stop, replacement in sorted(self.edits, key=lambda e: e[:2]):
+            out += [self.data[position:start], replacement.encode()]
+            position = stop
+        out.append(self.data[position:])
+        with open(self.path, "wb") as f:
+            f.write(b"".join(out))
+
+
 def compact(directory):
+    """Reduces the size of a package's BUILD file if it exceeds the limit."""
     path = os.path.join(directory, "BUILD.bazel")
-    if os.path.getsize(path) <= MAXIMUM_SIZE:
-        return
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    calls = [s.value for s in ast.parse(text).body
-             if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)]
+    for step in (share, outline):
+        if os.path.getsize(path) > MAXIMUM_SIZE:
+            step(directory, Source(path))
 
-    # Offsets of the AST are in lines and UTF-8 bytes.
-    data = text.encode()
-    line_starts = [0]
-    for line in data.splitlines(keepends=True):
-        line_starts.append(line_starts[-1] + len(line))
-    begin = lambda node: line_starts[node.lineno - 1] + node.col_offset
-    end = lambda node: line_starts[node.end_lineno - 1] + node.end_col_offset
-    edits = []
 
+def outline(directory, source):
+    """Moves all long lists to .bzl files, none of which are too large."""
+    names, files = {}, []
+    for call in source.calls:
+        for node in ast.walk(call):
+            values = _strings(node)
+            if not values or len(values) < 10:
+                continue
+            values = tuple(values)
+            if values not in names:
+                names[values] = "LIST_%d" % len(names)
+                definition = "%s = %s\n" % (names[values], _list(values))
+                if not files or files[-1][1] + len(definition.encode()) > MAXIMUM_SIZE:
+                    files.append([[], 0, []])
+                files[-1][0].append(definition)
+                files[-1][1] += len(definition.encode())
+                files[-1][2].append(names[values])
+            source.replace(node, names[values])
+    loads = ""
+    for i, (definitions, _, symbols) in enumerate(files):
+        name = "lists_%d.bzl" % i
+        with open(os.path.join(directory, name), "x", encoding="utf-8") as f:
+            f.writelines(definitions)
+        loads += "load(%s)\n" % ", ".join(map(_quote, [":" + name] + symbols))
+    start = source.begin(source.calls[0])
+    source.edits.append((start, start, loads))
+    source.write()
+
+
+def share(directory, source):
+    """Shares lists of headers, and copies large files instead of writing them."""
+    calls = source.calls
     # Let write_file() with large contents copy a file instead.
     copies = False
     for call in calls:
@@ -57,16 +114,16 @@ def compact(directory):
                 or sum(map(len, content)) < 4096
                 or getattr(arguments.get("newline"), "value", "auto") == "windows"):
             continue
-        source = "%s.contents" % arguments["out"].value
-        os.makedirs(os.path.dirname(os.path.join(directory, source)), exist_ok=True)
-        with open(os.path.join(directory, source), "x", encoding="utf-8", newline="") as f:
+        contents = "%s.contents" % arguments["out"].value
+        os.makedirs(os.path.dirname(os.path.join(directory, contents)), exist_ok=True)
+        with open(os.path.join(directory, contents), "x", encoding="utf-8", newline="") as f:
             f.write("\n".join(content))
-        edits.append((begin(call.func), end(call.func), "copy_file"))
+        source.replace(call.func, "copy_file")
         for keyword in call.keywords:
             if keyword.arg == "content":
-                edits.append((begin(keyword), end(keyword), "src = " + _quote(source)))
+                source.replace(keyword, "src = " + _quote(contents))
             elif keyword.arg == "newline":
-                edits.append((begin(keyword), end(keyword), "allow_symlink = False"))
+                source.replace(keyword, "allow_symlink = False")
         copies = True
 
     # Move headers that multiple targets have in common to variables. Unlike
@@ -84,20 +141,15 @@ def compact(directory):
     for node, headers, others in lists:
         if len(headers) >= 20 and count[headers] > 1:
             name = names.setdefault(headers, "_HEADERS_%d" % len(names))
-            edits.append((begin(node), end(node), "%s + %s" % (_list(others), name) if others else name))
+            source.replace(node, "%s + %s" % (_list(others), name) if others else name)
 
     # Variables have to follow load() and package().
     prologue = [c for c in calls if getattr(c.func, "id", "") in ("load", "package")]
     inserted = "".join("\n\n%s = %s" % (name, _list(headers)) for headers, name in names.items())
-    edits.append((end(prologue[-1]), end(prologue[-1]), inserted))
+    position = source.end(prologue[-1])
+    source.edits.append((position, position, inserted))
     if copies:
         load = 'load("@bazel_skylib//rules:copy_file.bzl", "copy_file")\n'
-        edits.append((begin(prologue[0]), begin(prologue[0]), load))
-
-    out, position = [], 0
-    for start, stop, replacement in sorted(edits, key=lambda e: e[:2]):
-        out += [data[position:start], replacement.encode()]
-        position = stop
-    out.append(data[position:])
-    with open(path, "wb") as f:
-        f.write(b"".join(out))
+        position = source.begin(prologue[0])
+        source.edits.append((position, position, load))
+    source.write()

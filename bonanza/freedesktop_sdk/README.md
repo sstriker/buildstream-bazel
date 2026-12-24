@@ -31,14 +31,16 @@ freedesktop-sdk publishes, and all others get built with the elements before
 them.
 
 Workers that permit unprivileged user namespaces are a lot faster, as `proot`
-has to be used elsewhere. GNU gettext takes 239 seconds instead of 518. Ubuntu
-needs the sysctl `kernel.apparmor_restrict_unprivileged_userns` to be 0.
+has to be used elsewhere. On a machine with 4 cores, GNU gettext takes 239
+seconds instead of 518. As a single process of `proot` handles the system calls
+of the entire build, having more cores makes the difference larger. Ubuntu needs
+the sysctl `kernel.apparmor_restrict_unprivileged_userns` to be 0.
 
 ## Limits of the workers
 
 Actions of this project write more than those of most others. The
 `bonanza_worker` of the demo deployment allows for 1 GB and 100 000 files.
-`bootstrap/build/python3.bst` writes 979 MB by itself.
+`bootstrap/build/gcc-stage1.bst` writes 6.6 GB, in 170 000 files.
 
 ## Updating
 
