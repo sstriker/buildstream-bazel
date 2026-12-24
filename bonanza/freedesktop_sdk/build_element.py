@@ -31,6 +31,12 @@ import namespaces
 
 START = time.monotonic()
 
+# Like BuildStream, give all sources the same modification time. Otherwise make
+# may attempt to regenerate files, such as configure scripts. It is the time that
+# files on Bonanza's workers have by default, as workers don't store it: those
+# that the kernel evicts from its cache get this time again.
+SOURCE_TIME = 946684800
+
 
 def log(message):
     print("[%7.1f] %s" % (time.monotonic() - START, message), file=sys.stderr, flush=True)
@@ -251,6 +257,7 @@ class Build:
                     # BuildStream only stores whether files are executable.
                     mode = os.stat(full).st_mode
                     os.chmod(full, 0o755 if mode & 0o100 or os.path.isdir(full) else 0o644)
+                    os.utime(full, (SOURCE_TIME, SOURCE_TIME))
         log("Staged sources")
 
     def unpack(self, archive, destination, base_dir, exclude=()):
