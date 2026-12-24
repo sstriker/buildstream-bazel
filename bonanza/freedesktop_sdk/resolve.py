@@ -21,6 +21,13 @@ from buildstream.types import _PipelineSelection, _Scope
 
 COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
+# Hundreds of elements wait for these, so that there is often nothing else for a
+# worker to do. The others use as many jobs as this machine has processors, at
+# most eight.
+PARALLEL_ELEMENTS = ["components/_private/gcc-base.bst", "components/llvm.bst", "components/rust.bst"]
+PARALLEL_JOBS = 12
+JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
+
 
 def private(obj, cls, name):
     return getattr(obj, "_%s__%s" % (cls, name))
@@ -123,6 +130,14 @@ def layout(element, locations):
     ]
 
 
+def environment(element):
+    result = element.get_environment()
+    if element._get_full_name() in PARALLEL_ELEMENTS:
+        for name in set(JOBS_VARIABLES) & set(result):
+            result[name] = re.sub(r"^(-j)?\d+$", r"\g<1>%d" % PARALLEL_JOBS, result[name])
+    return result
+
+
 def resolve_element(element):
     kind = element.get_kind()
     result = {"kind": kind, "sources": [resolve_source(s) for s in element.sources()]}
@@ -131,7 +146,7 @@ def resolve_element(element):
     result["public"] = {
         "integration-commands": public.get_str_list("integration-commands", []),
         "split-rules": {k: v.as_str_list() for k, v in splits.items()} if splits else {},
-        "environment": element.get_environment(),
+        "environment": environment(element),
     }
     if isinstance(element, BuildElement):
         commands = private(element, "BuildElement", "commands")
