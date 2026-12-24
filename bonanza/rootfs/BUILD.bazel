@@ -1,0 +1,5 @@
+exports_files([
+    "enter.sh",
+    "make_rootfs.py",
+    "rootfs.lock",
+])

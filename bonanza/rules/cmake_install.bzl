@@ -1,0 +1,30 @@
+"""A CMake project built and installed by CMake itself.
+
+Lets find_package() of a project that depends on it succeed at the time of
+conversion. The build uses the converted or BCR version of the dependency.
+"""
+
+load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
+
+def _cmake_install_impl(rctx):
+    rctx.download_and_extract(
+        url = rctx.attr.url,
+        sha256 = rctx.attr.sha256,
+        stripPrefix = rctx.attr.strip_prefix,
+        output = "src",
+    )
+    run_in_rootfs(rctx, ["python3", rctx.path(rctx.attr._install), "src", "prefix", rctx.attr.destination] + rctx.attr.defines)
+    rctx.delete("src")
+    rctx.file("BUILD.bazel", "")
+
+cmake_install = repository_rule(
+    implementation = _cmake_install_impl,
+    attrs = ROOTFS_ATTRS | {
+        "defines": attr.string_list(),
+        "destination": attr.string(mandatory = True),
+        "sha256": attr.string(mandatory = True),
+        "strip_prefix": attr.string(),
+        "url": attr.string(mandatory = True),
+        "_install": attr.label(default = "//:install.py"),
+    },
+)

@@ -1,0 +1,52 @@
+"""The converters, compiled from this repository's sources, and CMake."""
+
+_GO_URL = "https://dl.google.com/go/go1.25.14.linux-amd64.tar.gz"
+_GO_SHA256 = "a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712"
+
+# Keep in sync with CMAKE_VERSION in the Makefile.
+_CMAKE_VERSION = "4.3.3"
+_CMAKE_SHA256 = "927b2368a946c37269c3a66225ab00544e756459cdd0b5d0da438694fb9ff802"
+
+_TOOLS = {
+    "convert-element-cmake": "./converter/cmd/convert-element-cmake",
+}
+
+def _converter_tools_impl(rctx):
+    rctx.download_and_extract(
+        url = "https://github.com/Kitware/CMake/releases/download/v{0}/cmake-{0}-linux-x86_64.tar.gz".format(_CMAKE_VERSION),
+        sha256 = _CMAKE_SHA256,
+        stripPrefix = "cmake-{}-linux-x86_64".format(_CMAKE_VERSION),
+        output = "cmake",
+    )
+    rctx.delete("cmake/doc")
+    rctx.delete("cmake/man")
+    rctx.download_and_extract(url = _GO_URL, sha256 = _GO_SHA256, stripPrefix = "go", output = "go")
+
+    here = str(rctx.path("."))
+    for name, package in _TOOLS.items():
+        result = rctx.execute(
+            # -trimpath and -buildvcs=false: equal sources should yield equal
+            # binaries, so that projects are only converted again if needed.
+            [here + "/go/bin/go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", here + "/bin/" + name, package],
+            environment = {
+                "CGO_ENABLED": "0",
+                "GOCACHE": here + "/gocache",
+                "GOFLAGS": "-mod=readonly",
+                "GOPATH": here + "/gopath",
+                "GOTOOLCHAIN": "local",
+                "HOME": here,
+            },
+            timeout = 1800,
+            working_directory = str(rctx.path(rctx.attr._go_mod).dirname),
+        )
+        if result.return_code != 0:
+            fail("Failed to build {}: {}".format(name, result.stderr))
+
+    # The module cache is read-only, which rctx.delete() does not deal with.
+    rctx.execute(["sh", "-c", "chmod -R u+w gopath && rm -rf go gocache gopath .config"])
+    rctx.file("BUILD.bazel", "exports_files(glob([\"bin/*\"]))\n")
+
+converter_tools = repository_rule(
+    implementation = _converter_tools_impl,
+    attrs = {"_go_mod": attr.label(default = "@buildstream_bazel//:go.mod")},
+)

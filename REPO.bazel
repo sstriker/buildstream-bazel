@@ -1,0 +1,12 @@
+# Directories that the converters are not built from. The nested modules among
+# them are uploaded separately.
+ignore_directories([
+    ".git",
+    "bonanza",
+    "build",
+    "docs",
+    "examples",
+    "experiments",
+    "rules_buildstream_bazel",
+    "testdata",
+])

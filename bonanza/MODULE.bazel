@@ -1,0 +1,75 @@
+"""Converts and builds the survey corpus on a Bonanza cluster."""
+
+module(name = "bonanza_corpus")
+
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "bonanza_rootfs")
+bazel_dep(name = "bonanza_rules")
+bazel_dep(name = "buildstream_bazel")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "protobuf", version = "36.2")
+bazel_dep(name = "rules_buildstream_bazel")
+bazel_dep(name = "rules_cc", version = "0.2.22")
+
+local_path_override(
+    module_name = "bonanza_rootfs",
+    path = "rootfs",
+)
+
+local_path_override(
+    module_name = "bonanza_rules",
+    path = "rules",
+)
+
+local_path_override(
+    module_name = "buildstream_bazel",
+    path = "..",
+)
+
+local_path_override(
+    module_name = "rules_buildstream_bazel",
+    path = "../rules_buildstream_bazel",
+)
+
+# Changes that Bonanza needs, copied from its own MODULE.bazel.
+single_version_override(
+    module_name = "protobuf",
+    patches = ["//:patches/protobuf/repo_name.diff"],
+)
+
+single_version_override(
+    module_name = "rules_android",
+    patches = ["//:patches/rules_android/config_feature_flag.diff"],
+)
+
+single_version_override(
+    module_name = "rules_cc",
+    patches = ["//:patches/rules_cc/repo_name.diff"],
+)
+
+single_version_override(
+    module_name = "rules_python",
+    patches = ["//:patches/rules_python/recursive-enum.diff"],
+)
+
+register_execution_platforms("//:worker")
+
+# The projects of docs/survey-corpus.md, with the flags of scripts/build-lens/.
+corpus = use_extension("@bonanza_rules//:extensions.bzl", "corpus")
+corpus.project(
+    name = "fmt",
+    sha256 = "6cb1e6d37bdcb756dbbe59be438790db409cdb4868c66e888d5df9f13f7c027f",
+    strip_prefix = "fmt-11.0.2",
+    url = "https://github.com/fmtlib/fmt/archive/refs/tags/11.0.2.tar.gz",
+)
+corpus.project(
+    name = "zlib",
+    sha256 = "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c",
+    strip_prefix = "zlib-1.3.1",
+    url = "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz",
+)
+use_repo(
+    corpus,
+    "corpus_fmt",
+    "corpus_zlib",
+)

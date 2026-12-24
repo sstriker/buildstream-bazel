@@ -1,0 +1,9 @@
+module(name = "bonanza_rootfs")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.22")
+
+rootfs = use_extension("//:extensions.bzl", "rootfs")
+use_repo(rootfs, "ubuntu_rootfs")
+
+register_toolchains("@ubuntu_rootfs//:cc_toolchain")

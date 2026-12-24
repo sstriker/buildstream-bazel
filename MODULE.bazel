@@ -1,0 +1,7 @@
+"""Exposes the converters' Go sources to other modules.
+
+Used by the Bonanza workspace in bonanza/, which builds the converters on the
+cluster. The converters are otherwise built by the Makefile.
+"""
+
+module(name = "buildstream_bazel")
