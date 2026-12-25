@@ -31,6 +31,9 @@ import zipfile
 
 import namespaces
 
+# Workers don't permit it. If this were to fail, permissions would not be set.
+tarfile.TarFile.chown = lambda *_: None
+
 # Modules that only a few elements need are imported where they are used, and are
 # only inputs of those elements. Otherwise changing them rebuilds everything.
 START = time.monotonic()
