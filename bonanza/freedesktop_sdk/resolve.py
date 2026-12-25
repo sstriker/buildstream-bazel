@@ -77,6 +77,28 @@ perl Build.PL"""),
     "extensions/platform-vaapi-intel/intel-media-driver.bst": [
         (r"^cmake --build ", "timeout 3000 cmake --build "),
     ],
+    # OSTree divides by the block size of the file system that the repository is on,
+    # which is zero for the one of Buildbarn's workers. It only looks at the
+    # repository's top-level directory, so have that on a tmpfs for the time being.
+    # TODO: Remove this once workers report a block size.
+    "flatpak-release-repo.bst": [
+        (r"^(ostree init --repo=(\S+) .*)$", r"""\1
+ostree --repo=\2 config set core.min-free-space-percent 0
+mkdir \2.data
+mv \2/objects \2/tmp \2.data/
+top=$(mktemp -d -p /dev/shm)
+cp -a \2/. $top/
+ln -s \2.data/objects \2.data/tmp $top/
+rm -r \2
+ln -s $top \2"""),
+        (r"^(flatpak build-export .* (\S+) \S+/flatpak-images-platform-codecs-extra .*)$", r"""\1
+top=$(readlink \2)
+rm \2 $top/objects $top/tmp
+mkdir \2
+cp -a $top/. \2.data/objects \2.data/tmp \2/
+rm -r $top \2.data
+ostree --repo=\2 config unset core.min-free-space-percent"""),
+    ],
     # This changes configuration files of dependencies.
     "tests/sdk-integration.bst": [
         (r"^(\S+/freedesktop-post\.sh)$", """find /etc -type f -exec sh -c 'for f; do

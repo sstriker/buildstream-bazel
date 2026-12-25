@@ -32,15 +32,17 @@ transition cleanly.
 
 ## Next
 
-- **Bonanza: build all of freedesktop-sdk.** Of the 991 elements that
-  freedesktop-sdk's `make build` needs, 982 build with
-  `bonanza/freedesktop_sdk`. `components/grpc`, `components/linux`,
-  `intel-media-driver` and `cross-compilers/gcc-i686` have yet to finish within
-  the hour that actions can take. Five others need one of the elements that
-  failed, and have yet to be tried. The result should then be compared to that
-  of BuildStream. `build_element.py` should also handle archives without a
-  top-level directory, instead of `resolve.py` doing so for `plocate`. That
-  rebuilds everything.
+- **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991
+  elements that freedesktop-sdk's `make build` needs build with
+  `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the
+  same files as those of BuildStream.
+- **Bonanza: remove the workarounds for freedesktop-sdk.** `COMMAND_CHANGES` in
+  `resolve.py` works around workers that lose the modification times of files,
+  that stop actions after an hour, and whose file system reports a block size
+  of zero, which OSTree divides by. Fix the last one in Buildbarn. The other
+  two have fixes in Bonanza that need to be deployed. `build_element.py` should
+  also handle archives without a top-level directory, instead of `resolve.py`
+  doing so for `plocate`. That rebuilds everything.
 - **Bonanza: let elements of freedesktop-sdk share a worker's processors.**
   Elements run a fixed number of jobs, as `resolve.py` decides. Workers can
   provide a jobserver instead (Bonanza's `jobserver_slots` option). To use it,
