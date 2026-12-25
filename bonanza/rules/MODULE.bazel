@@ -2,6 +2,7 @@
 
 module(name = "bonanza_rules")
 
+bazel_dep(name = "bonanza_freedesktop_sdk")
 bazel_dep(name = "bonanza_rootfs")
 bazel_dep(name = "buildstream_bazel")
 
@@ -23,6 +24,9 @@ bazel_dep(name = "zlib", version = "1.3.1.bcr.8")
 
 corpus = use_extension("//:extensions.bzl", "corpus")
 use_repo(corpus, "converter_tools")
+
+elements = use_extension("//:extensions.bzl", "elements")
+use_repo(elements, "bst_project")
 
 rootfs = use_extension("@bonanza_rootfs//:extensions.bzl", "rootfs")
 use_repo(rootfs, "ubuntu_rootfs")

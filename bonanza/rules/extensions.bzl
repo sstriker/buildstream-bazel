@@ -1,5 +1,7 @@
-"""Module extension that declares the projects to convert."""
+"""Module extensions that declare the projects to convert."""
 
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "element_sources", "project_repo")
+load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":converter_tools.bzl", "converter_tools")
@@ -82,4 +84,63 @@ corpus = module_extension(
         "install": _install,
         "project": _project,
     },
+)
+
+_convert = tag_class(attrs = {
+    "elements": attr.string_list(
+        mandatory = True,
+        doc = "Elements to convert, such as components/libpng.bst. Any others that they depend on have to be part of the rootfs.",
+    ),
+    "lock": attr.label(
+        default = "@bonanza_freedesktop_sdk//:elements.json",
+        doc = "The project, as written by resolve.py.",
+    ),
+})
+
+def _repository_name(prefix, element):
+    name = element.removesuffix(".bst")
+    for character in ["/", ":", "+", "."]:
+        name = name.replace(character, "_")
+    return prefix + name
+
+def _elements_impl(module_ctx):
+    # Like in _prefixes(), form canonical labels.
+    project = str(Label("@bst_project//:BUILD.bazel"))
+
+    def label(repository):
+        return project.replace("bst_project//", repository + "//")
+
+    for module in module_ctx.modules:
+        for tag in module.tags.convert:
+            lock = json.decode(module_ctx.read(tag.lock))
+            project_repo(name = "bst_project", commit = lock["commit"])
+            for name in tag.elements:
+                element = lock["elements"][name]
+                public = element["public"]
+                public |= {key: lock[key][public[key]] for key in ["environment", "split-rules"]}
+                attributes = {}
+                if [s for s in element["sources"] if "path" not in s or "urls" in s]:
+                    sources = _repository_name("src_", name)
+                    element_sources(name = sources, sources = json.encode(element["sources"]))
+                    attributes["sources"] = label(sources)
+                if [s for s in element["sources"] if "path" in s and "urls" not in s]:
+                    attributes["project"] = project
+                dependencies = {
+                    label(_repository_name("bst_", dependency)): None
+                    for _, dependencies in element["layout"]
+                    for dependency in dependencies
+                    if dependency in tag.elements
+                }
+                repository = _repository_name("bst_", name)
+                bst_element(
+                    name = repository,
+                    dependencies = list(dependencies),
+                    element = json.encode(element),
+                    repository = repository,
+                    **attributes
+                )
+
+elements = module_extension(
+    implementation = _elements_impl,
+    tag_classes = {"convert": _convert},
 )

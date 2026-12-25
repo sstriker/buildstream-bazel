@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 
+import adjust
 import compact
 
 options = json.loads(sys.argv[1])
@@ -19,14 +20,7 @@ root = os.path.abspath(package)
 source = os.path.normpath(os.path.join(root, options["source_subdir"]))
 os.makedirs("conversion")
 
-# The project's own Bazel support would conflict with the converter's output.
-FOREIGN = {
-    "BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel",
-    "MODULE.bazel.lock", "REPO.bazel", ".bazelignore", ".bazelrc", ".bazelversion",
-}
-for directory, _, files in os.walk(root):
-    for name in FOREIGN.intersection(files):
-        os.unlink(os.path.join(directory, name))
+adjust.delete_build_files(root)
 
 for pair in options["prune_subdirs"]:
     lists, _, subdir = pair.partition(":")
@@ -111,7 +105,6 @@ if len(sys.argv) > 2:
                 module[1].add(dep)
 
 
-
 def through_umbrella(lines):
     """Replaces libraries that are private to their project by its umbrella.
 
@@ -134,45 +127,6 @@ def through_umbrella(lines):
         yield line
 
 
-# What the shell of the worker provides, if only to run genrule-setup.sh.
-BASIC_COMMANDS = {
-    "bash", "cat", "chmod", "cp", "echo", "env", "false", "ln", "mkdir", "mktemp", "mv", "printf",
-    "rm", "sed", "sh", "test", "touch", "true",
-}
-
-
-def add_to(lines, begin, end, attribute, labels):
-    """Extends an attribute, that a list of strings is the value of."""
-    entries = "".join('        "%s",\n' % label for label in labels)
-    for i in range(begin, end):
-        single = re.fullmatch(r"    %s = \[(.+)\],(  #.*)?\n" % attribute, lines[i])
-        if single:
-            lines[i] = "    %s = [\n        %s,\n%s    ],%s\n" % (attribute, single[1], entries, single[2] or "")
-            return
-        if lines[i] == "    %s = [\n" % attribute:
-            lines[i] += entries
-            return
-    lines[end - 1] += "    %s = [\n%s    ],\n" % (attribute, entries)
-
-
-def use_rootfs(lines):
-    """Runs the programs of genrules inside of the rootfs, instead of those of the worker."""
-    begin = 0
-    for i, line in enumerate(lines):
-        if line == "genrule(\n":
-            begin = i
-        command = re.match(r'    cmd = "([a-z][\w.+-]*) ', line)
-        if (not command or command[1] in BASIC_COMMANDS
-                or not os.path.exists("/usr/bin/" + command[1])
-                or re.search(r"\$(<|\(SRCS\))", line)):
-            continue
-        lines[i] = line.replace(command[1], "$(execpath @ubuntu_rootfs//:enter.sh) " + command[1], 1)
-        end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
-        add_to(lines, begin, end, "tools", ["@ubuntu_rootfs//:enter.sh"])
-        # Not in tools, as Bonanza wants these to be executable.
-        add_to(lines, begin, end, "srcs", ["@ubuntu_rootfs//:rootfs"])
-
-
 def use_cmake(lines):
     """Replaces the path of the CMake that the project got converted with."""
     cmake = re.compile(r'%s(?=[ "\\])' % re.escape(shutil.which("cmake")))
@@ -186,8 +140,8 @@ def use_cmake(lines):
         root = "$$root/" if 'root=\\"$$PWD\\"' in line else ""
         lines[i] = cmake.sub(lambda _: root + "$(execpath @converter_tools//:cmake/bin/cmake)", line)
         end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
-        add_to(lines, begin, end, "tools", ["@converter_tools//:cmake/bin/cmake"])
-        add_to(lines, begin, end, "srcs", ["@converter_tools//:cmake_modules"])
+        adjust.add_to(lines, begin, end, "tools", ["@converter_tools//:cmake/bin/cmake"])
+        adjust.add_to(lines, begin, end, "srcs", ["@converter_tools//:cmake_modules"])
 
 
 WELL_KNOWN_PROTOS = (
@@ -211,7 +165,7 @@ def use_protobuf(lines):
             lines[i] = lines[i].replace(
                 "-I %s " % include, "-I $$(p=$(execpath %s); echo $${p%%/google/protobuf/*}) " % labels[0])
             end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
-            add_to(lines, begin, end, "srcs", labels)
+            adjust.add_to(lines, begin, end, "srcs", labels)
 
 
 def prefer_headers(lines):
@@ -222,7 +176,7 @@ def prefer_headers(lines):
     for i, line in enumerate(lines):
         if copts and line in ("cc_binary(\n", "cc_library(\n", "cc_test(\n"):
             end = next(j for j in range(i, len(lines)) if lines[j].startswith(")"))
-            add_to(lines, i, end, "copts", copts)
+            adjust.add_to(lines, i, end, "copts", copts)
 
 
 def replace_labels(lines):
@@ -264,7 +218,7 @@ for directory, _, files in os.walk(root):
         response_files(lines)
         use_cmake(lines)
         use_protobuf(lines)
-        use_rootfs(lines)
+        adjust.use_rootfs(lines)
         replace_labels(lines)
         prefer_headers(lines)
         if umbrellas:

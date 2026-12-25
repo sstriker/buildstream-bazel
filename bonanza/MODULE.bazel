@@ -3,6 +3,7 @@
 module(name = "bonanza_corpus")
 
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "bonanza_freedesktop_sdk")
 bazel_dep(name = "bonanza_rootfs")
 bazel_dep(name = "bonanza_rules")
 bazel_dep(name = "buildstream_bazel")
@@ -12,6 +13,11 @@ bazel_dep(name = "rules_buildstream_bazel")
 bazel_dep(name = "rules_cc", version = "0.2.22")
 
 local_path_override(
+    module_name = "bonanza_freedesktop_sdk",
+    path = "freedesktop_sdk",
+)
+
+local_path_override(
     module_name = "bonanza_rootfs",
     path = "rootfs",
 )
@@ -19,6 +25,11 @@ local_path_override(
 local_path_override(
     module_name = "bonanza_rules",
     path = "rules",
+)
+
+local_path_override(
+    module_name = "bonanza_sources",
+    path = "sources",
 )
 
 local_path_override(
@@ -60,6 +71,11 @@ single_version_override(
         # canonical form in Bonanza.
         "//:patches/rules_cc/toolchain_type.diff",
     ],
+)
+
+single_version_override(
+    module_name = "rules_pkg",
+    patches = ["//:patches/rules_pkg/repo_name.diff"],
 )
 
 single_version_override(
@@ -561,4 +577,25 @@ use_repo(
     "corpus_vtk",
     "corpus_zlib",
     "corpus_zstd",
+)
+
+# Elements of freedesktop-sdk that depend on each other, of which each is
+# converted by the means that its build system permits.
+elements = use_extension("@bonanza_rules//:extensions.bzl", "elements")
+elements.convert(
+    elements = [
+        "bootstrap/bzip2.bst",
+        "bootstrap/zlib-ng.bst",
+        "components/_private/freetype-stage1.bst",
+        "components/brotli.bst",
+        "components/libpng.bst",
+    ],
+)
+use_repo(
+    elements,
+    "bst_bootstrap_bzip2",
+    "bst_bootstrap_zlib-ng",
+    "bst_components__private_freetype-stage1",
+    "bst_components_brotli",
+    "bst_components_libpng",
 )

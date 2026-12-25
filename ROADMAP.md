@@ -33,17 +33,20 @@ transition cleanly.
 ## Next
 
 - **Bonanza: convert the elements of freedesktop-sdk, in one build graph.**
-  `bonanza/freedesktop_sdk` runs the original commands of every element in a
-  single action, which is the wrapper that this project exists to avoid. Use
-  the converters instead, so that every compile step is an action. Unlike with
-  Bazel, that should not need a project A and B: a repository rule can convert
-  an element, and the build uses the result in the same invocation, as
-  `bonanza/rules` does for the corpus. Repository rules only have access to
-  files in other repositories, though. Conversions that need a dependency to be
-  installed (e.g., `find_package()`) can't use the converted dependency until
-  Bonanza lets them request outputs of targets. Elements that are converted by
-  tracing need their original build to run once. The wrapper can provide that,
-  and remains the fallback for what does not convert.
+  `bonanza/MODULE.bazel` converts five that depend on each other: FreeType
+  (meson), libpng (autotools), brotli (cmake), zlib-ng and bzip2. The other
+  elements only build with `bonanza/freedesktop_sdk`, which runs the original
+  commands of each in a single action: the wrapper that this project exists to
+  avoid. What is left, in this order:
+  - Use the compiler of freedesktop-sdk and its options, instead of Ubuntu's.
+  - Let elements that don't convert, or that are not listed, be provided by the
+    wrapper instead of by Ubuntu. Repository rules can only access files in
+    other repositories, so they can't use the artifacts that its actions build
+    until Bonanza lets them request outputs of targets.
+  - Export the libraries of elements that use Meson, including headers that
+    get generated and then installed.
+  - Convert shared libraries as such, with their version scripts.
+  - Go through all elements, and count what converts.
 - **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991
   elements that freedesktop-sdk's `make build` needs build with
   `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the

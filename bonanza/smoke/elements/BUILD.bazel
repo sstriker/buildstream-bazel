@@ -1,0 +1,23 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+# Checks that converted elements of freedesktop-sdk work, including that they
+# use each other.
+cc_binary(
+    name = "elements",
+    srcs = ["elements.c"],
+    deps = [
+        "@bst_bootstrap_bzip2//:bz2",
+        "@bst_bootstrap_zlib-ng//:z",
+        "@bst_components__private_freetype-stage1//:freetype",
+        "@bst_components_brotli//:brotlidec",
+        "@bst_components_brotli//:brotlienc",
+        "@bst_components_libpng//:png16",
+    ],
+)
+
+genrule(
+    name = "run",
+    outs = ["elements.txt"],
+    cmd = "$(location :elements) > $@",
+    tools = [":elements"],
+)

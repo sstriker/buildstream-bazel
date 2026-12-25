@@ -16,7 +16,10 @@ local_path_override(
     path = "../sources",
 )
 
-register_execution_platforms("//:worker")
+register_execution_platforms(
+    "//:worker",
+    dev_dependency = True,
+)
 
 rootfs = use_extension("@bonanza_rootfs//:extensions.bzl", "rootfs")
 use_repo(rootfs, "ubuntu_rootfs")

@@ -9,8 +9,9 @@ the way that BuildStream does, with every element being an action of Bonanza:
 a junction, like `cross-compilers/freedesktop-sdk-i686.bst:bootstrap/gcc.bst`,
 become `@freedesktop_sdk//cross-compilers/freedesktop-sdk-i686.bst/bootstrap/gcc`.
 
-This is not a conversion: elements run their own commands in a sandbox. The
-rules in [`../rules`](../rules) are what convert CMake projects to BUILD files.
+This is not a conversion: elements run their own commands in a sandbox.
+[`..`](../README.md#elements-of-freedesktop-sdk) converts some of them to BUILD
+files, using the `elements.json` of this directory.
 
 ## How it works
 

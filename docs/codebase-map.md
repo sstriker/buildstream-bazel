@@ -14,7 +14,7 @@ The things you actually run.
 | `converter/cmd/convert-element-cmake` | The cmake converter. cmake File API + `--trace-expand` → `BUILD.bazel.out` + cmake-config bundle. |
 | `converter/cmd/convert-element-meson` | The meson converter. `meson setup` + `meson introspect` → `BUILD.bazel.out`. |
 | `converter/cmd/convert-element-pyproject` | The pyproject converter. Static parse of `pyproject.toml` + source-tree walk per build-backend (flit / hatchling / setuptools / poetry-core). |
-| `cmd/convert-element-trace` | Trace-driven converter shared by `kind:autotools` / `make` / `manual` / `script` / `makemaker` / `modulebuild`. Parses execve trace + optional `make -np` db → `cc_library` / `cc_binary`. |
+| `cmd/convert-element-trace` | Trace-driven converter shared by `kind:autotools` / `make` / `manual` / `script` / `makemaker` / `modulebuild`. Parses execve trace + optional `make -np` db → `cc_library` / `cc_binary`. `--built-tree` converts with the tree of the finished build at hand instead, which yields headers and per-file flags as well; `bonanza/rules` uses that. |
 | `cmd/build-tracer` | Process tracer. Native ptrace (Linux/amd64) with strace fallback; `--source-root` opts in to openat capture for the narrowing audit. |
 | `cmd/trace-publish` | Writes a canonicalized trace + make-db to the REAPI ActionCache under `SyntheticActionDigest(srckey, platform)`. |
 | `cmd/trace-lookup` | Action-time AC reader the `trace_load` rule shells to. |

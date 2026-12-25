@@ -1,0 +1,12 @@
+diff --git pkg/mappings.bzl pkg/mappings.bzl
+--- pkg/mappings.bzl
++++ pkg/mappings.bzl
+@@ -200,7 +200,7 @@ def _relative_workspace_root(label):
+     # workspace name specified, else it's just an empty string.
+     #
+     # TODO(nacl): Make this not a hack
+-    return paths.join("..", label.workspace_name) if label.workspace_name else ""
++    return paths.join("..", label.repo_name) if label.repo_name else ""
+ 
+ def _path_relative_to_package(file):
+     # Helper function that returns a path to a file relative to its package.

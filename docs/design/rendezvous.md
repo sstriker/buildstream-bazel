@@ -312,4 +312,8 @@ including the cross-element configure-step bootstrap for non-cmake
 deps. For what's queued, see [`ROADMAP.md`](../../ROADMAP.md). The
 meson-consumer-of-trace-driven-dep case is the known gap (cmake-side
 helper lands first; meson side follows the same pattern but exercises
-`PKG_CONFIG_PATH` rather than `CMAKE_PREFIX_PATH`).
+`PKG_CONFIG_PATH` rather than `CMAKE_PREFIX_PATH`). `convert-element-meson`
+passes that variable on to Meson; what is missing is staging the
+dependencies for it. In Bonanza, where none of the above is needed,
+[`bonanza/rules`](../../bonanza/README.md#elements-of-freedesktop-sdk)
+does so.
