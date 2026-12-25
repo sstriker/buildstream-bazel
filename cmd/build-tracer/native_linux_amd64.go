@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -259,10 +260,11 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, captureReads bool) {
 			if captureReads {
 				// openat(int dirfd, const char *pathname,
 				// int flags, mode_t mode) — pathname in
-				// rsi, flags in rdx (we ignore dirfd; the
-				// canonical filter only keeps absolute
-				// paths anyway).
-				st.openPath = readCString(pid, uintptr(regs.Rsi), 4096)
+				// rsi, flags in rdx. Relative paths are
+				// made absolute here, as the canonical
+				// filter only keeps those: compilers open
+				// headers below `-I.` and `-I..` that way.
+				st.openPath = resolveOpenPath(pid, int32(regs.Rdi), readCString(pid, uintptr(regs.Rsi), 4096))
 				st.openFlags = regs.Rdx
 				st.openCaptured = true
 			}
@@ -313,6 +315,27 @@ func readCwd(pid int) string {
 		return ""
 	}
 	return target
+}
+
+// resolveOpenPath makes the pathname of an openat(2) call absolute,
+// using the directory that dirfd refers to: the working directory of the
+// tracee if it is AT_FDCWD. The pathname is returned as it is if that
+// directory can't be determined.
+func resolveOpenPath(pid int, dirfd int32, path string) string {
+	const atFdcwd = -100
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	dir := ""
+	if dirfd == atFdcwd {
+		dir = readCwd(pid)
+	} else if target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, dirfd)); err == nil {
+		dir = target
+	}
+	if !filepath.IsAbs(dir) {
+		return path
+	}
+	return filepath.Join(dir, path)
 }
 
 // readCString reads a NUL-terminated string from the tracee's

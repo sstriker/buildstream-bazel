@@ -213,6 +213,42 @@ func TestBuildTracer_SourceRootCapturesOpenatNative(t *testing.T) {
 	}
 }
 
+// TestBuildTracer_SourceRootCapturesRelativeReads verifies that reads
+// of files by a path relative to the working directory are captured,
+// like those of headers below -I.. in a build directory.
+func TestBuildTracer_SourceRootCapturesRelativeReads(t *testing.T) {
+	if !nativeBackendCompiledIn() {
+		t.Skip("native backend not compiled in for this GOOS/GOARCH")
+	}
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "build-tracer")
+	out := filepath.Join(tmp, "trace.log")
+	srcRoot := filepath.Join(tmp, "src")
+	if err := os.MkdirAll(filepath.Join(srcRoot, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcRoot, "probe.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = mustDir(t)
+	if err := build.Run(); err != nil {
+		t.Fatalf("go build: %v", err)
+	}
+	cmd := exec.Command(bin, "--source-root="+srcRoot, "--out="+out, "--", "/bin/cat", "../probe.txt")
+	cmd.Dir = filepath.Join(srcRoot, "build")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("build-tracer run: %v", err)
+	}
+	body, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `openat(AT_FDCWD, "probe.txt"`) {
+		t.Errorf("trace is missing the read of ../probe.txt\n--body--\n%s", body)
+	}
+}
+
 // TestBuildTracer_SourceRootCapturesOpenatStrace mirrors the
 // native test against the --strace fallback path.
 func TestBuildTracer_SourceRootCapturesOpenatStrace(t *testing.T) {
