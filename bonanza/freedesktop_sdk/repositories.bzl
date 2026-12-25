@@ -46,6 +46,18 @@ element_sources = repository_rule(
     },
 )
 
+def sources_name(element):
+    """Returns the name of the repository with the sources of an element."""
+    return "src_" + element.removesuffix(".bst").replace("/", "_").replace(":", "_").replace("+", "x").replace(".", "_")
+
+def has_downloads(element):
+    """Returns whether not all sources of an element are part of the project itself."""
+    return bool([s for s in element["sources"] if "path" not in s or "urls" in s])
+
+def refers_to_project(element):
+    """Returns whether any sources of an element are part of the project itself."""
+    return bool([s for s in element["sources"] if "path" in s and "urls" not in s])
+
 def _package(name):
     return name.removesuffix(".bst").replace(":", "/")
 
@@ -76,7 +88,7 @@ def _elements_repo_impl(rctx):
         }
         if name in rctx.attr.repositories:
             attributes["sources"] = "@{}//:sources".format(rctx.attr.repositories[name])
-        if [s for s in element["sources"] if "path" in s and "urls" not in s]:
+        if refers_to_project(element):
             attributes["project"] = "@project//:project"
         modules = {
             _MODULES[kind]: None
@@ -85,17 +97,26 @@ def _elements_repo_impl(rctx):
         }
         if modules:
             attributes["modules"] = ["@bonanza_freedesktop_sdk//:" + m for m in modules]
+        recording = ""
+        if element.get("type") == "build":
+            attributes["tracer"] = "@converter_tools//:bin/build-tracer"
+            recording = """
+bst_recording(
+    name = "{0}.recording",
+    element = ":{0}",
+)
+""".format(attributes["name"])
 
         # All elements in a single package would exceed the maximum size of
         # BUILD files.
         rctx.file(package + "/BUILD.bazel", """\
-load("@bonanza_freedesktop_sdk//:element.bzl", "bst_element")
+load("@bonanza_freedesktop_sdk//:element.bzl", "bst_element", "bst_recording")
 
 package(default_visibility = ["//visibility:public"])
 
 bst_element(
 {})
-""".format("".join(["    {} = {},\n".format(k, repr(v)) for k, v in attributes.items()])))
+{}""".format("".join(["    {} = {},\n".format(k, repr(v)) for k, v in attributes.items()]), recording))
     rctx.file("BUILD.bazel", "")
 
 elements_repo = repository_rule(

@@ -1,0 +1,15 @@
+load("//:stages.bzl", "STAGES")
+
+package(default_visibility = ["//visibility:public"])
+
+# The compiler of freedesktop-sdk that an execution platform stands for. All
+# workers are equal: this only serves to have targets select a toolchain.
+constraint_setting(name = "stage")
+
+[
+    constraint_value(
+        name = stage,
+        constraint_setting = ":stage",
+    )
+    for stage in STAGES
+]

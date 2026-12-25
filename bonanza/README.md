@@ -74,46 +74,66 @@ that do get built are not run: Bonanza has no equivalent of `bazel test` yet.
 
 ## Elements of freedesktop-sdk
 
-`elements.convert()` in `MODULE.bazel` lists elements of freedesktop-sdk that
-get converted. Each becomes a repository, and depends on those of the others:
+Every element of freedesktop-sdk has a repository that contains it in converted
+form. `@converted_sdk` refers to these by the names of the elements:
 
-    bonanza_bazel build //smoke/elements:run
+    bonanza_bazel build @converted_sdk//components/openssl
 
-| Element | Kind | Converted by |
-| --- | --- | --- |
-| `bootstrap/bzip2.bst` | manual | `convert-element-trace` |
-| `bootstrap/zlib-ng.bst` | autotools | `convert-element-trace` |
-| `components/libpng.bst` | autotools | `convert-element-trace` |
-| `components/brotli.bst` | cmake | `convert-element-cmake` |
-| `components/_private/freetype-stage1.bst` | meson | `convert-element-meson` |
+This compiles OpenSSL, and all that it uses, by way of regular `cc_library()` and
+`cc_binary()` targets. The files that it builds include `conversion/report.json`,
+which states what got converted, and why other parts did not. `bonanza_bazel build
+//smoke/elements:run` builds and runs a program that uses several elements.
 
-The target above runs a program that uses all of them, and fails if they don't
-work.
+### How it works
 
 With Bazel, [a separate project has to run the converters](../docs/architecture.md),
 and [elements of which the build gets traced](../docs/design/rendezvous.md) need
-that project to be built more than once. Here there is only one build graph.
-Asking for FreeType's repository evaluates `bst_element()` for it on a worker,
-which asks for the repositories of the elements that it depends on. Those
-contain what these elements install, and labels of the converted libraries.
+that project to be built more than once. Here there is only one build graph, in
+which each element goes through these steps:
 
-`rules/convert_element.py` runs on the worker. It uses the commands of elements
-as they are, from `freedesktop_sdk/elements.json`. If these run CMake or Meson,
-it passes the same options to the converter. Otherwise it runs all of them with
-`build-tracer`, so these elements get built twice: once to find out how, and then
-by the converted targets.
+1. `freedesktop_sdk` builds the element with its own commands, in the sandbox that
+   BuildStream would use. `build-tracer` records what gets executed and read,
+   and `record.py` stores that together with the files that got generated.
+2. The repository `bst_<element>` requests that recording, using
+   `repository_ctx.build()`. This function is an extension of Bonanza: Bazel
+   evaluates repositories before it runs any actions. The recording tells which
+   files of which other elements were used, so only the repositories of those
+   get requested.
+3. `rules/convert_element.py` applies the recorded changes to the sources, and has
+   `convert-element-trace` create the build file. This does not depend on the
+   build system that the element uses.
 
-Differences with what BuildStream builds:
+Elements without any code to compile only consist of what they install. The same
+goes for libraries that did not get converted: `installed_library()` provides
+them to dependents, so one element that can't be converted does not affect others.
 
-- The compiler, and dependencies that are not in the list, are those of
-  `rootfs`. The ones of freedesktop-sdk itself are not used.
-- Options in variables such as `CFLAGS` are up to the toolchain, so those that
-  freedesktop-sdk uses for hardening are not applied.
+### Compilers
+
+freedesktop-sdk builds its compiler in stages, starting from a binary seed. An
+element's stage is that of the compiler in its sandbox, and its targets use the
+same one, as built by `freedesktop_sdk`. `freedesktop_sdk/stages.bzl` lists them.
+
+| Stage | Compiler |
+| --- | --- |
+| `seed` | GCC 13.3.0 of the binary seed |
+| `stage1` | `bootstrap/build/gcc-stage1.bst`, which only supports C |
+| `stage2` | `bootstrap/build/gcc-stage2.bst` |
+| `bootstrap` | `bootstrap/gcc.bst` |
+| `sdk` | `components/gcc.bst` |
+
+Each stage has a toolchain in `rules/toolchains` and an execution platform in
+`stages`. Targets have the constraint of their stage in `exec_compatible_with`, so
+that a single build can use all of them. `toolchain.py` makes a compiler usable
+outside of its sandbox. Only the compilers that a build needs get assembled.
+
+### Differences with what BuildStream builds
+
 - Libraries are static. Scripts that assign versions to symbols, and link time
   optimization, are left out.
-- Dependents of FreeType see `ftoption.h` as it is in the sources, instead of the
-  generated one that FreeType installs.
-- Elements that use Meson can't have dependents yet.
+- Elements get built twice: once to find out how, and then by the converted
+  targets. Changing any source of an element repeats the recording.
+- Dependents use the headers that an element installs, but programs that run
+  during the build of another element are those of `freedesktop_sdk`.
 
 ## Differences between Bonanza and Bazel
 

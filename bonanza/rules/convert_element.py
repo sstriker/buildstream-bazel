@@ -1,12 +1,16 @@
 """Converts a BuildStream element: convert_element.py <options.json> <build_element.py>
 
-Runs inside of the rootfs, with the repository as the current directory. The
-directories build and conversion/prefix are also available as the ones in which
-the element expects its sources, and installs files.
+Runs inside of the rootfs, with the repository as the current directory, which
+is empty. Writes:
 
-Elements that use CMake or Meson have a description of their targets, which gets
-converted. Any others are built by their own commands. What the compilers get to
-do is then converted instead.
+    BUILD.bazel                rules for the element's sources, which are next to it
+    conversion/exports.json    labels of the libraries that the element installs
+    conversion/installed       the headers that it installs
+    conversion/report.json     what became of the libraries and programs
+
+Conversion is based on a recording of the element's own commands, as described
+in record.py. The build system that they use thereby doesn't matter. Elements
+that don't compile anything only provide what they install.
 """
 
 import json
@@ -20,217 +24,340 @@ import sys
 import adjust
 import compact
 
-LIBRARY_DIRECTORY = "usr/lib/x86_64-linux-gnu"
+EXPORTS = "conversion/exports.json"
+INSTALLED = "conversion/installed"
+REPORT = "conversion/report.json"
 
-# Programs that elements expect their dependencies to provide.
-TOOLS = "/tmp/tools"
-TRIPLET = "x86_64-unknown-linux-gnu"
-
-# All that dependencies install, as if it were a single root directory.
-SYSROOT = "/tmp/sysroot"
-
-# Written by builds, and of no use to the converted project.
-LEFTOVERS = re.compile(r".*\.(l?o|l?a|d|P?lo|Po|Plo|status)|config\.log|config\.cache")
+# Written by build systems, and of no use to the converted project.
+LEFTOVERS = re.compile(r".*\.(l?o|l?a|d|P?lo|Po|Plo|status)|config\.log|config\.cache|\.ninja_\w+")
 
 
-def run(command, log, **kwargs):
-    with open("conversion/" + log, "ab") as f:
+def run(command, **kwargs):
+    with open("conversion/log", "ab") as f:
         f.write(("+ %s\n" % shlex.join(command)).encode())
         f.flush()
         status = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, **kwargs).returncode
     if status:
-        with open("conversion/" + log, errors="replace") as f:
+        with open("conversion/log", errors="replace") as f:
             sys.stderr.write(f.read()[-8000:])
         sys.exit("Command failed with exit code %d" % status)
 
 
-def all_files(root):
-    for directory, directories, files in os.walk(root):
-        for name in files + [d for d in directories if os.path.islink(os.path.join(directory, d))]:
-            yield os.path.join(directory, name)
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
-def stage_sources(element, options, build_element, destination):
+def write(path, value):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        if isinstance(value, str):
+            f.write(value)
+        else:
+            json.dump(value, f, indent=1, sort_keys=True)
+
+
+class Artifact:
+    """What an element installs, as written by build_element.py."""
+
+    def __init__(self, path):
+        self.root = path + "/files"
+        self.links = load(path + "/tree.json")["links"]
+        self.files = {}
+        for directory, _, names in os.walk(self.root):
+            relative = directory[len(self.root) + 1:]
+            for name in names:
+                self.files["%s/%s" % (relative, name) if relative else name] = ""
+
+    def resolve(self, path):
+        """Follows symlinks, and returns None if another element has the file."""
+        for _ in range(40):
+            if path in self.files:
+                return path
+            parts = path.split("/")
+            for i in range(len(parts), 0, -1):
+                link = "/".join(parts[:i])
+                if link in self.links:
+                    path = os.path.normpath(os.path.join(
+                        "/", os.path.dirname(link), self.links[link], *parts[i:])).lstrip("/")
+                    break
+            else:
+                return None
+        return None
+
+    def headers(self):
+        for path in [*self.files, *self.links]:
+            if "/include/" in path and self.resolve(path):
+                yield path, "%s/%s" % (self.root, self.resolve(path))
+
+    def libraries(self):
+        """Maps the paths of libraries to those of the files that they refer to."""
+        result = {}
+        for path in [*self.files, *self.links]:
+            if library_name(path) and not re.search(r"/(debug|gconv)/", path):
+                resolved = self.resolve(path)
+                if resolved:
+                    result[path] = resolved
+        return result
+
+
+def library_name(path):
+    match = re.fullmatch(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)", path)
+    return match[1] if match else None
+
+
+def stage_sources(options, build_element):
     sys.path.insert(0, os.path.dirname(build_element))
     import build_element as driver
 
     class Staging(driver.Build):
         # This is inside of the rootfs already.
         def tool(self, directory, *command):
-            run(list(command), "stage.log", cwd=directory)
+            run(list(command), cwd=directory)
 
-    build = Staging(element, options["sources"], options["project"], "", "", {})
+    build = Staging(options["element"], options["sources"], options["project"], "", "", {})
     os.rmdir("stage")
-    build.stage = driver.Tree(os.path.abspath(destination))
+    build.stage = driver.Tree(os.getcwd())
     build.stage_sources("")
+    shutil.rmtree(".git", ignore_errors=True)
 
 
-def merge_dependencies(dependencies):
-    """Makes what dependencies install available, and returns their libraries."""
-    imports = []
-    os.makedirs(SYSROOT + "/usr")
-    for dependency in dependencies:
-        shutil.copytree(dependency + "/conversion/prefix", SYSROOT, symlinks=True, dirs_exist_ok=True)
-        with open(dependency + "/conversion/exports.json", encoding="utf-8") as f:
-            imports += json.load(f)["elements"]
-    with open("conversion/imports.json", "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "elements": imports}, f, indent=1)
-
-
-def provide_tools():
-    os.mkdir(TOOLS)
-    for name in ("ar", "g++", "gcc", "ld", "nm", "objcopy", "objdump", "ranlib", "readelf", "strip"):
-        os.symlink("/usr/bin/" + name, "%s/%s-%s" % (TOOLS, TRIPLET, name))
-    # Splits off debug information, which is up to Bazel.
-    os.symlink("/usr/bin/true", TOOLS + "/freedesktop-sdk-stripper")
-
-
-def environment(element):
-    """That of the element, except for options that are up to Bazel's toolchain."""
-    result = {
-        name: value for name, value in element["public"]["environment"].items()
-        if not name.endswith("FLAGS")
-    }
-    jobs = str(os.cpu_count())
-    libraries = "%s/%s" % (SYSROOT, LIBRARY_DIRECTORY)
-    return result | {
-        "CPATH": SYSROOT + "/usr/include",
-        "JOBS": jobs,
-        "LC_ALL": "C.UTF-8",
-        "LD_LIBRARY_PATH": libraries,
-        "LIBRARY_PATH": libraries,
-        "LTOJOBS": "1",
-        "MAKEFLAGS": "-j" + jobs,
-        "PATH": "%s:%s" % (TOOLS, os.environ["PATH"]),
-        # Instead of the directories of the rootfs, which has other versions.
-        "PKG_CONFIG_LIBDIR": ":".join(
-            "%s/%s/pkgconfig" % (SYSROOT, d) for d in (LIBRARY_DIRECTORY, "usr/lib", "usr/share")),
-        "PKG_CONFIG_SYSROOT_DIR": SYSROOT,
-    }
-
-
-def configure_arguments(element, env, *program):
-    """The arguments of the command that configures the build, if it uses the program."""
-    for command in element["commands"]:
-        command = re.sub(r"\$\{(\w+)\}", lambda m: env.get(m[1], ""), command)
-        for line in command.replace("\\\n", " ").splitlines():
-            if line.split()[:len(program)] == list(program):
-                return shlex.split(line)[len(program):]
-    return None
-
-
-def convert_cmake(arguments, env, flags, root):
-    defines = []
-    for argument in arguments:
-        if argument.startswith("-D"):
-            name, _, value = argument[2:].partition("=")
-            name = name.partition(":")[0]
-            # The options of compilers are up to Bazel.
-            if name != "CMAKE_BUILD_TYPE" and "_FLAGS" not in name:
-                defines += ["--cmake-define", "%s=%s" % (name, value)]
-    # Bazel links cc_library() statically, so convert what CMake does for that.
-    run(["convert-element-cmake", "--source-root", root, "--cmake-define", "BUILD_SHARED_LIBS=OFF"] + defines + flags + [
-        "--prefix-dir", SYSROOT + "/usr",
-        "--out-bundle-dir", "conversion/prefix/usr",
-        "--out-exports", "conversion/exports.json",
-    ], "convert.log", env=env)
-
-
-def convert_meson(arguments, env, flags, root):
-    run(["convert-element-meson", "--source-root", root, "--meson-args",
-         " ".join(a for a in arguments if a.startswith("-"))] + flags, "convert.log", env=env)
-
-
-def convert_built(element, env, flags, root):
-    directory, install = element["directory"], element["install-root"]
-    commands = element["commands"]
-    # Libtool may link once more to install. That's of no interest.
-    count = next((i for i, c in enumerate(commands) if install in c), len(commands))
-    script = ["bash", "-ec", 'for command; do bash -ec "$command"; done', "bash"]
-    before = set(all_files(root))
-    run(["build-tracer", "--out", "/tmp/trace.log", "--source-root", root, "--"] + script + commands[:count],
-        "build.log", cwd=directory, env=env)
-    run(script + commands[count:], "build.log", cwd=directory, env=env)
-    run(["convert-element-trace", "--trace", "/tmp/trace.log", "--built-tree", root, "--install-root", install,
-         "--out-exports", "conversion/exports.json"] + flags, "convert.log", env=env)
-    delete_built(root, before)
-
-
-def delete_built(root, before):
-    """Leaves only generated files that converted targets may need, such as headers."""
-    created = [f for f in all_files(root) if f not in before]
-    for path in created:
-        if not os.path.islink(path):
-            with open(path, "rb") as f:
-                binary = f.read(8).startswith((b"\x7fELF", b"!<arch>\n"))
-            if binary or LEFTOVERS.fullmatch(os.path.basename(path)):
-                os.unlink(path)
-    for path in created:
-        if os.path.islink(path) and not os.path.exists(path):
+def replay_changes(recording, build_root):
+    """Applies what the build did to the sources, with empty files for compiled code."""
+    changes = load(recording + "/changes.json")
+    for path in changes["deleted"]:
+        if os.path.lexists(path):
             os.unlink(path)
+    if os.path.isdir(recording + "/files"):
+        shutil.copytree(recording + "/files", ".", dirs_exist_ok=True, copy_function=shutil.copyfile)
+    placeholders = changes["compiled"]
+    for path in placeholders:
+        if not os.path.exists(path):
+            write(path, "")
+    for path, target in changes["links"].items():
+        if not os.path.lexists(path):
+            directory = os.path.dirname(path) or "."
+            os.makedirs(directory, exist_ok=True)
+            root = build_root.rstrip("/") + "/"
+            if target.startswith(root):
+                target = os.path.relpath(os.path.normpath(target)[len(root):], directory)
+            os.symlink(target, path)
+    return placeholders, changes
 
 
-def adjust_build_file():
-    with open("build/BUILD.bazel", encoding="utf-8") as f:
-        # These only make sense in the main repository.
-        lines = [l for l in f if not l.startswith("# gazelle:cc_search ")]
-    adjust.use_rootfs(lines)
-    with open("build/BUILD.bazel", "w", encoding="utf-8") as f:
-        f.writelines(lines)
-    compact.compact("build")
+def delete_leftovers(placeholders, changes, recording):
+    for path in placeholders:
+        if os.path.exists(path) and os.path.getsize(path) == 0:
+            os.unlink(path)
+    for directory, _, names in os.walk(recording + "/files"):
+        for name in names:
+            if LEFTOVERS.fullmatch(name):
+                os.unlink(os.path.join(directory[len(recording + "/files"):].lstrip("/"), name))
+    # Links may refer to these, to each other, and to other elements.
+    while True:
+        dangling = [p for p in changes["links"] if os.path.islink(p) and not os.path.exists(p)]
+        if not dangling:
+            break
+        for path in dangling:
+            os.unlink(path)
+    # Bonanza copies what these refer to, which fails for ones like /dev/null.
+    for directory, directories, names in os.walk("."):
+        for path in (os.path.join(directory, name) for name in directories + names):
+            if os.path.islink(path) and os.path.isabs(os.readlink(path)):
+                os.unlink(path)
 
 
-def adjust_exports(options):
+def build_environment(options, reads):
+    """In the format that convert-element-trace expects."""
+    headers = []
+    for name, dependency in options["dependencies"].items():
+        files = {
+            read: installed for read, installed in reads[name].items()
+            if "/include/" in read and os.path.exists("%s/%s/%s" % (dependency["path"], INSTALLED, installed))
+        }
+        if files:
+            headers.append({
+                "files": files,
+                "label": "@%s//:installed_headers" % dependency["repository"],
+                "root": "%s/%s" % (dependency["package_path"], INSTALLED),
+            })
+    return {
+        "headers": headers,
+        "public_headers": ":installed_headers",
+        "source_root": options["element"]["build-root"],
+        "system_libraries": sorted({
+            name for name in map(library_name, options["system_libraries"]) if name and name not in ("c", "gcc", "gcc_s")}),
+        "toolchain_copts": options["toolchain_copts"],
+    }
+
+
+def convert(options, artifact, recording):
+    reads = load(recording + "/reads.json")
+    imports = []
+    for dependency in options["dependencies"].values():
+        imports += load("%s/%s" % (dependency["path"], EXPORTS))["elements"]
+    write("conversion/imports.json", {"version": 1, "elements": imports})
+    environment = build_environment(options, reads)
+    environment["installed"] = {
+        path: "" if path == resolved else "/" + resolved for path, resolved in artifact.libraries().items()}
+    write("conversion/environment.json", environment)
+    with open("conversion/trace", "wb") as f:
+        for i in range(len(options["element"]["commands"])):
+            with open("%s/%d.trace" % (recording, i), "rb") as trace:
+                shutil.copyfileobj(trace, f)
+    run([
+        "convert-element-trace",
+        "--trace", "conversion/trace",
+        "--built-tree", os.getcwd(),
+        "--build-environment", "conversion/environment.json",
+        "--imports-manifest", "conversion/imports.json",
+        "--bazel-package-path", options["package_path"],
+        "--out-build", "BUILD.bazel",
+        "--out-exports", EXPORTS,
+        "--out-report", "conversion/refused.json",
+    ])
+
+
+def exported_names(exports):
+    return {name for element in exports for export in element.get("exports") or () for name in export["link_libraries"]}
+
+
+def converted_exports(options):
     """Has labels refer to this repository, instead of a package in the main one."""
-    path = "conversion/exports.json"
-    elements = []
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            elements = json.load(f)["elements"]
-    for element in elements:
-        element["name"] = options["repository"]
-        for export in element.get("exports", ()):
-            prefix = "//%s:" % options["package_path"]
-            label = export["bazel_label"]
-            if not label.startswith(prefix):
-                sys.exit("Unexpected label: " + label)
-            export["bazel_label"] = "@%s//:%s" % (options["repository"], label.removeprefix(prefix))
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "elements": elements}, f, indent=1)
+    exports = load(EXPORTS)["elements"] if os.path.exists(EXPORTS) else []
+    prefix = "//%s:" % options["package_path"]
+    for element in exports:
+        for export in element.get("exports") or ():
+            export["bazel_label"] = "@%s//:%s" % (
+                options["repository"], export["bazel_label"].removeprefix(prefix))
+    return exports
+
+
+def inherited_exports(options, names):
+    """Exports of the elements whose files this one consists of."""
+    exports = []
+    for parent in options["parents"]:
+        for element in load("%s/%s" % (parent, EXPORTS))["elements"]:
+            exports += [
+                export for export in element.get("exports") or ()
+                if names.intersection(export["link_libraries"]) and "//:installed_" not in export["bazel_label"]]
+    return exports
+
+
+def needed_libraries(artifact, path):
+    """Returns the paths of libraries of the same element that a shared library uses."""
+    by_name = {os.path.basename(link): resolved for link, resolved in artifact.libraries().items()}
+    result, queue = [], [path]
+    while queue:
+        dynamic = subprocess.run(
+            ["readelf", "-dW", "%s/%s" % (artifact.root, queue.pop())],
+            capture_output=True, encoding="utf-8", errors="replace", check=False).stdout
+        for name in re.findall(r"\(NEEDED\).*\[(.*)\]", dynamic):
+            other = by_name.get(name)
+            if other and other != path and other not in result:
+                result.append(other)
+                queue.append(other)
+    return result
+
+
+def add_installed(options, artifact, exports, rules):
+    """Provides anything that did not get converted the way in which it was installed."""
+    for path, source in artifact.headers():
+        destination = "%s/%s" % (INSTALLED, path)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copyfile(source, destination)
+    rules += ["""\
+cc_library(
+    name = "installed_headers",
+    hdrs = glob(["%s/**"], allow_empty = True),
+    includes = ["%s/usr/include"],
+    visibility = ["//visibility:public"],
+)
+""" % (INSTALLED, INSTALLED)]
+    known = exported_names([{"exports": exports}])
+    libraries = {}
+    # The linker prefers shared libraries.
+    for path, resolved in sorted(artifact.libraries().items(), key=lambda i: (".so" not in i[0], i)):
+        name = library_name(path)
+        if name not in known and (path.endswith((".a", ".so"))) and name not in libraries:
+            libraries[name] = resolved
+    for name, path in sorted(libraries.items()):
+        rules.append("""\
+installed_library(
+    name = "installed_%s",
+    artifact = "%s",
+    needed = %s,
+    path = "%s",
+    visibility = ["//visibility:public"],
+)
+""" % (name, options["artifact_label"], json.dumps(needed_libraries(artifact, path)), path))
+        exports.append({
+            "bazel_label": "@%s//:installed_%s" % (options["repository"], name),
+            "cmake_target": "%s::installed_%s" % (options["repository"], name),
+            "link_libraries": [name],
+        })
+
+
+def finish_build_file(options, report, rules):
+    lines = []
+    if os.path.exists("BUILD.bazel"):
+        with open("BUILD.bazel", encoding="utf-8") as f:
+            # These only make sense in the main repository.
+            lines = [l for l in f if not l.startswith("# gazelle:cc_search ")]
+    text = "".join(lines)
+    loads = ['load("@bonanza_rules//:installed.bzl", "installed_library")\n']
+    if '"cc_library"' not in text:
+        loads.append('load("@rules_cc//cc:cc_library.bzl", "cc_library")\n')
+    rules.append("""\
+filegroup(
+    name = "everything",
+    srcs = [
+        "conversion/report.json",
+%s    ],
+    visibility = ["//visibility:public"],
+)
+""" % "".join('        ":%s",\n' % name for name in report["converted"]))
+    if options["stage"]:
+        # Have Bazel pick the toolchain of the compiler that builds this element.
+        text = re.sub(
+            r'^(cc_(?:binary|library)\(\n    name = .*\n)',
+            r'\1    exec_compatible_with = ["@bonanza_freedesktop_sdk//stages:%s"],\n' % options["stage"],
+            text, flags=re.M)
+    write("BUILD.bazel", "".join(loads) + text + "\n" + "\n".join(rules))
+    compact.compact(".")
 
 
 def main():
-    with open(sys.argv[1], encoding="utf-8") as f:
-        options = json.load(f)
-    element = options["element"]
-    root = element["build-root"]
+    options = load(sys.argv[1])
     os.umask(0o022)
-    stage_sources(element, options, sys.argv[2], "build")
-    adjust.delete_build_files("build")
-    merge_dependencies(options["dependencies"])
-    provide_tools()
-
-    env = environment(element)
-    flags = [
-        "--bazel-package-path", options["package_path"],
-        "--imports-manifest", os.path.abspath("conversion/imports.json"),
-        "--out-build", os.path.abspath("build/BUILD.bazel"),
-    ]
-    cmake = configure_arguments(element, env, "cmake")
-    meson = configure_arguments(element, env, "meson", "setup")
-    if cmake is not None:
-        convert_cmake(cmake, env, flags, root)
-    elif meson is not None:
-        convert_meson(meson, env, flags, root)
+    os.mkdir("conversion")
+    artifact, recording = Artifact(options["artifact"]), options["recording"]
+    rules, report = [], {"status": "nothing to compile", "converted": [], "refused": []}
+    if recording:
+        stage_sources(options, sys.argv[2])
+        adjust.delete_build_files(".")
+        placeholders, changes = replay_changes(recording, options["element"]["build-root"])
+        adjust.delete_build_files(".")
+        convert(options, artifact, recording)
+        delete_leftovers(placeholders, changes, recording)
+        with open("BUILD.bazel", encoding="utf-8") as f:
+            report["converted"] = re.findall(
+                r'^cc_\w+\(\n    name = "((?!internal_headers")(?!\w*_objects_\d+")[^"]+)"', f.read(), re.M)
+        report["refused"] = load("conversion/refused.json")
+        if report["converted"]:
+            report["status"] = "partially converted" if report["refused"] else "converted"
+        elif report["refused"]:
+            report["status"] = "not converted"
+        exports = [e for element in converted_exports(options) for e in element.get("exports") or ()]
     else:
-        convert_built(element, env, flags, root)
-    adjust_build_file()
-    adjust_exports(options)
-
-    shutil.rmtree("build/.git", ignore_errors=True)
-    for name in os.listdir("build"):
-        os.rename("build/" + name, name)
-    os.rmdir("build")
+        exports = inherited_exports(options, {library_name(p) for p in artifact.libraries()})
+    add_installed(options, artifact, exports, rules)
+    finish_build_file(options, report, rules)
+    write(EXPORTS, {"version": 1, "elements": [{"name": options["repository"], "exports": exports}]})
+    write(REPORT, report)
+    for name in ("environment.json", "imports.json", "refused.json", "trace"):
+        if os.path.exists("conversion/" + name):
+            os.unlink("conversion/" + name)
 
 
 if __name__ == "__main__":

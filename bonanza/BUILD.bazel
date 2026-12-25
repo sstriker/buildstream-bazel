@@ -8,4 +8,5 @@ platform(
     exec_properties = {
         "pkix_public_key": "MCowBQYDK2VuAyEAwdR8Cq1iT2Nvy7SHmruJ4XT3g5mBsfocZYLZUbyA+Ug=",
     },
+    visibility = ["//stages:__pkg__"],
 )

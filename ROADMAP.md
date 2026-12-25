@@ -33,20 +33,15 @@ transition cleanly.
 ## Next
 
 - **Bonanza: convert the elements of freedesktop-sdk, in one build graph.**
-  `bonanza/MODULE.bazel` converts five that depend on each other: FreeType
-  (meson), libpng (autotools), brotli (cmake), zlib-ng and bzip2. The other
-  elements only build with `bonanza/freedesktop_sdk`, which runs the original
-  commands of each in a single action: the wrapper that this project exists to
-  avoid. What is left, in this order:
-  - Use the compiler of freedesktop-sdk and its options, instead of Ubuntu's.
-  - Let elements that don't convert, or that are not listed, be provided by the
-    wrapper instead of by Ubuntu. Repository rules can only access files in
-    other repositories, so they can't use the artifacts that its actions build
-    until Bonanza lets them request outputs of targets.
-  - Export the libraries of elements that use Meson, including headers that
-    get generated and then installed.
+  [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
+  how `@converted_sdk` does so. What is left:
+  - Go through all elements, and count what converts and builds. So far this
+    only happened for those that a single machine can build.
   - Convert shared libraries as such, with their version scripts.
-  - Go through all elements, and count what converts.
+  - Record elements without repeating their builds for each change to their
+    sources, for example by only doing so if files get added or removed.
+  - Assemble the artifacts of elements from what the converted targets build,
+    and let dependents use these.
 - **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991
   elements that freedesktop-sdk's `make build` needs build with
   `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the

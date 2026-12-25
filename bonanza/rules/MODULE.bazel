@@ -4,7 +4,7 @@ module(name = "bonanza_rules")
 
 bazel_dep(name = "bonanza_freedesktop_sdk")
 bazel_dep(name = "bonanza_rootfs")
-bazel_dep(name = "buildstream_bazel")
+bazel_dep(name = "bonanza_tools")
 
 # Referenced by converted projects. These versions of Catch2 and GoogleTest are
 # the first ones whose BUILD files load() the C++ rules; Bonanza does not
@@ -23,10 +23,27 @@ bazel_dep(name = "rules_pkg", version = "1.0.1")
 bazel_dep(name = "zlib", version = "1.3.1.bcr.8")
 
 corpus = use_extension("//:extensions.bzl", "corpus")
-use_repo(corpus, "converter_tools")
+
+# Nothing evaluates it: only its label is of use.
+use_repo(corpus, "corpus_marker")
 
 elements = use_extension("//:extensions.bzl", "elements")
-use_repo(elements, "bst_project")
+use_repo(
+    elements,
+    "sdk_toolchain_bootstrap",
+    "sdk_toolchain_i686_seed",
+    "sdk_toolchain_i686_stage1",
+    "sdk_toolchain_sdk",
+    "sdk_toolchain_seed",
+    "sdk_toolchain_stage1",
+    "sdk_toolchain_stage2",
+)
+
+freedesktop_sdk = use_extension("@bonanza_freedesktop_sdk//:extensions.bzl", "freedesktop_sdk")
+use_repo(freedesktop_sdk, "freedesktop_sdk")
 
 rootfs = use_extension("@bonanza_rootfs//:extensions.bzl", "rootfs")
 use_repo(rootfs, "ubuntu_rootfs")
+
+tools = use_extension("@bonanza_tools//:extensions.bzl", "tools")
+use_repo(tools, "converter_tools")

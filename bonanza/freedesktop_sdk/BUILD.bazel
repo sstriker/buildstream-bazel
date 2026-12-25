@@ -17,4 +17,6 @@ exports_files([
     "go_vendor.py",
     "images.py",
     "namespaces.py",
+    "record.py",
+    "toolchain.py",
 ])

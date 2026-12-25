@@ -4,7 +4,9 @@ module(name = "bonanza_freedesktop_sdk")
 
 bazel_dep(name = "bonanza_rootfs")
 bazel_dep(name = "bonanza_sources")
+bazel_dep(name = "bonanza_tools")
 bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.22")
 
 local_path_override(
     module_name = "bonanza_rootfs",
@@ -14,6 +16,16 @@ local_path_override(
 local_path_override(
     module_name = "bonanza_sources",
     path = "../sources",
+)
+
+local_path_override(
+    module_name = "bonanza_tools",
+    path = "../tools",
+)
+
+local_path_override(
+    module_name = "buildstream_bazel",
+    path = "../..",
 )
 
 register_execution_platforms(
@@ -26,3 +38,6 @@ use_repo(rootfs, "ubuntu_rootfs")
 
 freedesktop_sdk = use_extension("//:extensions.bzl", "freedesktop_sdk")
 use_repo(freedesktop_sdk, "freedesktop_sdk")
+
+tools = use_extension("@bonanza_tools//:extensions.bzl", "tools")
+use_repo(tools, "converter_tools")

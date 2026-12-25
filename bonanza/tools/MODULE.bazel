@@ -1,0 +1,8 @@
+"""The programs of this repository that run on workers, compiled from source."""
+
+module(name = "bonanza_tools")
+
+bazel_dep(name = "buildstream_bazel")
+
+tools = use_extension("//:extensions.bzl", "tools")
+use_repo(tools, "converter_tools")

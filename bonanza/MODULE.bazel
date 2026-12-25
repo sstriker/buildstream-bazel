@@ -6,6 +6,7 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "bonanza_freedesktop_sdk")
 bazel_dep(name = "bonanza_rootfs")
 bazel_dep(name = "bonanza_rules")
+bazel_dep(name = "bonanza_tools")
 bazel_dep(name = "buildstream_bazel")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "protobuf", version = "36.2")
@@ -30,6 +31,11 @@ local_path_override(
 local_path_override(
     module_name = "bonanza_sources",
     path = "sources",
+)
+
+local_path_override(
+    module_name = "bonanza_tools",
+    path = "tools",
 )
 
 local_path_override(
@@ -579,18 +585,11 @@ use_repo(
     "corpus_zstd",
 )
 
-# Elements of freedesktop-sdk that depend on each other, of which each is
-# converted by the means that its build system permits.
+# Workers that stand for the compilers of freedesktop-sdk, which these toolchains
+# are for. The worker without any uses Ubuntu's.
+register_execution_platforms("//stages:all")
+
 elements = use_extension("@bonanza_rules//:extensions.bzl", "elements")
-elements.convert(
-    elements = [
-        "bootstrap/bzip2.bst",
-        "bootstrap/zlib-ng.bst",
-        "components/_private/freetype-stage1.bst",
-        "components/brotli.bst",
-        "components/libpng.bst",
-    ],
-)
 use_repo(
     elements,
     "bst_bootstrap_bzip2",
@@ -598,4 +597,10 @@ use_repo(
     "bst_components__private_freetype-stage1",
     "bst_components_brotli",
     "bst_components_libpng",
+    "converted_sdk",
 )
+
+register_toolchains("@bonanza_rules//toolchains:all")
+
+freedesktop_sdk = use_extension("@bonanza_freedesktop_sdk//:extensions.bzl", "freedesktop_sdk")
+use_repo(freedesktop_sdk, "freedesktop_sdk")

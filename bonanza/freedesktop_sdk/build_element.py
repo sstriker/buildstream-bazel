@@ -1,6 +1,7 @@
 """Builds the artifact of a BuildStream element.
 
-    build_element.py <element.json> <sources> <project> <rootfs> <output> [<name>=<artifact>...]
+    build_element.py [--record=<build-tracer>,<directory>]
+        <element.json> <sources> <project> <rootfs> <output> [<name>=<artifact>...]
 
 An artifact is a directory that contains:
 
@@ -10,6 +11,8 @@ An artifact is a directory that contains:
 
 The sandbox is a directory that has hard links to the files of all
 dependencies. They are read-only, which protects the originals.
+
+With --record, the directory gets what record.py describes.
 """
 
 import fnmatch
@@ -186,13 +189,14 @@ def check(command, status):
 
 
 class Build:
-    def __init__(self, spec, sources, project, rootfs, output, artifacts):
+    def __init__(self, spec, sources, project, rootfs, output, artifacts, recording=None):
         self.spec = spec
         self.sources = sources
         self.project = project
         self.rootfs = rootfs
         self.output = output
         self.artifacts = artifacts
+        self.recording = recording
         self.tmp = tempfile.mkdtemp(prefix="bst-")
         self.stage = Tree(os.path.abspath("stage"))
 
@@ -215,9 +219,9 @@ class Build:
             {"PATH": "/usr/bin", "HOME": "/tmp", "LC_ALL": "C.UTF-8"},
             [os.path.abspath(p) for p in (".", self.project, self.sources)])
 
-    def run(self, command, environment, directory):
+    def run(self, command, environment, directory, wrapper=()):
         log("+ " + command.strip().partition("\n")[0][:200])
-        arguments = ["/bin/sh", "-e", "-c", command + "\n"]
+        arguments = [*wrapper, "/bin/sh", "-e", "-c", command + "\n"]
         if namespaces.available():
             check(arguments, namespaces.run(
                 self.stage.root, {"/proc": "/proc", "/dev": "/dev", self.tmp: "/tmp"},
@@ -430,8 +434,12 @@ class Build:
             if kind == "build":
                 self.stage_sources(spec["build-root"])
                 self.stage.directory(spec["directory"])
-            for command in spec["commands"]:
-                self.run(command, public["environment"], spec["directory"])
+            if self.recording:
+                import record
+                record.run_commands(self, *self.recording)
+            else:
+                for command in spec["commands"]:
+                    self.run(command, public["environment"], spec["directory"])
             self.stage.resolved = {"": ""}
             result = "%s/%s" % (self.stage.root, self.stage.directory(spec["install-root"]))
         elif kind == "import":
@@ -470,13 +478,17 @@ def write(path, content):
 
 
 def main():
-    element, sources, project, rootfs, output, *artifacts = sys.argv[1:]
+    arguments, recording = sys.argv[1:], None
+    if arguments[0].startswith("--record="):
+        recording = [os.path.abspath(p) for p in arguments.pop(0).removeprefix("--record=").split(",")]
+    element, sources, project, rootfs, output, *artifacts = arguments
     with open(element, encoding="utf-8") as f:
         spec = json.load(f)
     os.umask(0o022)
     Build(
         spec, os.path.abspath(sources), os.path.abspath(project), os.path.abspath(rootfs), os.path.abspath(output),
         {name: Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)},
+        recording,
     ).execute()
 
 

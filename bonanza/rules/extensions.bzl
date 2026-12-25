@@ -1,10 +1,11 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "element_sources", "project_repo")
-load(":bst_element.bzl", "bst_element")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "has_downloads", "refers_to_project", "sources_name")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "stage_of")
+load(":bst_element.bzl", "bst_element", "repository_name")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
-load(":converter_tools.bzl", "converter_tools")
+load(":sdk_toolchain.bzl", "sdk_toolchain")
 
 _ARCHIVE_ATTRS = {
     "name": attr.string(mandatory = True),
@@ -38,14 +39,13 @@ _project = tag_class(attrs = _ARCHIVE_ATTRS | {
 def _prefixes(tag):
     # Repos of this extension are not visible to the module that declares it,
     # so form canonical labels.
-    tools = str(Label("@converter_tools//:BUILD.bazel"))
+    marker = str(Label("@corpus_marker//:BUILD.bazel"))
     return {
-        tools.replace("converter_tools//", name + "_install//"): destination
+        marker.replace("corpus_marker//", name + "_install//"): destination
         for name, destination in tag.prefixes.items()
     }
 
 def _corpus_impl(module_ctx):
-    converter_tools(name = "converter_tools")
     for module in module_ctx.modules:
         for tag in module.tags.install:
             cmake_install(
@@ -86,61 +86,75 @@ corpus = module_extension(
     },
 )
 
-_convert = tag_class(attrs = {
-    "elements": attr.string_list(
-        mandatory = True,
-        doc = "Elements to convert, such as components/libpng.bst. Any others that they depend on have to be part of the rootfs.",
-    ),
-    "lock": attr.label(
-        default = "@bonanza_freedesktop_sdk//:elements.json",
-        doc = "The project, as written by resolve.py.",
-    ),
-})
+def _elements_hub_impl(rctx):
+    rctx.file("BUILD.bazel", "")
+    for name, repository in rctx.attr.repositories.items():
+        package = name.removesuffix(".bst").replace(":", "/")
+        rctx.file(package + "/BUILD.bazel", """\
+alias(
+    name = "{}",
+    actual = "@{}//:everything",
+    visibility = ["//visibility:public"],
+)
+""".format(package.rpartition("/")[2], repository))
 
-def _repository_name(prefix, element):
-    name = element.removesuffix(".bst")
-    for character in ["/", ":", "+", "."]:
-        name = name.replace(character, "_")
-    return prefix + name
+_elements_hub = repository_rule(
+    implementation = _elements_hub_impl,
+    attrs = {"repositories": attr.string_dict()},
+)
 
 def _elements_impl(module_ctx):
-    # Like in _prefixes(), form canonical labels.
-    project = str(Label("@bst_project//:BUILD.bazel"))
-
-    def label(repository):
-        return project.replace("bst_project//", repository + "//")
-
-    for module in module_ctx.modules:
-        for tag in module.tags.convert:
-            lock = json.decode(module_ctx.read(tag.lock))
-            project_repo(name = "bst_project", commit = lock["commit"])
-            for name in tag.elements:
-                element = lock["elements"][name]
-                public = element["public"]
-                public |= {key: lock[key][public[key]] for key in ["environment", "split-rules"]}
-                attributes = {}
-                if [s for s in element["sources"] if "path" not in s or "urls" in s]:
-                    sources = _repository_name("src_", name)
-                    element_sources(name = sources, sources = json.encode(element["sources"]))
-                    attributes["sources"] = label(sources)
-                if [s for s in element["sources"] if "path" in s and "urls" not in s]:
-                    attributes["project"] = project
-                dependencies = {
-                    label(_repository_name("bst_", dependency)): None
-                    for _, dependencies in element["layout"]
-                    for dependency in dependencies
-                    if dependency in tag.elements
-                }
-                repository = _repository_name("bst_", name)
-                bst_element(
-                    name = repository,
-                    dependencies = list(dependencies),
-                    element = json.encode(element),
-                    repository = repository,
-                    **attributes
-                )
+    # Repos of other extensions are not visible under their own names, so form
+    # canonical labels.
+    sdk = str(Label("@freedesktop_sdk//:BUILD.bazel"))
+    base = sdk.removesuffix("freedesktop_sdk//:BUILD.bazel")
+    lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
+    elements = {name: element for name, element in lock["elements"].items() if element.get("type")}
+    for name, element in elements.items():
+        public = element["public"]
+        public |= {key: lock[key][public[key]] for key in ["environment", "split-rules"]}
+        package = name.removesuffix(".bst").replace(":", "/")
+        target = "//{}:{}".format(package, package.rpartition("/")[2])
+        attributes = {}
+        if element["type"] == "build":
+            attributes["recording"] = sdk.replace("//:BUILD.bazel", target + ".recording")
+            if has_downloads(element):
+                attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
+            if refers_to_project(element):
+                attributes["project"] = base + "project//:BUILD.bazel"
+        bst_element(
+            name = repository_name(name),
+            artifact = sdk.replace("//:BUILD.bazel", target),
+            artifact_label = "@freedesktop_sdk" + target,
+            element = json.encode(element),
+            element_name = name,
+            **attributes
+        )
+    stages = {}
+    for element in elements.values():
+        stage = stage_of(element)
+        if stage and element["type"] == "build":
+            layout = compiler_layout(element)
+            if stage not in stages and has_libc(stage, layout):
+                stages[stage] = layout
+    for stage, layout in stages.items():
+        sdk_toolchain(
+            name = "sdk_toolchain_" + stage,
+            artifacts = {
+                name: sdk.replace("//:BUILD.bazel", "//{}:{}".format(package, package.rpartition("/")[2]))
+                for _, names in layout
+                for name in names
+                for package in [name.removesuffix(".bst").replace(":", "/")]
+            },
+            layout = json.encode(layout),
+            stage = stage,
+        )
+    _elements_hub(
+        name = "converted_sdk",
+        repositories = {name: repository_name(name) for name in elements},
+    )
 
 elements = module_extension(
+    doc = "Declares repositories for all elements of freedesktop-sdk, and @converted_sdk to refer to all of them.",
     implementation = _elements_impl,
-    tag_classes = {"convert": _convert},
 )

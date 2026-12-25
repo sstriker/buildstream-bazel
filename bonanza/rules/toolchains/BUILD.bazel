@@ -1,0 +1,21 @@
+load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES")
+
+# These are not next to the compilers, so that Bonanza only has to build the
+# compilers that get used.
+[
+    toolchain(
+        name = stage,
+        exec_compatible_with = [
+            "@bonanza_freedesktop_sdk//stages:" + stage,
+            "@platforms//cpu:x86_64",
+            "@platforms//os:linux",
+        ],
+        target_compatible_with = [
+            "@platforms//cpu:x86_64",
+            "@platforms//os:linux",
+        ],
+        toolchain = "@sdk_toolchain_{}//:gcc".format(stage),
+        toolchain_type = "@rules_cc//cc:toolchain_type",
+    )
+    for stage in STAGES
+]

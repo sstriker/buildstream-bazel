@@ -1,0 +1,10 @@
+load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES")
+
+[
+    platform(
+        name = "worker_" + stage,
+        constraint_values = ["@bonanza_freedesktop_sdk//stages:" + stage],
+        parents = ["//:worker"],
+    )
+    for stage in STAGES
+]
