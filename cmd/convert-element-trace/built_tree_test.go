@@ -58,10 +58,7 @@ func (f *builtTreeFixture) tree() *builtTree {
 
 func (f *builtTreeFixture) convert(tree *builtTree) map[string]ir.Target {
 	f.t.Helper()
-	pkg, err := tree.convert([]byte(f.trace.String()))
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	pkg := tree.convert([]byte(f.trace.String()))
 	targets := map[string]ir.Target{}
 	for _, target := range pkg.Targets {
 		targets[target.Name] = target
@@ -97,10 +94,10 @@ func TestBuiltTree_FlagsPerFile(t *testing.T) {
 	expectList(t, "defines of a", a.LocalDefines, "X=1")
 	expectList(t, "srcs of b", b.Srcs, "arch/b.c")
 	expectList(t, "copts of b", b.Copts, "-Ielements/x", "-mavx2")
-	if !a.Alwayslink || !b.Alwayslink {
-		t.Error("objects that may need each other should always be linked")
+	expectList(t, "objects", targets["x"].Srcs, ":x_objects_0_files", ":x_objects_1_files")
+	if group := targets["x_objects_0_files"].FilegroupOutputGroup; group != "compilation_outputs" {
+		t.Errorf("output group = %q", group)
 	}
-	expectList(t, "deps", targets["x"].Deps, ":x_objects_0", ":x_objects_1")
 }
 
 func TestBuiltTree_IgnoresProbes(t *testing.T) {
@@ -113,6 +110,113 @@ func TestBuiltTree_IgnoresProbes(t *testing.T) {
 		t.Errorf("got %d targets, want only the program", len(targets))
 	}
 	expectList(t, "srcs", targets["tool"].Srcs, "main.c")
+}
+
+func TestBuiltTree_IncludedSources(t *testing.T) {
+	f := newBuiltTreeFixture(t, "b.c", "names.list", "notes.txt", "tool")
+	f.write(filepath.Join(f.root, "sub/names.list"), "")
+	f.write(filepath.Join(f.root, "a.c"), "#include <stdio.h>\n # include \"sub/b.c\"\n#define NAMES \"names.list\"\n#include NAMES\n")
+	f.run("", "gcc -o tool a.c b.c")
+	for _, name := range []string{"a.c", "b.c", "names.list", "notes.txt", "sub/names.list"} {
+		f.read(name)
+	}
+	targets := f.convert(f.tree())
+	expectList(t, "srcs", targets["tool"].Srcs, "a.c", "b.c")
+	expectList(t, "textual headers", targets["internal_headers"].TextualHdrs, "b.c", "names.list")
+}
+
+func TestBuiltTree_ExplicitStartupObjects(t *testing.T) {
+	// Libtool's names of directories can't be part of those of targets.
+	f := newBuiltTreeFixture(t, "a.cc", "b.cc", ".libs/libx.so.1", "b/.libs/libx.so.1")
+	f.run("", "g++ -c a.cc")
+	f.run("", "g++ -c b.cc")
+	f.run("", "g++ -shared -nostdlib /usr/lib/crti.o /usr/lib/gcc/crtbeginS.o a.o -lstdc++ -lc /usr/lib/gcc/crtendS.o /usr/lib/crtn.o -o .libs/libx.so.1")
+	f.run("b", "g++ -shared ../b.o -o .libs/libx.so.1")
+	targets := f.convert(f.tree())
+	expectList(t, "srcs", targets["x_objects_0"].Srcs, "a.cc")
+	expectList(t, "srcs", targets["b_x_objects_0"].Srcs, "b.cc")
+	// The compiler adds this one by itself.
+	expectList(t, "linkopts", targets["b_x"].LinkOpts, "-lstdc++")
+	for name, target := range targets {
+		if slices.Contains(target.LinkOpts, "-nostdlib") {
+			t.Errorf("%s has -nostdlib", name)
+		}
+	}
+}
+
+func TestBuiltTree_SharedLibraryOfArchive(t *testing.T) {
+	// Only the command that creates the shared library, which has no objects,
+	// tells what the static one depends on.
+	f := newBuiltTreeFixture(t, "x.c", "y.c", "main.c", "libx.a", "libx_pic.a", "libx.so", "liby.a", "tool")
+	f.run("", "gcc -c x.c")
+	f.run("", "gcc -fPIC -c x.c -o x.os")
+	f.run("", "gcc -c y.c")
+	f.run("", "gcc -c main.c")
+	f.run("", "ar cr libx.a x.o")
+	f.run("", "ar cr libx_pic.a x.os")
+	f.run("", "ar cr liby.a y.o")
+	f.run("", "gcc -shared -o libx.so -Wl,--whole-archive libx_pic.a -Wl,--no-whole-archive liby.a -lm")
+	f.run("", "gcc -o tool main.o libx.so")
+	tree := f.tree()
+	targets := f.convert(tree)
+	if len(tree.refused) != 0 {
+		t.Fatalf("got refusals %v", tree.refused)
+	}
+	expectList(t, "linkopts", targets["x"].LinkOpts, "-lm")
+	if deps := targets["x"].Deps; !slices.Contains(deps, ":y") || slices.Contains(deps, ":x_pic") {
+		t.Errorf("deps = %q", deps)
+	}
+}
+
+func TestBuiltTree_SharedObjectNames(t *testing.T) {
+	// Readline names objects .so, and Binutils has libraries whose names
+	// include a version that programs don't use.
+	f := newBuiltTreeFixture(t, "x.c", "main.c", "libx-2.so", "tool", "named", ".libs/conftest")
+	if err := os.Symlink("libx-2.so", filepath.Join(f.root, "libx.so")); err != nil {
+		t.Fatal(err)
+	}
+	f.run("", "gcc -fPIC -c x.c -o x.o")
+	f.run("", "mv x.o x.so")
+	f.run("", "gcc -shared -o libx-2.so x.so")
+	f.run("", "gcc -o .libs/conftest conftest.c")
+	f.run("", "gcc -o tool main.c libx.so")
+	f.run("", "gcc -o named main.c -L. -lx")
+	tree := f.tree()
+	targets := f.convert(tree)
+	if len(tree.refused) != 0 {
+		t.Fatalf("got refusals %v", tree.refused)
+	}
+	expectList(t, "srcs", targets["x-2_objects_0"].Srcs, "x.c")
+	expectList(t, "deps", targets["tool"].Deps, ":x-2")
+	expectList(t, "deps", targets["named"].Deps, ":x-2")
+}
+
+func TestBuiltTree_ParentOfIncludeDirectory(t *testing.T) {
+	// Libassuan's tests include a generated header through a directory that
+	// does not have any itself.
+	f := newBuiltTreeFixture(t, "tests/t.c", "build/src/x.h", "build/tests/t")
+	f.write(filepath.Join(f.root, "tests/t.c"), "#include \"../src/x.h\"\n")
+	f.run("build/tests", "gcc -I. -I.. -o t ../../tests/t.c")
+	f.read("tests/t.c")
+	f.read("build/src/x.h")
+	targets := f.convert(f.tree())
+	expectList(t, "headers", targets["internal_headers"].Hdrs, "build/src/x.h", "build/tests/directory_exists.h")
+}
+
+func TestBuiltTree_CombinedArchives(t *testing.T) {
+	// Libtool extracts static libraries to add them to another one.
+	f := newBuiltTreeFixture(t, "a.c", "b.c", "c.c", "main.c", "tool")
+	f.run("", "gcc -c a.c")
+	f.run("", "gcc -c b.c")
+	f.run("", "gcc -c c.c")
+	f.run("", "gcc -c main.c")
+	f.run("", "ar cr libold.a c.o")
+	f.run("", "rm -f libold.a")
+	f.run("", "ar cr libold.a a.o")
+	f.run("", "ar q libold.a b.o")
+	f.run("lib.lax/libold.a", "ar x ../../libold.a")
+	f.run("", "gcc -o tool main.o lib.lax/libold.a/a.o lib.lax/libold.a/b.o")
+	expectList(t, "srcs", f.convert(f.tree())["tool"].Srcs, "a.c", "b.c", "main.c")
 }
 
 func TestBuiltTree_SharedLibraryOnly(t *testing.T) {
@@ -131,21 +235,12 @@ func TestBuiltTree_SharedLibraryOnly(t *testing.T) {
 
 func TestBuiltTree_ImportsAndExports(t *testing.T) {
 	f := newBuiltTreeFixture(t, "lib.c", "png.h", "build/conf.h", "build/.libs/libpng16.so.16.59.0")
-	installRoot := filepath.Join(filepath.Dir(f.root), "install")
-	f.write(filepath.Join(installRoot, "usr/include/libpng16/png.h"), "png.h")
-	f.write(filepath.Join(installRoot, "usr/include/libpng16/conf.h"), "build/conf.h")
-	library := filepath.Join(installRoot, "usr/lib/libpng16.so.16.59.0")
-	f.write(library, "")
-	if err := os.Symlink(filepath.Base(library), filepath.Join(filepath.Dir(library), "libpng.so")); err != nil {
-		t.Fatal(err)
-	}
-	f.run("build", "gcc -c ../lib.c -fPIC -DPIC -o .libs/lib.o")
+	f.run("build", "gcc -c ../lib.c -fPIC -DPIC -I/usr/include -I/usr/include/lcms2 -o .libs/lib.o")
 	f.run("build", "gcc -shared .libs/lib.o -L/opt/lib -lz -lc -o .libs/libpng16.so.16.59.0")
 
 	tree := f.tree()
-	tree.installRoot = installRoot
-	if _, err := tree.convert([]byte(f.trace.String())); err == nil || !strings.Contains(err.Error(), `no library "z"`) {
-		t.Errorf("want an error for a library that no element provides, got %v", err)
+	if targets := f.convert(tree); len(targets) != 0 || len(tree.refused) != 1 || !strings.Contains(tree.refused[0].Reason, `no library "z"`) {
+		t.Errorf("want a refusal for a library that no element provides, got %v", tree.refused)
 	}
 
 	var err error
@@ -156,19 +251,25 @@ func TestBuiltTree_ImportsAndExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tree.environment = buildEnvironment{
+		Installed: map[string]string{
+			"usr/lib/libpng16.so.16.59.0": "",
+			"usr/lib/libpng16.so.16":      "libpng16.so.16.59.0",
+			"usr/lib/libpng.so":           "/usr/lib/libpng16.so.16",
+		},
+		PublicHeaders: ":installed_headers",
+		Headers: []headerGroup{{
+			Label: "//elements/lcms:installed_headers",
+			Root:  "elements/lcms/installed",
+			Files: map[string]string{"/usr/include/lcms2/lcms2.h": "usr/include/lcms2/lcms2.h"},
+		}},
+	}
 	targets := f.convert(tree)
-	expectList(t, "hdrs", targets["png16"].Hdrs, "build/conf.h", "png.h")
-	expectList(t, "includes", targets["png16"].Includes, ".", "build")
-	expectList(t, "deps", targets["png16"].Deps, "//elements/zlib-ng:z", ":png16_objects_0")
+	expectList(t, "copts", targets["png16_objects_0"].Copts, "-Ielements/lcms/installed/usr/include/lcms2")
+	expectList(t, "deps of objects", targets["png16_objects_0"].Deps, "//elements/lcms:installed_headers", "//elements/zlib-ng:z")
+	expectList(t, "deps", targets["png16"].Deps, "//elements/zlib-ng:z", ":installed_headers", ":png16_objects_0")
 
-	pkg, err := tree.convert([]byte(f.trace.String()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	exports, err := tree.exports(pkg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	exports := tree.exports(tree.convert([]byte(f.trace.String())))
 	if n := len(exports.Elements[0].Exports); n != 1 {
 		t.Fatalf("got %d exports, want 1", n)
 	}
@@ -179,17 +280,60 @@ func TestBuiltTree_ImportsAndExports(t *testing.T) {
 	expectList(t, "names", export.LinkLibraries, "png", "png16")
 }
 
+func TestBuiltTree_ToolchainCopts(t *testing.T) {
+	// Files that aren't compiled with all options that the toolchain
+	// provides disable these.
+	f := newBuiltTreeFixture(t, "a.c", "b.c", "libx.a")
+	f.run("", "gcc -O2 -g -fexceptions -O3 -c a.c")
+	f.run("", "gcc -O2 -g -c b.c")
+	f.run("", "ar rcs libx.a a.o b.o")
+	tree := f.tree()
+	tree.environment.ToolchainCopts = []string{"-O2", "-g", "-fexceptions"}
+	targets := f.convert(tree)
+	a, b := targets["x_objects_0"], targets["x_objects_1"]
+	expectList(t, "copts of a", a.Copts, "-O3")
+	expectList(t, "features of a", a.Features)
+	expectList(t, "copts of b", b.Copts, "-O2", "-g")
+	expectList(t, "features of b", b.Features, "-element_copts")
+}
+
+func TestBuiltTree_MovedTree(t *testing.T) {
+	f := newBuiltTreeFixture(t, "a.c", "a")
+	f.trace.WriteString(`cwd:"/build"  execve("/usr/bin/gcc", ["gcc", "a.c", "-I/build", "-o", "a"], 0x0) = 0` + "\n")
+	tree := f.tree()
+	tree.environment.SourceRoot = "/build"
+	targets := f.convert(tree)
+	expectList(t, "srcs", targets["a"].Srcs, "a.c")
+	expectList(t, "copts", targets["a"].Copts, "-Ielements/x")
+}
+
+func TestBuiltTree_ProgramsWithEqualNames(t *testing.T) {
+	f := newBuiltTreeFixture(t, "a/main.c", "a/main", "b/main.c", "b/main")
+	f.run("a", "gcc main.c -o main")
+	f.run("b", "gcc main.c -o main")
+	targets := f.convert(f.tree())
+	expectList(t, "srcs", targets["main"].Srcs, "a/main.c")
+	expectList(t, "srcs", targets["b_main"].Srcs, "b/main.c")
+}
+
 func TestBuiltTree_RefusesWhatItCannotConvert(t *testing.T) {
-	for name, commands := range map[string][]string{
+	for reason, commands := range map[string][]string{
 		"no command in the trace compiles": {"ar rcs libx.a a.o"},
 		"is not part of the tree":          {"gcc -c /elsewhere/a.c -o a.o", "ar rcs libx.a a.o"},
 	} {
-		f := newBuiltTreeFixture(t, "libx.a")
+		f := newBuiltTreeFixture(t, "libx.a", "main.c", "main", "other")
 		for _, command := range commands {
 			f.run("", command)
 		}
-		if _, err := f.tree().convert([]byte(f.trace.String())); err == nil || !strings.Contains(err.Error(), name) {
-			t.Errorf("got error %v, want %q", err, name)
+		f.run("", "gcc main.c libx.a -o main")
+		f.run("", "gcc main.c -o other")
+		tree := f.tree()
+		targets := f.convert(tree)
+		if len(targets) != 1 || targets["other"].Name == "" {
+			t.Errorf("want only the target that has nothing to do with the library, got %v", targets)
+		}
+		if len(tree.refused) != 2 || !strings.Contains(tree.refused[0].Reason, reason) || tree.refused[1].Reason != "depends on x" {
+			t.Errorf("got refusals %v, want %q", tree.refused, reason)
 		}
 	}
 }

@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -26,43 +24,85 @@ import (
 //
 // Knowing what a build left behind also tells programs of the project apart
 // from those that a configure script compiles to test the system, as these are
-// gone by then.
+// gone by then. Of compiled code, it suffices that empty files exist.
 //
-// Anything that can't be converted faithfully is an error, as opposed to being
-// left out.
+// Libraries and programs that can't be converted faithfully are left out, and
+// reported as such.
 type builtTree struct {
-	// root is the absolute path of the tree, at the time of the build.
+	// root is the absolute path of the tree.
 	root string
-	// installRoot is the directory that the build installed to, if known.
-	installRoot string
 	// packagePath is where compilers find the tree, relative to their
 	// working directory. It prefixes -I flags.
 	packagePath string
 	imports     *manifest.Resolver
+	environment buildEnvironment
+	// refused has the reasons for not converting things that the build linked.
+	refused []refusal
 }
+
+// buildEnvironment is what --build-environment provides: properties of the
+// system on which the build ran.
+type buildEnvironment struct {
+	// SourceRoot is the absolute path of the tree at that time, if it differs.
+	SourceRoot string `json:"source_root"`
+	// Installed has the libraries that got installed, relative to the
+	// directory that serves as the root, and the targets of symlinks.
+	Installed map[string]string `json:"installed"`
+	// PublicHeaders is the label of a library that has the installed headers.
+	PublicHeaders string `json:"public_headers"`
+	// Headers are those of other elements that got read.
+	Headers []headerGroup `json:"headers"`
+	// SystemLibraries are those that Bazel's toolchain has as well.
+	SystemLibraries []string `json:"system_libraries"`
+	// ToolchainCopts are options that Bazel's toolchain provides as well.
+	ToolchainCopts []string `json:"toolchain_copts"`
+}
+
+// headerGroup is headers of another element.
+type headerGroup struct {
+	// Label is of the library that has them.
+	Label string `json:"label"`
+	// Root is where compilers find them, relative to their working directory.
+	Root string `json:"root"`
+	// Files maps the paths that the build used to those relative to Root.
+	Files map[string]string `json:"files"`
+}
+
+type refusal struct {
+	Output string `json:"output"`
+	Reason string `json:"reason"`
+}
+
+// toolchainCoptsFeature is the feature of the toolchain that adds
+// buildEnvironment.ToolchainCopts.
+const toolchainCoptsFeature = "element_copts"
 
 // command is an invocation of a compiler driver or archiver. All paths are
 // absolute.
 type command struct {
-	out        string
-	srcs       []string
-	objs       []string
-	libFiles   []string // libraries that are passed as files
-	libNames   []string // -l
-	includes   []string // -I and the like, as pairs of the flag and directory
-	copts      []string // in the original order
-	defines    []string
-	compile    bool
-	shared     bool
-	archive    bool
-	forcedHdrs []string // -include
+	out      string
+	srcs     []string
+	objs     []string
+	libFiles []string // libraries that are passed as files
+	libNames []string // -l
+	includes []string // -I and the like, as pairs of the flag and directory
+	copts    []string // in the original order
+	defines  []string
+	compile  bool
+	shared   bool
+	// libContents has the objects of those of libFiles that got created by
+	// the build.
+	libContents map[string][]string
+	archive     bool
+	forcedHdrs  []string // -include and -imacros, as pairs of the flag and file
 }
 
 // unit is a source file, together with the way in which it is compiled.
 type unit struct {
-	src     string
-	copts   []string
-	defines []string
+	src      string
+	copts    []string
+	defines  []string
+	features []string
 }
 
 // module is a library or program that consists of object files.
@@ -80,6 +120,12 @@ var flagsWithArgument = map[string]bool{
 	"-MF": true, "-MT": true, "-MQ": true, "-MJ": true, "-Xlinker": true,
 	"-Xassembler": true, "-Xpreprocessor": true, "-T": true, "-u": true,
 	"-z": true, "-aux-info": true, "-dumpbase": true, "-dumpdir": true,
+}
+
+// linkFlags are options that affect how programs are linked.
+var linkFlags = map[string]bool{
+	"-fopenmp": true, "-no-pie": true, "-nodefaultlibs": true, "-nostartfiles": true,
+	"-nostdlib": true, "-pthread": true, "-rdynamic": true, "-static": true,
 }
 
 // systemLibraries are part of the toolchain.
@@ -146,17 +192,7 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 	}
 	bin := filepath.Base(argv[0])
 	if isArchiver(bin) {
-		ev, ok := classifyArchiver(argv)
-		if !ok {
-			return nil, false
-		}
-		c := &command{out: absolute(cwd, ev.Out), archive: true}
-		for _, a := range argv[3:] {
-			if isAnyObjectFile(a) {
-				c.objs = append(c.objs, absolute(cwd, a))
-			}
-		}
-		return c, true
+		return parseArchive(cwd, argv[1:])
 	}
 	if !isCompilerDriver(bin) {
 		return nil, false
@@ -175,11 +211,47 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 		}
 	}
 	c := &p.command
+	if !c.compile {
+		c.dropStartupObjects()
+		// Bazel uses the same driver for all languages.
+		if strings.HasSuffix(strings.TrimRight(bin, "-.0123456789"), "++") && !slices.Contains(c.libNames, "stdc++") {
+			c.libNames = append(c.libNames, "stdc++")
+		}
+	}
 	if c.compile && c.out == "" && len(c.srcs) == 1 {
 		base := filepath.Base(c.srcs[0])
 		c.out = filepath.Join(cwd, strings.TrimSuffix(base, filepath.Ext(base))+".o")
 	}
-	return c, c.out != "" && len(c.srcs)+len(c.objs) > 0
+	// Libraries and programs may solely consist of static libraries.
+	inputs := len(c.srcs) + len(c.objs)
+	if !c.compile {
+		inputs += len(c.libFiles)
+	}
+	return c, c.out != "" && inputs > 0
+}
+
+// parseArchive processes the arguments of a command that adds to an archive.
+func parseArchive(cwd string, args []string) (*command, bool) {
+	args = withoutPlugin(args)
+	if len(args) < 3 || !strings.ContainsAny(args[0], "rq") {
+		return nil, false
+	}
+	c := &command{out: absolute(cwd, args[1]), archive: true}
+	for _, a := range args[2:] {
+		// The names of objects may have any extension.
+		if !strings.HasPrefix(a, "-") {
+			c.objs = append(c.objs, absolute(cwd, a))
+		}
+	}
+	return c, len(c.objs) > 0
+}
+
+// withoutPlugin drops what gcc-ar adds to the arguments of ar.
+func withoutPlugin(args []string) []string {
+	for len(args) > 2 && args[0] == "--plugin" {
+		args = args[2:]
+	}
+	return args
 }
 
 // driverParser processes the arguments of a compiler driver.
@@ -199,8 +271,10 @@ func (p *driverParser) modeOrIgnored(a string) bool {
 		p.shared = true
 	case flagsWithArgument[a]:
 		p.next()
-	case strings.HasPrefix(a, "-M"):
+	case strings.HasPrefix(a, "-M"), strings.HasPrefix(a, "-Wp,-M"):
 		// Writes dependencies to a file.
+	case a == "-x" || a == "--param" || a == "-target":
+		p.copts = append(p.copts, a, p.next())
 	default:
 		return false
 	}
@@ -221,7 +295,7 @@ func (p *driverParser) next() string {
 // next one.
 func (p *driverParser) withArgument(a string) bool {
 	// Those that start with another one come first.
-	for _, flag := range []string{"-include", "-isystem", "-iquote", "-idirafter", "-I", "-o", "-D", "-l", "-L"} {
+	for _, flag := range []string{"-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-I", "-o", "-D", "-l", "-L"} {
 		value, ok := strings.CutPrefix(a, flag)
 		if !ok {
 			continue
@@ -230,8 +304,8 @@ func (p *driverParser) withArgument(a string) bool {
 			value = p.next()
 		}
 		switch flag {
-		case "-include":
-			p.forcedHdrs = append(p.forcedHdrs, absolute(p.cwd, value))
+		case "-include", "-imacros":
+			p.forcedHdrs = append(p.forcedHdrs, flag, absolute(p.cwd, value))
 		case "-o":
 			p.out = absolute(p.cwd, value)
 		case "-D":
@@ -267,6 +341,19 @@ func (p *driverParser) other(a string) {
 	}
 }
 
+// startupObjects are those that compilers add to every program and library.
+// Libtool does so explicitly for libraries written in C++.
+var startupObjects = regexp.MustCompile(`^(?:[Mgr]?crt[1in]|S?crt1|crt(?:begin|end)[ST]?)\.o$`)
+
+// dropStartupObjects has a link depend on the defaults of the compiler.
+func (c *command) dropStartupObjects() {
+	n := len(c.objs)
+	c.objs = slices.DeleteFunc(c.objs, func(o string) bool { return startupObjects.MatchString(filepath.Base(o)) })
+	if len(c.objs) < n {
+		c.copts = slices.DeleteFunc(c.copts, func(f string) bool { return f == "-nostdlib" || f == "-nostartfiles" })
+	}
+}
+
 // copiedObject recognizes commands that make an object file available under
 // another name.
 func copiedObject(cwd string, argv []string) (from, to string, ok bool) {
@@ -284,98 +371,203 @@ func copiedObject(cwd string, argv []string) (from, to string, ok bool) {
 	if len(paths) != 2 || !isAnyObjectFile(paths[0]) {
 		return "", "", false
 	}
-	if !isAnyObjectFile(paths[1]) {
+	if !isAnyObjectFile(paths[1]) && filepath.Ext(paths[1]) != ".so" {
 		paths[1] = filepath.Join(paths[1], filepath.Base(paths[0]))
 	}
 	return paths[0], paths[1], true
 }
 
 // relative returns the path of a file relative to the tree, or ok=false if it
-// is outside of it.
+// is outside of it. The path is one of the build.
 func (t *builtTree) relative(p string) (string, bool) {
-	rel, err := filepath.Rel(t.root, p)
+	root := t.environment.SourceRoot
+	if root == "" {
+		root = t.root
+	}
+	rel, err := filepath.Rel(root, p)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 		return "", false
 	}
 	return filepath.ToSlash(rel), true
 }
 
-func exists(p string) bool {
-	_, err := os.Stat(p)
+// exists returns whether the build left a file behind.
+func (t *builtTree) exists(p string) bool {
+	rel, ok := t.relative(p)
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(t.root, rel))
 	return err == nil
 }
 
-// convert returns the targets for everything that the build left behind.
-func (t *builtTree) convert(trace []byte) (*ir.Package, error) {
-	compiles := map[string]*command{}
-	var links []*command
-	var reads []string
+// recordedCommands has the commands of a trace that are of interest.
+type recordedCommands struct {
+	// compiles has the command that creates an object, by its path.
+	compiles map[string]*command
+	// archives has the last contents of static libraries, by their path.
+	archives map[string]*command
+	links    []*command
+	// reads has the paths of all files that got opened.
+	reads []string
+}
+
+func newRecordedCommands(trace []byte) *recordedCommands {
+	r := &recordedCommands{compiles: map[string]*command{}, archives: map[string]*command{}}
 	for _, line := range strings.Split(string(trace), "\n") {
 		if rest, ok := strings.CutPrefix(line, `openat(AT_FDCWD, "`); ok {
 			if p, _, ok := strings.Cut(rest, `"`); ok {
-				reads = append(reads, p)
+				r.reads = append(r.reads, p)
 			}
 			continue
 		}
-		argv, ok := parseExecveLine(line)
-		if !ok {
-			continue
-		}
-		cwd := parseCwdAnnotation(line)
-		if from, to, ok := copiedObject(cwd, argv); ok {
-			if c, ok := compiles[from]; ok {
-				compiles[to] = c
-			}
-			continue
-		}
-		c, ok := parseCommand(cwd, argv)
-		if !ok {
-			continue
-		}
-		if c.compile {
-			compiles[c.out] = c
-			continue
-		}
-		if _, inside := t.relative(c.out); inside && exists(c.out) {
-			links = append(links, c)
+		if argv, ok := parseExecveLine(line); ok && len(argv) > 0 {
+			r.add(parseCwdAnnotation(line), argv)
 		}
 	}
+	return r
+}
 
-	libraries, programs, err := t.modules(links, compiles)
-	if err != nil {
-		return nil, err
+func (r *recordedCommands) add(cwd string, argv []string) {
+	if from, to, ok := copiedObject(cwd, argv); ok {
+		if c, ok := r.compiles[from]; ok {
+			r.compiles[to] = c
+		}
+		return
 	}
+	switch bin := filepath.Base(argv[0]); {
+	case bin == "rm":
+		for _, a := range argv[1:] {
+			delete(r.archives, absolute(cwd, a))
+		}
+		return
+	case isArchiver(bin):
+		if args := withoutPlugin(argv[1:]); len(args) > 1 && strings.Contains(args[0], "x") {
+			r.extract(cwd, absolute(cwd, args[1]))
+			return
+		}
+	}
+	c, ok := parseCommand(cwd, argv)
+	if ok && !c.compile {
+		r.resolveLibraryFiles(c)
+	}
+	switch {
+	case !ok:
+	case c.compile:
+		r.compiles[c.out] = c
+	case c.archive:
+		if existing, ok := r.archives[c.out]; ok {
+			// Adds objects to the ones that are already there.
+			for _, obj := range c.objs {
+				if !slices.Contains(existing.objs, obj) {
+					existing.objs = append(existing.objs, obj)
+				}
+			}
+			return
+		}
+		r.archives[c.out] = c
+		r.links = append(r.links, c)
+	default:
+		r.links = append(r.links, c)
+	}
+}
+
+// resolveLibraryFiles looks up what the files that a link uses consist of, as
+// builds may remove or replace them later on.
+func (r *recordedCommands) resolveLibraryFiles(c *command) {
+	c.libContents = map[string][]string{}
+	c.libFiles = slices.DeleteFunc(c.libFiles, func(p string) bool {
+		if _, ok := r.compiles[p]; ok {
+			// An object, regardless of its name. Readline uses .so for
+			// ones that are position independent.
+			c.objs = append(c.objs, p)
+			return true
+		}
+		if archive, ok := r.archives[p]; ok {
+			c.libContents[p] = slices.Clone(archive.objs)
+		}
+		return false
+	})
+}
+
+// extract has the objects of an archive in another directory as well. Libtool
+// does this to combine static libraries.
+func (r *recordedCommands) extract(cwd, archive string) {
+	if a, ok := r.archives[archive]; ok {
+		for _, obj := range a.objs {
+			if c, ok := r.compiles[obj]; ok {
+				r.compiles[filepath.Join(cwd, filepath.Base(obj))] = c
+			}
+		}
+	}
+}
+
+// convert returns the targets for everything that the build left behind.
+func (t *builtTree) convert(trace []byte) *ir.Package {
+	commands := newRecordedCommands(trace)
+	links := slices.DeleteFunc(commands.links, func(c *command) bool {
+		// Libtool doesn't clean up all that configure scripts do.
+		return !t.exists(c.out) || strings.HasPrefix(filepath.Base(c.out), "conftest")
+	})
+	libraries, programs := t.modules(links, commands.compiles)
 	pkg := &ir.Package{}
 	if len(libraries)+len(programs) == 0 {
-		return pkg, nil
+		return pkg
 	}
 
 	compiled := map[string]bool{}
+	directories := map[string]bool{}
 	for _, m := range slices.Concat(libraries, programs) {
 		for _, u := range m.units {
 			compiled[u.src] = true
+			for _, flag := range u.copts {
+				if d, ok := strings.CutPrefix(flag, "-I"+t.packagePath+"/"); ok {
+					directories[d] = true
+				}
+			}
 		}
 	}
 	var deps []string
-	if headers := t.internalHeaders(reads, compiled); headers != nil {
+	for _, group := range t.environment.Headers {
+		deps = append(deps, group.Label)
+	}
+	if headers := t.internalHeaders(commands.reads, compiled, sortedNames(directories)); headers != nil {
 		pkg.Targets = append(pkg.Targets, *headers)
 		deps = append(deps, ":"+headers.Name)
 	}
-	public, err := t.publicHeaders()
-	if err != nil {
-		return nil, err
-	}
 	for _, m := range libraries {
-		pkg.Targets = append(pkg.Targets, m.library(deps, public)...)
+		pkg.Targets = append(pkg.Targets, m.library(deps, t.environment.PublicHeaders)...)
 	}
 	for _, m := range programs {
 		pkg.Targets = append(pkg.Targets, m.program(deps)...)
 	}
-	return pkg, nil
+	return pkg
+}
+
+var invalidInNames = regexp.MustCompile(`[^\w.+-]`)
+
+// uniqueName returns the name of a target for the output of a link. If others
+// have it already, such as programs of tests that are all called "main", it
+// includes that of the directory.
+func (t *builtTree) uniqueName(name string, c *command, taken map[string]*command) string {
+	// Like that of the program called "[".
+	name = invalidInNames.ReplaceAllString(name, "_")
+	rel, _ := t.relative(c.out)
+	for _, d := range slices.Backward(strings.Split(filepath.Dir(rel), "/")) {
+		if strings.HasPrefix(d, ".") {
+			// The one that Libtool uses, or the root of the tree.
+			continue
+		}
+		if other, ok := taken[name]; !ok || other.out == c.out {
+			break
+		}
+		name = d + "_" + name
+	}
+	return name
 }
 
 // modules determines what libraries and programs consist of.
-func (t *builtTree) modules(links []*command, compiles map[string]*command) (libraries, programs []*module, err error) {
+func (t *builtTree) modules(links []*command, compiles map[string]*command) (libraries, programs []*module) {
 	// Of a library that was built both ways, convert the static one, but
 	// only the shared one knows its dependencies.
 	static, shared := map[string]*command{}, map[string]*command{}
@@ -391,10 +583,7 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 				name = filepath.Base(c.out)
 			}
 		}
-		if other, ok := byName[name]; ok && other.out != c.out {
-			return nil, nil, fmt.Errorf("both %s and %s would be named %q", other.out, c.out, name)
-		}
-		byName[name] = c
+		byName[t.uniqueName(name, c, byName)] = c
 	}
 
 	local := map[string]bool{}
@@ -402,6 +591,20 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 		for name := range byName {
 			local[name] = true
 		}
+	}
+	aliases := t.linkedNames(shared, local)
+	fill := func(m *module, dependencies *command) bool {
+		same := m.link == dependencies
+		dependencies = resolveCopies(dependencies, m.link, static, compiles)
+		if same {
+			m.link = dependencies
+		}
+		err := t.fill(m, dependencies, compiles, aliases)
+		if err != nil {
+			output, _ := t.relative(m.link.out)
+			t.refused = append(t.refused, refusal{Output: output, Reason: err.Error()})
+		}
+		return err == nil
 	}
 	for _, name := range sortedNames(local) {
 		m := &module{name: name, link: static[name]}
@@ -412,37 +615,136 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 		if c, ok := shared[name]; ok {
 			dependencies = c
 		}
-		if err := t.fill(m, dependencies, compiles, local); err != nil {
-			return nil, nil, err
+		if fill(m, dependencies) {
+			libraries = append(libraries, m)
 		}
-		libraries = append(libraries, m)
 	}
 	for _, name := range sortedNames(binaries) {
 		m := &module{name: name, link: binaries[name]}
 		if local[name] {
 			m.name += "_program"
 		}
-		if err := t.fill(m, m.link, compiles, local); err != nil {
-			return nil, nil, err
+		if fill(m, m.link) {
+			programs = append(programs, m)
 		}
-		programs = append(programs, m)
 	}
-	return libraries, programs, nil
+	return t.dropDependents(libraries, programs)
+}
+
+// linkedNames maps the names that libraries of the tree can be linked by to
+// those of their targets. Symlinks to shared libraries add names, as the ones
+// of Binutils include a version.
+func (t *builtTree) linkedNames(shared map[string]*command, local map[string]bool) map[string]string {
+	names := map[string]string{}
+	for name := range local {
+		names[name] = name
+	}
+	for _, name := range sortedNames(shared) {
+		rel, _ := t.relative(shared[name].out)
+		output := filepath.Join(t.root, rel)
+		entries, _ := os.ReadDir(filepath.Dir(output))
+		for _, entry := range entries {
+			alias := libraryName(entry.Name())
+			if entry.Type()&os.ModeSymlink == 0 || alias == "" || names[alias] != "" {
+				continue
+			}
+			if target, err := os.Readlink(filepath.Join(filepath.Dir(output), entry.Name())); err == nil && target == filepath.Base(output) {
+				names[alias] = name
+			}
+		}
+	}
+	return names
+}
+
+// sourcesOf returns the source files that objects got compiled from.
+func sourcesOf(objs []string, compiles map[string]*command) []string {
+	var srcs []string
+	for _, obj := range objs {
+		if c, ok := compiles[obj]; ok {
+			srcs = append(srcs, c.srcs...)
+		}
+	}
+	return sliceutil.SortedUnique(srcs)
+}
+
+// resolveCopies returns a link that uses the static libraries that are part of
+// the tree. Builds may create ones with position independent code just for the
+// sake of a shared library. If another one has the same sources, use that one,
+// or none if that is the library itself. Otherwise, use their objects.
+func resolveCopies(c, self *command, static map[string]*command, compiles map[string]*command) *command {
+	result := *c
+	result.objs, result.libFiles = slices.Clone(c.objs), nil
+	for _, p := range c.libFiles {
+		objs, ok := c.libContents[p]
+		if !ok {
+			result.libFiles = append(result.libFiles, p)
+			continue
+		}
+		srcs := sourcesOf(objs, compiles)
+		present, same := false, ""
+		for _, name := range sortedNames(static) {
+			archive := static[name]
+			present = present || archive.out == p
+			if same == "" && archive.out != p && slices.Equal(srcs, sourcesOf(archive.objs, compiles)) {
+				same = archive.out
+			}
+		}
+		switch {
+		case self.archive && slices.Equal(srcs, sourcesOf(self.objs, compiles)):
+		case present:
+			result.libFiles = append(result.libFiles, p)
+		case same != "":
+			result.libFiles = append(result.libFiles, same)
+		default:
+			result.objs = append(result.objs, objs...)
+		}
+	}
+	return &result
+}
+
+// dropDependents leaves out what depends on libraries that can't be converted.
+func (t *builtTree) dropDependents(libraries, programs []*module) ([]*module, []*module) {
+	for {
+		available := map[string]bool{}
+		for _, m := range libraries {
+			available[":"+m.name] = true
+		}
+		dropped := false
+		lacksDependency := func(m *module) bool {
+			for _, dep := range m.deps {
+				if strings.HasPrefix(dep, ":") && !available[dep] {
+					output, _ := t.relative(m.link.out)
+					t.refused = append(t.refused, refusal{Output: output, Reason: "depends on " + dep[1:]})
+					dropped = true
+					return true
+				}
+			}
+			return false
+		}
+		libraries = slices.DeleteFunc(libraries, lacksDependency)
+		programs = slices.DeleteFunc(programs, lacksDependency)
+		if !dropped {
+			return libraries, programs
+		}
+	}
 }
 
 // fill determines the sources and dependencies of a library or program.
-func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*command, local map[string]bool) error {
+func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*command, local map[string]string) error {
 	add := func(c *command) error {
 		for _, src := range c.srcs {
 			rel, ok := t.relative(src)
 			if !ok {
-				return fmt.Errorf("%s: source %s is not part of the tree", m.link.out, src)
+				return fmt.Errorf("source %s is not part of the tree", src)
 			}
-			copts, err := t.compilerFlags(c)
+			if !t.exists(src) {
+				return fmt.Errorf("source %s no longer exists", rel)
+			}
+			copts, features, err := t.compilerFlags(c)
 			if err != nil {
 				return fmt.Errorf("%s: %w", src, err)
 			}
-			m.units = append(m.units, unit{src: rel, copts: copts, defines: c.defines})
+			m.units = append(m.units, unit{src: rel, copts: copts, defines: c.defines, features: features})
 		}
 		return nil
 	}
@@ -452,7 +754,7 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 	for _, obj := range m.link.objs {
 		c, ok := compiles[obj]
 		if !ok {
-			return fmt.Errorf("%s: no command in the trace compiles %s", m.link.out, obj)
+			return fmt.Errorf("no command in the trace compiles %s", obj)
 		}
 		if err := add(c); err != nil {
 			return err
@@ -462,19 +764,17 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 	addLibrary := func(name string, fromTree bool, export *manifest.Export) error {
 		needed, system := systemLibraries[name]
 		switch {
-		case local[name] && (fromTree || export == nil):
-			if name != m.name || m.link != dependencies {
-				if dep := ":" + name; dep != ":"+m.name {
-					m.deps = append(m.deps, dep)
-				}
+		case local[name] != "" && (fromTree || export == nil):
+			if local[name] != m.name {
+				m.deps = append(m.deps, ":"+local[name])
 			}
 		case export != nil:
 			m.deps = append(m.deps, export.BazelLabel)
-		case needed:
+		case needed || !system && slices.Contains(t.environment.SystemLibraries, name):
 			m.options = append(m.options, "-l"+name)
 		case !system:
 			// Don't let the linker pick whatever the system has.
-			return fmt.Errorf("%s: the imports manifest has no library %q", m.link.out, name)
+			return fmt.Errorf("the imports manifest has no library %q", name)
 		}
 		return nil
 	}
@@ -489,72 +789,120 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 			return err
 		}
 	}
-	if slices.Contains(dependencies.copts, "-pthread") {
-		m.options = append(m.options, "-pthread")
+	for _, flag := range dependencies.copts {
+		if flag == "-pthread" || flag == "-fopenmp" || linkFlags[flag] && !m.link.shared && !m.link.archive {
+			m.options = append(m.options, flag)
+		}
 	}
 	m.deps = sliceutil.SortedUnique(m.deps)
 	m.options = sliceutil.SortedUnique(m.options)
 	return nil
 }
 
-// compilerFlags returns the flags to compile a file with, other than those
-// that depend on Bazel's compilation mode.
-func (t *builtTree) compilerFlags(c *command) ([]string, error) {
-	directory := func(rel string) string {
-		return filepath.ToSlash(filepath.Join(t.packagePath, rel))
+// includeDirectories returns where to find what was in an include directory.
+func (t *builtTree) includeDirectories(p string) []string {
+	if rel, ok := t.relative(p); ok {
+		if t.exists(p) {
+			return []string{filepath.ToSlash(filepath.Join(t.packagePath, rel))}
+		}
+		return nil
 	}
-	var flags []string
-	for i := 0; i < len(c.includes); i += 2 {
-		// Directories outside of the tree belong to dependencies, whose
-		// rules provide them.
-		if rel, ok := t.relative(c.includes[i+1]); ok && exists(c.includes[i+1]) {
-			if flag := c.includes[i]; flag == "-I" {
-				flags = append(flags, flag+directory(rel))
-			} else {
-				flags = append(flags, flag, directory(rel))
+	if p == "/usr/include" {
+		// Like GCC, don't let this affect the order.
+		return nil
+	}
+	var directories []string
+	for _, group := range t.environment.Headers {
+		for file, moved := range group.Files {
+			name, ok := strings.CutPrefix(file, p+"/")
+			if !ok {
+				continue
+			}
+			if directory, ok := strings.CutSuffix(moved, "/"+name); ok {
+				directories = append(directories, group.Root+"/"+directory)
+				break
 			}
 		}
 	}
-	for _, p := range c.forcedHdrs {
-		rel, ok := t.relative(p)
-		if !ok {
-			return nil, fmt.Errorf("header %s is not part of the tree", p)
+	return directories
+}
+
+// compilerFlags returns the flags to compile a file with, and the features of
+// the toolchain that complete these.
+func (t *builtTree) compilerFlags(c *command) (flags, features []string, err error) {
+	for i := 0; i < len(c.includes); i += 2 {
+		for _, directory := range t.includeDirectories(c.includes[i+1]) {
+			if flag := c.includes[i]; flag == "-I" {
+				flags = append(flags, flag+directory)
+			} else {
+				flags = append(flags, flag, directory)
+			}
 		}
-		flags = append(flags, "-include", directory(rel))
 	}
-	for _, flag := range stripDefaultsRespectingIntent(c.copts, nil) {
+	for i := 0; i < len(c.forcedHdrs); i += 2 {
+		rel, ok := t.relative(c.forcedHdrs[i+1])
+		if !ok {
+			return nil, nil, fmt.Errorf("header %s is not part of the tree", c.forcedHdrs[i+1])
+		}
+		flags = append(flags, c.forcedHdrs[i], filepath.ToSlash(filepath.Join(t.packagePath, rel)))
+	}
+	copts, provided := c.copts, t.environment.ToolchainCopts
+	if len(provided) > 0 {
+		if subset(provided, copts) {
+			copts = slices.DeleteFunc(slices.Clone(copts), func(flag string) bool { return slices.Contains(provided, flag) })
+		} else {
+			features = []string{"-" + toolchainCoptsFeature}
+		}
+	}
+	for i := 0; i < len(copts); i++ {
+		flag := copts[i]
 		switch {
+		case flag == "-x" || flag == "--param" || flag == "-target":
+			i++
+			flags = append(flags, flag, copts[i])
 		case flag == "-pipe" || flag == "-static-libgcc" || strings.HasPrefix(flag, "-flto"):
 			// Up to the toolchain.
+		case strings.EqualFold(flag, "-fpic") || strings.EqualFold(flag, "-fpie"):
+			// Depends on what Bazel links the object into.
+		case linkFlags[flag] && flag != "-pthread" && flag != "-fopenmp":
+		case len(provided) == 0 && isDefaultToolchainFlag(flag):
+			// Depends on Bazel's compilation mode.
 		case !slices.Contains(flags, flag):
 			flags = append(flags, flag)
 		}
 	}
-	return flags, nil
+	return flags, features, nil
+}
+
+// subset returns whether b has all elements of a.
+func subset(a, b []string) bool {
+	return !slices.ContainsFunc(a, func(s string) bool { return !slices.Contains(b, s) })
 }
 
 // internalHeaders returns a library with all headers that the build read.
-func (t *builtTree) internalHeaders(reads []string, compiled map[string]bool) *ir.Target {
+func (t *builtTree) internalHeaders(reads []string, compiled map[string]bool, directories []string) *ir.Target {
 	target := &ir.Target{
 		Name:       "internal_headers",
 		Kind:       ir.KindCCLibrary,
 		Visibility: []string{"//visibility:private"},
 	}
-	for _, p := range sliceutil.SortedUnique(reads) {
-		if compiled[p] || !exists(filepath.Join(t.root, p)) {
-			continue
-		}
-		switch filepath.Ext(p) {
-		case ".h", ".hh", ".hpp", ".hxx", ".H":
+	reads = slices.DeleteFunc(sliceutil.SortedUnique(reads), func(p string) bool {
+		info, err := os.Stat(filepath.Join(t.root, p))
+		return err != nil || !info.Mode().IsRegular()
+	})
+	included, parents := t.includedNames(reads)
+	for _, p := range reads {
+		switch {
+		case isHeaderFile(p):
 			target.Hdrs = append(target.Hdrs, p)
-		case ".inc", ".inl", ".ipp", ".tcc", ".def", ".tbl":
+		case included[filepath.Base(p)] && !t.isEmpty(p), !compiled[p] && isTextualHeader(p):
+			// This may include files that are also compiled by
+			// themselves, and ones with any other extension.
 			target.TextualHdrs = append(target.TextualHdrs, p)
-		default:
-			// Source files that others include.
-			if isSourceFile(p) {
-				target.TextualHdrs = append(target.TextualHdrs, p)
-			}
 		}
+	}
+	if parents {
+		target.Hdrs = append(target.Hdrs, t.placeholders(directories, slices.Concat(target.Hdrs, target.TextualHdrs))...)
 	}
 	if len(target.Hdrs)+len(target.TextualHdrs) == 0 {
 		return nil
@@ -562,93 +910,69 @@ func (t *builtTree) internalHeaders(reads []string, compiled map[string]bool) *i
 	return target
 }
 
-// headerSet is what a library provides to others.
-type headerSet struct {
-	files    []string
-	includes []string
+// placeholders creates headers in include directories that have none. If code
+// includes "../x.h", those need to exist, whereas Bazel only creates directories
+// that have files.
+func (t *builtTree) placeholders(directories, headers []string) []string {
+	var created []string
+	for _, d := range directories {
+		if slices.ContainsFunc(headers, func(h string) bool { return strings.HasPrefix(h, d+"/") }) {
+			continue
+		}
+		p := d + "/directory_exists.h"
+		if err := os.WriteFile(filepath.Join(t.root, p), nil, 0o644); err == nil {
+			created = append(created, p)
+		}
+	}
+	return created
 }
 
-// publicHeaders finds the files of the tree that got installed as headers, and
-// the directories in which others need to look for them.
-func (t *builtTree) publicHeaders() (headerSet, error) {
-	var set headerSet
-	if t.installRoot == "" {
-		return set, nil
-	}
-	type candidate struct {
-		rel  string
-		body []byte
-	}
-	candidates := map[string][]candidate{}
-	err := filepath.WalkDir(t.root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := t.relative(p)
-		if d.IsDir() && d.Name() == ".git" || p == t.installRoot {
-			return filepath.SkipDir
-		}
-		if d.Type().IsRegular() {
-			candidates[d.Name()] = append(candidates[d.Name()], candidate{rel: rel})
-		}
-		return nil
-	})
-	if err != nil {
-		return set, err
-	}
-	err = filepath.WalkDir(t.installRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		installed, _ := filepath.Rel(t.installRoot, p)
-		_, name, ok := strings.Cut("/"+filepath.ToSlash(installed), "/include/")
-		if !ok {
-			return nil
-		}
-		// Links may be absolute, which are relative to the installation.
-		if target, err := os.Readlink(p); err == nil && filepath.IsAbs(target) {
-			p = filepath.Join(t.installRoot, target)
-		}
-		if info, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
-			return nil
-		}
-		body, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		best, bestLength := "", 0
-		for i, c := range candidates[filepath.Base(p)] {
-			if c.body == nil {
-				if c.body, err = os.ReadFile(filepath.Join(t.root, c.rel)); err != nil {
-					return err
-				}
-				candidates[filepath.Base(p)][i] = c
-			}
-			if n := commonSuffix(c.rel, name); n > bestLength && bytes.Equal(c.body, body) {
-				best, bestLength = c.rel, n
-			}
-		}
-		if best == "" {
-			return fmt.Errorf("installed header %s is not a file of the tree", installed)
-		}
-		set.files = append(set.files, best)
-		directory := strings.Split(best, "/")
-		set.includes = append(set.includes, filepath.ToSlash(filepath.Join(append([]string{"."}, directory[:len(directory)-bestLength]...)...)))
-		return nil
-	})
-	set.files = sliceutil.SortedUnique(set.files)
-	set.includes = sliceutil.SortedUnique(set.includes)
-	return set, err
+// isEmpty returns whether a file has no contents, like the ones that stand for
+// compiled code, whose names may be equal to those of included files.
+func (t *builtTree) isEmpty(p string) bool {
+	info, err := os.Stat(filepath.Join(t.root, p))
+	return err != nil || info.Size() == 0
 }
 
-// commonSuffix returns how many components two paths have in common at the end.
-func commonSuffix(a, b string) int {
-	x, y := strings.Split(a, "/"), strings.Split(b, "/")
-	n := 0
-	for n < len(x) && n < len(y) && x[len(x)-1-n] == y[len(y)-1-n] {
-		n++
+func isHeaderFile(p string) bool {
+	switch filepath.Ext(p) {
+	case ".h", ".hh", ".hpp", ".hxx", ".H":
+		return true
 	}
-	return n
+	return false
+}
+
+func isTextualHeader(p string) bool {
+	switch filepath.Ext(p) {
+	case ".inc", ".inl", ".ipp", ".tcc", ".def", ".tbl":
+		return true
+	}
+	return isSourceFile(p)
+}
+
+// includeDirective also matches macros whose value may be the name of a file, as
+// these can be used by #include.
+var includeDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(?:include(?:_next)?[ \t]*["<]([^">\n]+)[">]|define[ \t]+\w+[ \t]+["<]([^">\n]+\.[^">\n]+)[">])`)
+
+// includedNames returns the names of all files that code refers to, and whether
+// any of these are in a parent directory.
+func (t *builtTree) includedNames(reads []string) (names map[string]bool, parents bool) {
+	names = map[string]bool{}
+	for _, p := range reads {
+		if !isHeaderFile(p) && !isTextualHeader(p) {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(t.root, p))
+		if err != nil {
+			continue
+		}
+		for _, match := range includeDirective.FindAllSubmatch(body, -1) {
+			name := string(match[1]) + string(match[2])
+			names[filepath.Base(name)] = true
+			parents = parents || strings.HasPrefix(name, "../")
+		}
+	}
+	return names, parents
 }
 
 // objects returns libraries for all sources of a module, one for each set of
@@ -661,7 +985,7 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 	seen := map[string]bool{}
 	for _, u := range m.units {
 		defines := sliceutil.SortedUnique(u.defines)
-		key := strings.Join(u.copts, "\x00") + "\x01" + strings.Join(defines, "\x00")
+		key := strings.Join(u.copts, "\x00") + "\x01" + strings.Join(defines, "\x00") + "\x01" + strings.Join(u.features, "\x00")
 		if seen[key+"\x01"+u.src] {
 			continue
 		}
@@ -675,6 +999,7 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 				Kind:         ir.KindCCLibrary,
 				Copts:        u.copts,
 				LocalDefines: defines,
+				Features:     u.features,
 				Deps:         append(slices.Clone(deps), m.deps...),
 				Linkstatic:   true,
 				Visibility:   []string{"//visibility:private"},
@@ -684,8 +1009,7 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 	}
 	for i := range targets {
 		sort.Strings(targets[i].Srcs)
-		// Archives that need each other can't be ordered.
-		targets[i].Alwayslink = always || len(targets) > 1
+		targets[i].Alwayslink = always
 	}
 	return targets
 }
@@ -693,20 +1017,36 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 // library returns the targets of a library: one that others depend on, and the
 // ones that compile its sources. Those are separate, as GCC ignores -I flags
 // for directories that are also in includes, which would affect their order.
-func (m *module) library(deps []string, public headerSet) []ir.Target {
+func (m *module) library(deps []string, publicHeaders string) []ir.Target {
 	targets := m.objects(deps, false)
 	main := ir.Target{
 		Name:       m.name,
 		Kind:       ir.KindCCLibrary,
-		Hdrs:       public.files,
-		Includes:   public.includes,
 		Deps:       slices.Clone(m.deps),
 		LinkOpts:   m.options,
 		Linkstatic: true,
 		Visibility: []string{"//visibility:public"},
 	}
-	for _, t := range targets {
-		main.Deps = append(main.Deps, ":"+t.Name)
+	if publicHeaders != "" {
+		main.Deps = append(main.Deps, publicHeaders)
+	}
+	if len(targets) == 1 {
+		main.Deps = append(main.Deps, ":"+targets[0].Name)
+	} else {
+		// Create a single archive, as ones that need each other can't
+		// be ordered. Always linking them is not an option either: some
+		// files are not meant to be used by all programs.
+		for _, t := range slices.Clone(targets) {
+			files := ir.Target{
+				Name:                 t.Name + "_files",
+				Kind:                 ir.KindFilegroup,
+				Srcs:                 []string{":" + t.Name},
+				FilegroupOutputGroup: "compilation_outputs",
+				Visibility:           []string{"//visibility:private"},
+			}
+			targets = append(targets, files)
+			main.Srcs = append(main.Srcs, ":"+files.Name)
+		}
 	}
 	sort.Strings(main.Deps)
 	return append(targets, main)
@@ -724,8 +1064,12 @@ func (m *module) program(deps []string) []ir.Target {
 		main.Srcs = targets[0].Srcs
 		main.Copts = targets[0].Copts
 		main.LocalDefines = targets[0].LocalDefines
+		main.Features = targets[0].Features
 		main.Deps = targets[0].Deps
 		return []ir.Target{main}
+	}
+	if len(targets) == 0 {
+		main.Deps = slices.Clone(m.deps)
 	}
 	for _, t := range targets {
 		main.Deps = append(main.Deps, ":"+t.Name)
@@ -733,42 +1077,45 @@ func (m *module) program(deps []string) []ir.Target {
 	return append(targets, main)
 }
 
+// installedNames maps the names of libraries to those that others can link them
+// by, which symlinks add.
+func (t *builtTree) installedNames() map[string][]string {
+	names := map[string][]string{}
+	for path := range t.environment.Installed {
+		resolved := path
+		for range 40 {
+			target := t.environment.Installed[resolved]
+			if target == "" {
+				break
+			}
+			if filepath.IsAbs(target) {
+				resolved = strings.TrimPrefix(filepath.Clean(target), "/")
+			} else {
+				resolved = filepath.Join(filepath.Dir(resolved), target)
+			}
+		}
+		name := libraryName(resolved)
+		names[name] = append(names[name], libraryName(path))
+	}
+	return names
+}
+
 // exports returns the manifest that lets other elements find the libraries,
 // under all names that they got installed with.
-func (t *builtTree) exports(pkg *ir.Package) (*manifest.Imports, error) {
-	names := map[string][]string{}
-	if t.installRoot != "" {
-		err := filepath.WalkDir(t.installRoot, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !isLibraryFile(p) {
-				return err
-			}
-			resolved, err := filepath.EvalSymlinks(p)
-			if err != nil {
-				return nil
-			}
-			name := libraryName(resolved)
-			names[name] = append(names[name], libraryName(p))
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
+func (t *builtTree) exports(pkg *ir.Package) *manifest.Imports {
+	names := t.installedNames()
 	element := &manifest.Element{Name: filepath.Base(t.packagePath)}
 	for _, target := range pkg.Targets {
-		if target.Kind != ir.KindCCLibrary || !slices.Contains(target.Visibility, "//visibility:public") {
-			continue
-		}
-		if t.installRoot != "" && names[target.Name] == nil {
+		if target.Kind != ir.KindCCLibrary || !slices.Contains(target.Visibility, "//visibility:public") || names[target.Name] == nil {
 			continue
 		}
 		element.Exports = append(element.Exports, &manifest.Export{
 			CMakeTarget:   element.Name + "::" + target.Name,
 			BazelLabel:    "//" + filepath.ToSlash(t.packagePath) + ":" + target.Name,
-			LinkLibraries: sliceutil.SortedUnique(append(names[target.Name], target.Name)),
+			LinkLibraries: sliceutil.SortedUnique(names[target.Name]),
 		})
 	}
-	return &manifest.Imports{Version: 1, Elements: []*manifest.Element{element}}, nil
+	return &manifest.Imports{Version: 1, Elements: []*manifest.Element{element}}
 }
 
 func sortedNames[V any](m map[string]V) []string {

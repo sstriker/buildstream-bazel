@@ -98,9 +98,10 @@ func main() {
 	outMapping := flag.String("out-install-mapping", "", "optional: path to write install-mapping.json sidecar (source → install-tree dest map; consumed by Phase 4 typed-filegroup work)")
 	generatedHeadersPath := flag.String("generated-headers", "", "optional: path to a newline-separated list of build-time-generated headers (config.h-style outputs of AC_CONFIG_HEADERS / yacc / etc.); added to every cc_library's hdrs so the BUILD manifest documents the dep")
 	bazelPackagePath := flag.String("bazel-package-path", "", "repo-root-relative path of the destination Bazel package (e.g. \"elements/foo\"). Frames the emitted `# gazelle:cc_search` directives so gazelle_cc's resolver — which interprets cc_search arguments repo-root relative — picks up the same include search paths the trace recorded. Empty suppresses the directive.")
-	builtRoot := flag.String("built-tree", "", "optional: absolute path of the tree in which the build ran under build-tracer --source-root, as the build left it. Yields rules that have headers, include directories and flags per file, and refuses anything that can't be converted. Only considers --trace, --imports-manifest, --install-root, --bazel-package-path, --out-build and --out-exports.")
-	installRoot := flag.String("install-root", "", "optional, for --built-tree: absolute path of the directory that the build installed to. Determines which headers libraries provide, and their names.")
+	builtRoot := flag.String("built-tree", "", "optional: absolute path of the tree in which the build ran under build-tracer --source-root, as the build left it. Yields rules that have headers, include directories and flags per file. Only considers --trace, --imports-manifest, --build-environment, --bazel-package-path, --out-build, --out-exports and --out-report.")
+	environmentPath := flag.String("build-environment", "", "optional, for --built-tree: path to JSON that describes the system on which the build ran (see buildEnvironment)")
 	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
+	outReport := flag.String("out-report", "", "optional, for --built-tree: path to write a JSON list to of the libraries and programs that can't be converted, with reasons. Without it, any of these is an error.")
 	flag.Parse()
 
 	if *outBuild == "" {
@@ -108,9 +109,8 @@ func main() {
 		os.Exit(2)
 	}
 	if *builtRoot != "" {
-		if err := convertBuiltTree(*tracePath, *importsPath, *outBuild, *outExports, &builtTree{
+		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, &builtTree{
 			root:        *builtRoot,
-			installRoot: *installRoot,
 			packagePath: *bazelPackagePath,
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "convert-element-trace: %v\n", err)
@@ -242,7 +242,7 @@ func main() {
 }
 
 // convertBuiltTree implements --built-tree.
-func convertBuiltTree(tracePath, importsPath, outBuild, outExports string, tree *builtTree) error {
+func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExports, outReport string, tree *builtTree) error {
 	trace, err := os.ReadFile(tracePath)
 	if err != nil {
 		return err
@@ -252,16 +252,25 @@ func convertBuiltTree(tracePath, importsPath, outBuild, outExports string, tree 
 			return err
 		}
 	}
-	pkg, err := tree.convert(trace)
-	if err != nil {
-		return err
-	}
-	if outExports != "" {
-		exports, err := tree.exports(pkg)
+	if environmentPath != "" {
+		body, err := os.ReadFile(environmentPath)
 		if err != nil {
 			return err
 		}
-		if err := writeJSON(outExports, exports); err != nil {
+		if err := json.Unmarshal(body, &tree.environment); err != nil {
+			return fmt.Errorf("%s: %w", environmentPath, err)
+		}
+	}
+	pkg := tree.convert(trace)
+	if outReport != "" {
+		if err := writeJSON(outReport, append([]refusal{}, tree.refused...)); err != nil {
+			return err
+		}
+	} else if len(tree.refused) > 0 {
+		return fmt.Errorf("%s: %s", tree.refused[0].Output, tree.refused[0].Reason)
+	}
+	if outExports != "" {
+		if err := writeJSON(outExports, tree.exports(pkg)); err != nil {
 			return err
 		}
 	}
