@@ -348,9 +348,9 @@ subproject check + `relativizeSources`.
 
 A `custom_target()` whose shape v1 can't safely lift to a
 `genrule`: zero or multi-entry `target_sources`, empty command,
-opaque `@CURRENT_BUILD_DIR@` / `@SOURCE_ROOT@` / `@DEPFILE@` /
-indexed `@INPUT0@` substitutions, embedded `@INPUT@` / `@OUTPUT@`
-fragments (e.g. `--in=@INPUT@`), or a command that doesn't
+opaque `@CURRENT_BUILD_DIR@` / `@SOURCE_ROOT@` / `@DEPFILE@`
+substitutions, `@INPUT@` / `@OUTPUT@` as part of an argument (e.g.
+`--in=@INPUT@`) for more than one file, or a command that doesn't
 reference `@OUTPUT@` (would render a genrule that ignores its
 declared outputs).
 
@@ -363,14 +363,13 @@ under sources and treat it as static.
 
 ### `unsupported-meson-generated-sources` _(kind:meson)_
 
-A target's `target_sources` references `generated_sources`
-(custom_target outputs wired into a target's `srcs` via
-`files()` / generator outputs). v1 doesn't yet wire those into
-the cc rule's srcs; the producer would need an in-Bazel genrule
-the target's cc rule then depends on.
+A target's `target_sources` references `generated_sources` that no
+`custom_target` produces. Those are the output of a `generator()`,
+whose command isn't part of Meson's introspection data. Outputs of
+custom targets do work: the cc rule has them as `srcs`.
 
-**Operator action:** consume the generator output as a static
-file, or wait for the v2 generated-sources lift.
+**Operator action:** turn the generator into a `custom_target`, or
+consume its output as a static file.
 
 **Emission point:** `cmd/convert-element-meson`
 `lower.fillSourcesAndFlags`.
@@ -393,7 +392,8 @@ pre-stage the build-machine artifacts.
 
 An external `dependency('foo')` resolved by meson but unbound
 on the Bazel side: not present in the imports manifest (under
-either `foo` or `foo::foo`) and lacking inline `compile_args` /
+either `foo` or `foo::foo`, or by the libraries that it adds to
+the link) and lacking inline `compile_args` /
 `link_args` in `intro-dependencies.json`.
 
 **Operator action:** add the providing element to the imports

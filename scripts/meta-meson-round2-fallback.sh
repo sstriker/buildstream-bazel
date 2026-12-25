@@ -194,8 +194,9 @@ project('refuser', 'c')
 inc = include_directories('include')
 libfoo = static_library('foo', 'src/foo.c', include_directories: inc, install: true)
 # @CURRENT_SOURCE_DIR@ in custom_target argv triggers
-# unsupported-meson-custom-target in the v1 lift.
-ct = custom_target('gen', output: 'gen.h',
+# unsupported-meson-custom-target in the v1 lift. Targets that are neither
+# used nor built by default are left out.
+ct = custom_target('gen', output: 'gen.h', build_by_default: true,
   command: ['cp', '@CURRENT_SOURCE_DIR@/include/foo.h', '@OUTPUT@'])
 executable('foo-bin', 'src/main.c', link_with: libfoo,
   include_directories: inc, install: true)

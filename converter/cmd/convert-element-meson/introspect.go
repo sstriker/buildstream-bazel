@@ -29,7 +29,7 @@ type Target struct {
 	DefinedIn       string         `json:"defined_in"`
 	Subproject      *string        `json:"subproject"` // pointer to distinguish null from ""
 	Filename        []string       `json:"filename"`
-	BuildByDefault  bool           `json:"build_by_default"`
+	BuildByDefault  *bool          `json:"build_by_default"`
 	Installed       bool           `json:"installed"`
 	InstallFilename []string       `json:"install_filename"`
 	Dependencies    []string       `json:"dependencies"`

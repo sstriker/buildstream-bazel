@@ -391,16 +391,21 @@ func TestShellQuote(t *testing.T) {
 	}
 }
 
-func TestRenderCustomCmd_RefusesEmbeddedAndUnreferencedTokens(t *testing.T) {
-	// Embedded @INPUT@ in a larger token must refuse.
-	if _, err := renderCustomCmd([]string{"--in=@INPUT@", "@OUTPUT@"}, []string{"a"}, []string{"b"}); err == nil ||
-		!strings.Contains(err.Error(), "unsupported-meson-custom-target") {
-		t.Errorf("embedded @INPUT@ accepted: %v", err)
+func TestRenderCustomCmd(t *testing.T) {
+	// Embedded and indexed tokens.
+	got, err := renderCustomCmd([]string{"gen", "--in=@INPUT1@", "a b@OUTPUT@", "@INPUT@"}, []string{"a", "b"}, []string{"c"})
+	if err != nil {
+		t.Fatalf("embedded tokens refused: %v", err)
 	}
-	// Indexed @OUTPUT0@ must refuse.
-	if _, err := renderCustomCmd([]string{"@OUTPUT0@"}, nil, []string{"b"}); err == nil ||
-		!strings.Contains(err.Error(), "unsupported-meson-custom-target") {
-		t.Errorf("indexed @OUTPUT0@ accepted: %v", err)
+	if want := "gen --in=$(location b) 'a b'$(location c) $(location a) $(location b)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// Several files within one argument, and an index out of range.
+	for _, arg := range []string{"--in=@INPUT@", "@INPUT2@", "@INPUTS@"} {
+		if _, err := renderCustomCmd([]string{arg, "@INPUT@", "@OUTPUT@"}, []string{"a", "b"}, []string{"c"}); err == nil ||
+			!strings.Contains(err.Error(), "unsupported-meson-custom-target") {
+			t.Errorf("%s accepted: %v", arg, err)
+		}
 	}
 	// argv with srcs but no @INPUT@ token must refuse.
 	if _, err := renderCustomCmd([]string{"cp", "/literal/path", "@OUTPUT@"}, []string{"a"}, []string{"b"}); err == nil ||
@@ -413,7 +418,7 @@ func TestRenderCustomCmd_RefusesEmbeddedAndUnreferencedTokens(t *testing.T) {
 		t.Errorf("argv missing @OUTPUT@ accepted: %v", err)
 	}
 	// Canonical liftable shape lifts.
-	got, err := renderCustomCmd([]string{"cp", "@INPUT@", "@OUTPUT@"}, []string{"a"}, []string{"b"})
+	got, err = renderCustomCmd([]string{"cp", "@INPUT@", "@OUTPUT@"}, []string{"a"}, []string{"b"})
 	if err != nil {
 		t.Fatalf("canonical shape refused: %v", err)
 	}

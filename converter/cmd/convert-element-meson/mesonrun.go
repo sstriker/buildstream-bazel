@@ -78,12 +78,29 @@ func runMesonSetup(ctx context.Context, opts mesonOptions) (string, error) {
 	return infoDir, nil
 }
 
+// dependencyVariables tell pkg-config and compilers where to find the
+// dependencies of a project.
+var dependencyVariables = []string{
+	"CPATH",
+	"LD_LIBRARY_PATH",
+	"LIBRARY_PATH",
+	"PKG_CONFIG_LIBDIR",
+	"PKG_CONFIG_PATH",
+	"PKG_CONFIG_SYSROOT_DIR",
+}
+
 func mesonEnv(homeDir string) []string {
-	return []string{
+	env := []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + homeDir,
 		"LC_ALL=C",
 		"LANG=C",
 		"SOURCE_DATE_EPOCH=" + sourceDateEpoch,
 	}
+	for _, name := range dependencyVariables {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
 }
