@@ -149,3 +149,36 @@ Bonanza differs:
 - Workers have few programs, so commands run in the rootfs if they need others.
 - C++ code cannot be compiled by aspects, which `cc_proto_library()` does.
   Projects using protobuf depend on the converted one.
+
+## What we found out about Bonanza
+
+From building freedesktop-sdk, first as it is and then converted. This is what
+could be improved in Bonanza itself.
+
+Missing features and bugs:
+
+| Finding | State |
+| --- | --- |
+| Repository rules can't use the output of actions | Bonanza branch: `repository_ctx.build()` |
+| `exec_compatible_with` of targets is ignored | Bonanza branch |
+| Errors don't show what a failed action printed | Bonanza branch |
+| Actions of a worker that disappears aren't retried | Bonanza branch |
+| Modification times of files that actions create get lost | Bonanza branch |
+| Builds fail if storage drops objects that they still need. Errors differ: "expected to exist", or "expired before renewing leases completed" | Open |
+| With `--keep_going`, only a single error is reported | Open |
+| Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
+| File systems of workers have a block size of zero | Open, in Buildbarn |
+| Autoscaling removes workers that are still busy | Open, in the deployment |
+
+What takes time, measured with 13,455 actions on a cluster of a single machine
+with 4 processors:
+
+- **File system of workers.** Actions make 3,100 requests on average. 892 of
+  these look for a file that does not exist, 179 for one that does, and 575 read.
+  Reading takes 107 µs per request, and 67% of the time of all requests. It would
+  help if the kernel could keep what it knows about a toolchain between actions.
+- **Processor time.** Bonanza takes 0.37 seconds per action: 41% for the worker,
+  37% for storage, 20% for the builder, and the rest for the fetcher.
+- **Changes to toolchains.** These compile everything again, even if the files
+  that a compiler reads remain the same. Workers know which files actions read,
+  so results could be reused based on these.
