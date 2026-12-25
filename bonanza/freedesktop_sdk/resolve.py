@@ -23,10 +23,12 @@ COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "s
 
 # The number of jobs of elements that hundreds of others wait for, so that there
 # is often nothing else for a worker to do, or that would take too long: Bonanza
-# stops actions after an hour, so that LLVM needs all 16 processors of a worker.
-# The others use as many jobs as this machine has processors, at most eight.
+# stops actions after an hour, so that LLVM and gRPC need all 16 processors of a
+# worker. The others use as many jobs as this machine has processors, at most
+# eight.
 PARALLEL_JOBS = {
     "components/_private/gcc-base.bst": 12,
+    "components/grpc.bst": 16,
     "components/llvm.bst": 16,
     "components/rust.bst": 16,
     "cross-compilers/gcc-i686.bst": 12,
@@ -45,6 +47,9 @@ COMMAND_CHANGES = {
     # Files of dependencies can't be made writable. This is meant for new ones.
     "components/ca-certificates.bst": [
         (r"(chmod -R u\+w /etc/pki/ca-trust/extracted)$", r"\1 || true"),
+    ],
+    "components/grpc.bst": [
+        (r"^cmake --build ", "timeout 3000 cmake --build "),
     ],
     # Symlinks that have the same target also have the same inode number, for which
     # File::Find gives up. Installing them copies the files that they refer to.
