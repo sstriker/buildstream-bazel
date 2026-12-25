@@ -5093,7 +5093,10 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 		// Without this, OpenBLAS's `include_directories(include …)` LAPACKE dir
 		// defaults to the transitive `includes` and over-propagates to ~1700
 		// consumer TUs cmake never gave it to.
-		dirScopedPrivate := includeDirsGlobal[inc.Path] && !publicIncludeDirs[inc.Path]
+		// Nor if the probe says that the target exports it, whichever way that
+		// got declared: brotli appends to the property with set_property().
+		dirScopedPrivate := includeDirsGlobal[inc.Path] && !publicIncludeDirs[inc.Path] &&
+			!interfaceIncludeDirs.public[inc.Path]
 		// B1: interface-driven scope. When the probe captured this target, an
 		// include in its resolved set but NOT in its
 		// INTERFACE_INCLUDE_DIRECTORIES is PRIVATE — route it to a `-I` copt

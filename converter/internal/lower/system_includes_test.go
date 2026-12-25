@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sstriker/buildstream-bazel/converter/internal/cmakerun"
 	"github.com/sstriker/buildstream-bazel/converter/internal/fileapi"
 	"github.com/sstriker/buildstream-bazel/converter/internal/lower"
 )
@@ -94,6 +95,27 @@ func TestNonSystemPrivateInclude_RoutesToI(t *testing.T) {
 	}
 	if containsStr(got.Copts, "-isystempriv") {
 		t.Errorf("non-system private include should not emit -isystem; got %v", got.Copts)
+	}
+}
+
+// TestExportedDirectoryInclude_StaysPublic covers include_directories() of a
+// directory that the target also exports without target_include_directories():
+// brotli appends to INTERFACE_INCLUDE_DIRECTORIES with set_property(), which
+// only the probe sees.
+func TestExportedDirectoryInclude_StaysPublic(t *testing.T) {
+	r, opts, src := systemIncludeReply(t, false)
+	priv := filepath.Join(src, "priv")
+	opts.TraceRaw = []byte(`{"args":["` + priv + `"],"cmd":"include_directories","file":"` + filepath.Join(src, "CMakeLists.txt") + `","line":3}` + "\n")
+	for exported, want := range map[string]bool{"$<BUILD_INTERFACE:" + priv + ">": true, "": false} {
+		opts.GenexProbes = []cmakerun.GenexProbe{{Name: "foo", Interface: map[string]string{"INCLUDE_DIRECTORIES": exported}}}
+		pkg, err := lower.ToIR(r, nil, opts)
+		if err != nil {
+			t.Fatalf("ToIR: %v", err)
+		}
+		got := pkg.Targets[0]
+		if containsStr(got.Includes, "priv") != want || containsStr(got.Copts, "-Ipriv") == want {
+			t.Errorf("exported %q: includes = %v, copts = %v", exported, got.Includes, got.Copts)
+		}
 	}
 }
 

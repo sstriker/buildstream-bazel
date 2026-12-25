@@ -12,7 +12,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime/pprof"
@@ -1265,6 +1267,9 @@ func emitProducerChannels(a cli.Args, r *fileapi.Reply, pkg *ir.Package, traceRa
 		}}); err != nil {
 			return err
 		}
+		if err := stageInstalledPkgConfigFiles(r, filepath.Join(a.OutBundleDir, "lib", "pkgconfig")); err != nil {
+			return err
+		}
 	}
 
 	if a.OutExports != "" {
@@ -1891,6 +1896,61 @@ func stageInstalledCmakeFiles(r *fileapi.Reply, pkgName, flatDir string) error {
 				}
 				dst := filepath.Join(flatDir, filepath.Base(p))
 				if err := os.WriteFile(dst, body, 0o644); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// stageInstalledPkgConfigFiles copies the .pc files that the producer
+// installs into a directory, for consumers that look it up with
+// pkg-config. Projects write these while CMake configures them, so they
+// exist without building anything.
+func stageInstalledPkgConfigFiles(r *fileapi.Reply, dst string) error {
+	for _, dir := range r.Directories {
+		dirSrc := dir.Paths.Source
+		if !filepath.IsAbs(dirSrc) {
+			dirSrc = filepath.Join(r.Codemodel.Paths.Source, dirSrc)
+		}
+		for _, inst := range dir.Installers {
+			if inst.Type != "file" || filepath.Base(inst.Destination) != "pkgconfig" {
+				continue
+			}
+			for _, raw := range inst.Paths {
+				var from, to string
+				if err := json.Unmarshal(raw, &from); err != nil {
+					// install(FILES RENAME).
+					var renamed struct {
+						From string `json:"from"`
+						To   string `json:"to"`
+					}
+					if err := json.Unmarshal(raw, &renamed); err != nil {
+						continue
+					}
+					from, to = renamed.From, renamed.To
+				}
+				if to == "" {
+					to = from
+				}
+				if filepath.Ext(to) != ".pc" {
+					continue
+				}
+				if !filepath.IsAbs(from) {
+					from = filepath.Join(dirSrc, from)
+				}
+				body, err := os.ReadFile(from)
+				if errors.Is(err, fs.ErrNotExist) {
+					// Written by the build.
+					continue
+				} else if err != nil {
+					return err
+				}
+				if err := os.MkdirAll(dst, 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(filepath.Join(dst, filepath.Base(to)), body, 0o644); err != nil {
 					return err
 				}
 			}
