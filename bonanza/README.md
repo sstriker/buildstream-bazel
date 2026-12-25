@@ -168,7 +168,7 @@ Missing features and bugs:
 | Modification times of files that actions create get lost | Bonanza branch |
 | Builds fail if storage drops objects that they still need. Errors differ: "expected to exist", or "expired before renewing leases completed" | Open |
 | With `--keep_going`, only a single error is reported | Open |
-| Repository rules that run a command depend on all files of the repositories that they use, so changing one file of a module with scripts repeats everything | Open, `selected_files()` avoids it |
+| Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
 | Autoscaling removes workers that are still busy | Open, in the deployment |
@@ -182,6 +182,9 @@ with 4 processors:
   help if the kernel could keep what it knows about a toolchain between actions.
 - **Processor time.** Bonanza takes 0.37 seconds per action: 41% for the worker,
   37% for storage, 20% for the builder, and the rest for the fetcher.
-- **Changes to toolchains.** These compile everything again, even if the files
-  that a compiler reads remain the same. Workers know which files actions read,
-  so results could be reused based on these.
+- **Changes to files that nothing reads.** A change to a toolchain compiles
+  everything again, even if the files that a compiler reads remain the same. The
+  same goes for commands of repository rules. Declaring what gets read is not a
+  solution, as that is not known beforehand. Workers do know which files and
+  directories commands read, and which ones they looked for that don't exist, so
+  results could be reused based on these.
