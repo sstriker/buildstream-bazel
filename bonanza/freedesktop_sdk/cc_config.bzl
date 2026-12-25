@@ -37,6 +37,20 @@ def _sdk_cc_config_impl(ctx):
             # Converted targets disable this one if the element compiles them
             # with other flags.
             _flags("element_copts", _COMPILE, ctx.attr.copts),
+            # Declared by default as well, but as the last one.
+            feature(
+                name = "user_compile_flags",
+                enabled = True,
+                flag_sets = [flag_set(actions = _COMPILE, flag_groups = [flag_group(
+                    expand_if_available = "user_compile_flags",
+                    flags = ["%{user_compile_flags}"],
+                    iterate_over = "user_compile_flags",
+                )])],
+            ),
+            # Debug information is more than two thirds of what C code compiles
+            # to, and more of C++, while nothing uses it. This overrides any -g
+            # before it. --features=-no_debug_info keeps debug information.
+            _flags("no_debug_info", _COMPILE, ["-g0"]),
             _flags("sdk_linkopts", _LINK, ctx.attr.linkopts),
             # The scripts that toolchain.py creates start this group. It
             # allows libraries to be in any order, and to need each other.

@@ -1,5 +1,7 @@
 """Running commands of repository rules inside of the rootfs."""
 
+load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
+
 ROOTFS_ATTRS = {
     "prefixes": attr.label_keyed_string_dict(
         doc = "Repositories declared by cmake_install(), and where to install them.",
@@ -37,11 +39,9 @@ def run_in_rootfs(rctx, arguments, binds = [], namespaces = False, timeout = 360
     command = [enter]
     if namespaces:
         # The rootfs has the only Python that there is for sure.
-        root = "{}/root".format(enter.dirname)
-        libraries = root + "/usr/lib/x86_64-linux-gnu"
-        command = [libraries + "/ld-linux-x86-64.so.2", "--library-path", libraries, root + "/usr/bin/python3.12", "-B"]
-        command += [rctx.path(rctx.attr._enter_namespaces), rctx.path(rctx.attr._namespaces), enter.dirname]
-        environment["PYTHONHOME"] = root + "/usr"
+        python = rootfs_python(enter)
+        command = python.command + [rctx.path(rctx.attr._enter_namespaces), rctx.path(rctx.attr._namespaces), enter.dirname]
+        environment = python.environment
     result = rctx.execute(
         command + arguments,
         environment = environment | {

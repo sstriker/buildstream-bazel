@@ -1,16 +1,26 @@
-"""Module extension that declares @freedesktop_sdk and the sources of its elements."""
+"""Module extension that declares @freedesktop_sdk, and repositories for its elements and their sources."""
 
-load(":repositories.bzl", "element_sources", "elements_repo", "has_downloads", "project_repo", "sources_name")
+load(":repositories.bzl", "built_element", "built_name", "driver_files", "element_sources", "elements_repo", "has_downloads", "lock_elements", "project_repo", "selected_files", "sources_name")
 
 def _freedesktop_sdk_impl(mctx):
     lock = json.decode(mctx.read(Label("//:elements.json")))
-    repositories = {}
-    for name, element in lock["elements"].items():
+    elements = lock_elements(lock)
+    for name, element in elements.items():
         if has_downloads(element):
-            repository = sources_name(name)
-            repositories[name] = repository
-            element_sources(name = repository, sources = json.encode(element["sources"]))
+            element_sources(name = sources_name(name), sources = json.encode(element["sources"]))
+        built_element(name = built_name(name), element = json.encode(element), element_name = name)
+    for name, files in driver_files().items():
+        selected_files(name = name, files = files)
+
+    # What assembles compilers in bonanza_rules.
+    selected_files(name = "toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:toolchain.py"])
     project_repo(name = "project", commit = lock["commit"])
-    elements_repo(name = "freedesktop_sdk", lock = "//:elements.json", repositories = repositories)
+    elements_repo(
+        name = "freedesktop_sdk",
+        elements = {
+            name: "recorded" if element.get("type") == "build" else ""
+            for name, element in elements.items()
+        },
+    )
 
 freedesktop_sdk = module_extension(implementation = _freedesktop_sdk_impl)

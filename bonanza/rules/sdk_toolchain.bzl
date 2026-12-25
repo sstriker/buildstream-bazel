@@ -1,5 +1,6 @@
 """A repository with a compiler of freedesktop-sdk, for use without a sandbox."""
 
+load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS")
 
 _BUILD = """\
@@ -43,28 +44,17 @@ cc_toolchain(
 """
 
 def _sdk_toolchain_impl(rctx):
-    artifacts = rctx.build(rctx.attr.artifacts.values())
     rctx.file("layout.json", rctx.attr.layout)
-    root = "{}/root".format(rctx.path(rctx.attr._enter).dirname)
-    libraries = root + "/usr/lib/x86_64-linux-gnu"
+    python = rootfs_python(rctx.path(rctx.attr._enter))
 
     # Don't use the rootfs as the root directory: mounting the repository and
     # artifacts there would prevent creating hard links to files.
     result = rctx.execute(
-        [
-            libraries + "/ld-linux-x86-64.so.2",
-            "--library-path",
-            libraries,
-            root + "/usr/bin/python3.12",
-            "-B",
-            rctx.path(rctx.attr._toolchain),
-            "layout.json",
-            "toolchain",
-        ] + [
-            "{}={}".format(name, artifacts[label][0])
-            for name, label in rctx.attr.artifacts.items()
+        python.command + [rctx.path(rctx.attr.script), "layout.json", "toolchain"] + [
+            "{}={}/artifact".format(name, rctx.path(build_file).dirname)
+            for name, build_file in rctx.attr.elements.items()
         ],
-        environment = {"PYTHONHOME": root + "/usr"},
+        environment = python.environment,
         timeout = 1800,
     )
     if result.return_code != 0:
@@ -81,13 +71,13 @@ def _sdk_toolchain_impl(rctx):
 sdk_toolchain = repository_rule(
     implementation = _sdk_toolchain_impl,
     attrs = {
-        "artifacts": attr.string_keyed_label_dict(
+        "elements": attr.string_keyed_label_dict(
             mandatory = True,
-            doc = "Names of the elements that the compiler consists of, and the targets that build them.",
+            doc = "Names of the elements that the compiler consists of, and BUILD files of their built_element().",
         ),
         "layout": attr.string(mandatory = True, doc = "Where to stage these."),
+        "script": attr.label(mandatory = True, doc = "The path of toolchain.py."),
         "stage": attr.string(mandatory = True),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
-        "_toolchain": attr.label(default = "@bonanza_freedesktop_sdk//:toolchain.py"),
     },
 )

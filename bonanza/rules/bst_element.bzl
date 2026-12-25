@@ -8,8 +8,8 @@ them. Its targets include:
 
 In addition it has the directory conversion, which convert_element.py describes.
 
-To know how to compile an element, this has bst_element() of freedesktop-sdk
-build it, and record that. The recording tells which other elements it uses, of
+To know how to compile an element, this uses its built_element(), which records
+how the element gets built. The recording tells which other elements it uses, of
 which there are typically far fewer than there are in its sandbox. Only those
 have to be converted first.
 """
@@ -42,9 +42,8 @@ def _bst_element_impl(rctx):
     def directory(name):
         return _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, repository_name(name))))
 
-    targets = [rctx.attr.artifact] + ([rctx.attr.recording] if rctx.attr.recording else [])
-    outputs = rctx.build(targets)
-    recording = str(outputs[rctx.attr.recording][0]) if rctx.attr.recording else ""
+    built = _directory(rctx, rctx.attr.built)
+    recording = built + "/recording" if element["type"] == "build" else ""
     dependencies, system_libraries = {}, []
     if recording:
         reads = json.decode(rctx.read(recording + "/reads.json"))
@@ -61,7 +60,7 @@ def _bst_element_impl(rctx):
     if element["type"] in ["compose", "filter"]:
         parents = [directory(name) for _, names in element["layout"] for name in names]
     options = {
-        "artifact": str(outputs[rctx.attr.artifact][0]),
+        "artifact": built + "/artifact",
         "artifact_label": rctx.attr.artifact_label,
         "dependencies": dependencies,
         "element": element,
@@ -92,12 +91,11 @@ def _bst_element_impl(rctx):
 bst_element = repository_rule(
     implementation = _bst_element_impl,
     attrs = ROOTFS_ATTRS | {
-        "artifact": attr.label(mandatory = True, doc = "The target that builds the element."),
-        "artifact_label": attr.string(mandatory = True, doc = "The same, for use in BUILD.bazel."),
+        "artifact_label": attr.string(mandatory = True, doc = "The target that is the artifact of the element, for use in BUILD.bazel."),
+        "built": attr.label(mandatory = True, doc = "BUILD file of the built_element()."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
-        "recording": attr.label(doc = "The target that records how the element gets built, if it has any commands."),
         "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
         "_build_element": attr.label(default = "@bonanza_freedesktop_sdk//:build_element.py"),
         "_convert": attr.label(default = "//:convert_element.py"),

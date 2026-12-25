@@ -52,12 +52,7 @@ def _installed_library_impl(ctx):
 installed_library = rule(
     implementation = _installed_library_impl,
     attrs = {
-        "artifact": attr.label(
-            # Build elements once, no matter what for.
-            cfg = config.none(),
-            mandatory = True,
-            doc = "The bst_element() that the library is from.",
-        ),
+        "artifact": attr.label(allow_files = True, mandatory = True, doc = "The artifact of the element that the library is from."),
         "needed": attr.string_list(
             doc = "Other libraries of the element that this one uses. Code may use them directly as well, if it is of a library that got converted to a static one.",
         ),

@@ -1,6 +1,6 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "has_downloads", "refers_to_project", "sources_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "built_name", "has_downloads", "lock_elements", "refers_to_project", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "stage_of")
 load(":bst_element.bzl", "bst_element", "repository_name")
 load(":cmake_install.bzl", "cmake_install")
@@ -106,26 +106,20 @@ _elements_hub = repository_rule(
 def _elements_impl(module_ctx):
     # Repos of other extensions are not visible under their own names, so form
     # canonical labels.
-    sdk = str(Label("@freedesktop_sdk//:BUILD.bazel"))
-    base = sdk.removesuffix("freedesktop_sdk//:BUILD.bazel")
+    base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
-    elements = {name: element for name, element in lock["elements"].items() if element.get("type")}
+    elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
     for name, element in elements.items():
-        public = element["public"]
-        public |= {key: lock[key][public[key]] for key in ["environment", "split-rules"]}
-        package = name.removesuffix(".bst").replace(":", "/")
-        target = "//{}:{}".format(package, package.rpartition("/")[2])
         attributes = {}
         if element["type"] == "build":
-            attributes["recording"] = sdk.replace("//:BUILD.bazel", target + ".recording")
             if has_downloads(element):
                 attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
             if refers_to_project(element):
                 attributes["project"] = base + "project//:BUILD.bazel"
         bst_element(
             name = repository_name(name),
-            artifact = sdk.replace("//:BUILD.bazel", target),
-            artifact_label = "@freedesktop_sdk" + target,
+            artifact_label = "@freedesktop_sdk" + target_name(name),
+            built = "{}{}//:BUILD.bazel".format(base, built_name(name)),
             element = json.encode(element),
             element_name = name,
             **attributes
@@ -140,13 +134,13 @@ def _elements_impl(module_ctx):
     for stage, layout in stages.items():
         sdk_toolchain(
             name = "sdk_toolchain_" + stage,
-            artifacts = {
-                name: sdk.replace("//:BUILD.bazel", "//{}:{}".format(package, package.rpartition("/")[2]))
+            elements = {
+                name: "{}{}//:BUILD.bazel".format(base, built_name(name))
                 for _, names in layout
                 for name in names
-                for package in [name.removesuffix(".bst").replace(":", "/")]
             },
             layout = json.encode(layout),
+            script = base + "toolchain//:toolchain.py",
             stage = stage,
         )
     _elements_hub(

@@ -1,12 +1,15 @@
 """Repositories for a BuildStream project, its sources and its elements."""
 
-# A directory, so that its files don't become targets.
-_BUILD = """\
+load(":python.bzl", "rootfs_python")
+
+def _build_file(names):
+    # These may be directories, so that the files in there don't become targets.
+    return """\
 exports_files(
-    ["{}"],
+    {},
     visibility = ["//visibility:public"],
 )
-"""
+""".format(repr(names))
 
 def _project_repo_impl(rctx):
     rctx.download_and_extract(
@@ -14,7 +17,7 @@ def _project_repo_impl(rctx):
         stripPrefix = "freedesktop-sdk-" + rctx.attr.commit,
         output = "project",
     )
-    rctx.file("BUILD.bazel", _BUILD.format("project"))
+    rctx.file("BUILD.bazel", _build_file(["project"]))
 
 project_repo = repository_rule(
     implementation = _project_repo_impl,
@@ -35,7 +38,7 @@ def _element_sources_impl(rctx):
     )
     if result.return_code != 0:
         fail("Failed to download the sources of {}:\n{}".format(rctx.name, result.stderr[-4000:]))
-    rctx.file("BUILD.bazel", _BUILD.format("sources"))
+    rctx.file("BUILD.bazel", _build_file(["sources"]))
 
 element_sources = repository_rule(
     implementation = _element_sources_impl,
@@ -46,9 +49,28 @@ element_sources = repository_rule(
     },
 )
 
+def _key(element):
+    return element.removesuffix(".bst").replace("/", "_").replace(":", "_").replace("+", "x").replace(".", "_")
+
 def sources_name(element):
     """Returns the name of the repository with the sources of an element."""
-    return "src_" + element.removesuffix(".bst").replace("/", "_").replace(":", "_").replace("+", "x").replace(".", "_")
+    return "src_" + _key(element)
+
+def built_name(element):
+    """Returns the name of the repository with the artifact of an element."""
+    return "built_" + _key(element)
+
+def lock_elements(lock):
+    """Returns the elements in elements.json, by name, including what they have in common."""
+    for element in lock["elements"].values():
+        public = element["public"]
+        public |= {key: lock[key][public[key]] for key in ["environment", "split-rules"]}
+    return lock["elements"]
+
+def target_name(element):
+    """Returns the target of an element, relative to @freedesktop_sdk."""
+    package = element.removesuffix(".bst").replace(":", "/")
+    return "//{}:{}".format(package, package.rpartition("/")[2])
 
 def has_downloads(element):
     """Returns whether not all sources of an element are part of the project itself."""
@@ -58,71 +80,124 @@ def refers_to_project(element):
     """Returns whether any sources of an element are part of the project itself."""
     return bool([s for s in element["sources"] if "path" in s and "urls" not in s])
 
-def _package(name):
-    return name.removesuffix(".bst").replace(":", "/")
+def _selected_files_impl(rctx):
+    names = []
+    for file in rctx.attr.files:
+        path = rctx.path(file)
+        rctx.symlink(path, path.basename)
+        names.append(path.basename)
+    rctx.file("BUILD.bazel", _build_file(names))
+
+selected_files = repository_rule(
+    implementation = _selected_files_impl,
+    doc = """Files of another repository.
+
+Repository rules that run commands depend on all files of the repositories that
+they use. This prevents that changing any file repeats the build of all elements.""",
+    attrs = {"files": attr.label_list(mandatory = True)},
+)
 
 # Modules of build_element.py for kinds of sources and types of elements.
 _MODULES = {
-    "cargo2": "cargo_vendor.py",
-    "collect_integration": "images.py",
-    "compose": "images.py",
-    "flatpak_image": "images.py",
-    "go_mod_vendor": "go_vendor.py",
+    "cargo2": "cargo_vendor",
+    "collect_integration": "images",
+    "compose": "images",
+    "flatpak_image": "images",
+    "go_mod_vendor": "go_vendor",
 }
 
-def _elements_repo_impl(rctx):
-    lock = json.decode(rctx.read(rctx.attr.lock))
-    for name, element in lock["elements"].items():
-        package = _package(name)
-        public = element["public"]
-        public |= {key: lock[key][public[key]] for key in ["environment", "split-rules"]}
-        rctx.file(package + "/element.json", json.encode(element))
-        attributes = {
-            "name": package.rpartition("/")[2],
-            "dependencies": {
-                "//" + _package(dependency): dependency
-                for _, dependencies in element["layout"]
-                for dependency in dependencies
-            },
-            "element": "element.json",
-        }
-        if name in rctx.attr.repositories:
-            attributes["sources"] = "@{}//:sources".format(rctx.attr.repositories[name])
-        if refers_to_project(element):
-            attributes["project"] = "@project//:project"
-        modules = {
-            _MODULES[kind]: None
-            for kind in [element.get("type")] + [s["kind"] for s in element["sources"]]
-            if kind in _MODULES
-        }
-        if modules:
-            attributes["modules"] = ["@bonanza_freedesktop_sdk//:" + m for m in modules]
-        recording = ""
-        if element.get("type") == "build":
-            attributes["tracer"] = "@converter_tools//:bin/build-tracer"
-            recording = """
-bst_recording(
-    name = "{0}.recording",
-    element = ":{0}",
+def driver_files():
+    """Returns repositories of selected_files() that built_element() uses."""
+    return {
+        "driver": ["//:build_element.py", "//:namespaces.py", "//:record.py"],
+        "tracer": ["@converter_tools//:bin/build-tracer"],
+    } | {"driver_" + module: ["//:{}.py".format(module)] for module in _MODULES.values()}
+
+def _built_element_impl(rctx):
+    element = json.decode(rctx.attr.element)
+
+    # Other repositories are of the same module extension. They are not visible
+    # to this module, so form canonical labels.
+    prefix = rctx.name.removesuffix(built_name(rctx.attr.element_name))
+
+    def directory(repository):
+        # The repository gets evaluated at this point.
+        return str(rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, repository))).dirname)
+
+    here = str(rctx.path("."))
+    rootfs = rctx.path(rctx.attr._enter)
+    python = rootfs_python(rootfs)
+    outputs = ["artifact"]
+    options = []
+    if element.get("type") == "build":
+        outputs.append("recording")
+        options.append("--record={}/build-tracer,{}/recording".format(directory("tracer"), here))
+    modules = {
+        _MODULES[kind]: None
+        for kind in [element.get("type")] + [s["kind"] for s in element["sources"]]
+        if kind in _MODULES
+    }
+    rctx.file("element.json", json.encode(element))
+    result = rctx.execute(
+        python.command + [directory("driver") + "/build_element.py"] + options + [
+            "element.json",
+            directory(sources_name(rctx.attr.element_name)) + "/sources" if has_downloads(element) else "none",
+            directory("project") + "/project" if refers_to_project(element) else "none",
+            str(rootfs.dirname),
+            here + "/artifact",
+        ] + [
+            "{}={}/artifact".format(name, directory(built_name(name)))
+            for _, names in element["layout"]
+            for name in names
+        ],
+        environment = python.environment | {
+            "PYTHONPATH": ":".join([directory("driver_" + module) for module in modules]),
+        },
+        # LLVM takes more than an hour.
+        timeout = 6 * 3600,
+    )
+    if result.return_code != 0:
+        fail("Failed to build {}:\n{}".format(rctx.attr.element_name, result.stderr[-4000:]))
+    rctx.delete("element.json")
+    rctx.file("BUILD.bazel", _build_file(outputs))
+
+built_element = repository_rule(
+    implementation = _built_element_impl,
+    doc = """Builds an element with its own commands, in the sandbox that BuildStream would use.
+
+The repository has the directory artifact, whose format build_element.py
+describes. If the element builds anything, it also has the directory recording,
+which record.py describes.
+
+This is a repository rule, as opposed to a target, because the repositories with
+converted elements need the recording to know what targets they have.""",
+    attrs = {
+        "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+    },
 )
-""".format(attributes["name"])
+
+def _elements_repo_impl(rctx):
+    for name, recorded in rctx.attr.elements.items():
+        package, _, target = target_name(name)[2:].partition(":")
+        targets = {target: "artifact"} | ({target + ".recording": "recording"} if recorded else {})
 
         # All elements in a single package would exceed the maximum size of
         # BUILD files.
-        rctx.file(package + "/BUILD.bazel", """\
-load("@bonanza_freedesktop_sdk//:element.bzl", "bst_element", "bst_recording")
-
-package(default_visibility = ["//visibility:public"])
-
-bst_element(
-{})
-{}""".format("".join(["    {} = {},\n".format(k, repr(v)) for k, v in attributes.items()]), recording))
+        rctx.file(package + "/BUILD.bazel", "\n".join(["""\
+alias(
+    name = "{}",
+    actual = "@{}//:{}",
+    visibility = ["//visibility:public"],
+)
+""".format(target, built_name(name), directory) for target, directory in targets.items()]))
     rctx.file("BUILD.bazel", "")
 
 elements_repo = repository_rule(
     implementation = _elements_repo_impl,
+    doc = "Refers to artifacts and recordings by the names of the elements.",
     attrs = {
-        "lock": attr.label(mandatory = True),
-        "repositories": attr.string_dict(doc = "Names of the repositories with the sources of elements."),
+        "elements": attr.string_dict(mandatory = True, doc = "Names of elements, and whether there is a recording of them if not empty."),
     },
 )

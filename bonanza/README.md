@@ -91,14 +91,15 @@ and [elements of which the build gets traced](../docs/design/rendezvous.md) need
 that project to be built more than once. Here there is only one build graph, in
 which each element goes through these steps:
 
-1. `freedesktop_sdk` builds the element with its own commands, in the sandbox that
-   BuildStream would use. `build-tracer` records what gets executed and read,
-   and `record.py` stores that together with the files that got generated.
-2. The repository `bst_<element>` requests that recording, using
-   `repository_ctx.build()`. This function is an extension of Bonanza: Bazel
-   evaluates repositories before it runs any actions. The recording tells which
-   files of which other elements were used, so only the repositories of those
-   get requested.
+1. The repository `built_<element>` of `freedesktop_sdk` builds the element with its
+   own commands, in the sandbox that BuildStream would use. `build-tracer` records
+   what gets executed and read, and `record.py` stores that together with the
+   files that got generated. The elements in the sandbox are repositories of the
+   same kind.
+2. The repository `bst_<element>` reads that recording. It tells which files of
+   which other elements were used, so only the repositories of those get
+   requested. As it is not the one that builds the element, changes to the
+   converter don't repeat any recordings.
 3. `rules/convert_element.py` applies the recorded changes to the sources, and has
    `convert-element-trace` create the build file. This does not depend on the
    build system that the element uses.
@@ -130,6 +131,8 @@ outside of its sandbox. Only the compilers that a build needs get assembled.
 
 - Libraries are static. Scripts that assign versions to symbols, and link time
   optimization, are left out.
+- There is no debug information, as nothing uses it and it is most of what
+  compiling creates. `--features=-no_debug_info` enables it.
 - Elements get built twice: once to find out how, and then by the converted
   targets. Changing any source of an element repeats the recording.
 - Dependents use the headers that an element installs, but programs that run
@@ -159,13 +162,13 @@ Missing features and bugs:
 
 | Finding | State |
 | --- | --- |
-| Repository rules can't use the output of actions | Bonanza branch: `repository_ctx.build()` |
 | `exec_compatible_with` of targets is ignored | Bonanza branch |
 | Errors don't show what a failed action printed | Bonanza branch |
 | Actions of a worker that disappears aren't retried | Bonanza branch |
 | Modification times of files that actions create get lost | Bonanza branch |
 | Builds fail if storage drops objects that they still need. Errors differ: "expected to exist", or "expired before renewing leases completed" | Open |
 | With `--keep_going`, only a single error is reported | Open |
+| Repository rules that run a command depend on all files of the repositories that they use, so changing one file of a module with scripts repeats everything | Open, `selected_files()` avoids it |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
 | Autoscaling removes workers that are still busy | Open, in the deployment |

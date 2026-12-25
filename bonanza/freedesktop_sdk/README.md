@@ -1,7 +1,8 @@
 # Building freedesktop-sdk with Bonanza
 
 This builds [freedesktop-sdk](https://gitlab.com/freedesktop-sdk/freedesktop-sdk)
-the way that BuildStream does, with every element being an action of Bonanza:
+the way that BuildStream does, with every element being a repository that
+Bonanza evaluates on a worker:
 
     bonanza_bazel build @freedesktop_sdk//bootstrap/build/gcc-stage1
 
@@ -10,7 +11,7 @@ a junction, like `cross-compilers/freedesktop-sdk-i686.bst:bootstrap/gcc.bst`,
 become `@freedesktop_sdk//cross-compilers/freedesktop-sdk-i686.bst/bootstrap/gcc`.
 
 This is not a conversion: elements run their own commands in a sandbox.
-[`..`](../README.md#elements-of-freedesktop-sdk) converts some of them to BUILD
+[`..`](../README.md#elements-of-freedesktop-sdk) converts them to BUILD
 files, using the `elements.json` of this directory.
 
 ## How it works
@@ -24,9 +25,16 @@ files, using the `elements.json` of this directory.
    them. The mirrors of freedesktop-sdk are tried first, then upstream. It is
    the other way around for crates and Go modules, as GitLab limits the number
    of requests.
-3. `element.bzl` runs `build_element.py`, which does what BuildStream would do
-   to build the element: stage dependencies, run integration commands, stage
-   sources, run commands, and collect the result.
+3. It also declares a repository for each element, whose rule `built_element()`
+   runs `build_element.py`. That does what BuildStream would do to build the
+   element: stage dependencies, run integration commands, stage sources, run
+   commands, and collect the result. The commands of elements that build
+   something get recorded, as `record.py` describes. `@freedesktop_sdk` only
+   refers to these repositories.
+
+Elements are not targets, because the rules that convert them need the recording
+to know what targets there are. Like Bazel, Bonanza evaluates repositories
+without using the outputs of actions.
 
 Everything runs on the Python of [`../rootfs`](../rootfs), so workers need to
 provide nothing but a shell. The first element is an image that
@@ -41,7 +49,7 @@ the sysctl `kernel.apparmor_restrict_unprivileged_userns` to be 0.
 
 ## Limits of the workers
 
-Actions of this project write more than those of most others. The
+Commands of this project write more than those of most others. The
 `bonanza_worker` of the demo deployment allows for 1 GB and 100 000 files.
 `bootstrap/build/gcc-stage1.bst` writes 6.6 GB, in 170 000 files.
 

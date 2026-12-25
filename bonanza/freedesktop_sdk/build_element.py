@@ -485,6 +485,8 @@ def main():
     with open(element, encoding="utf-8") as f:
         spec = json.load(f)
     os.umask(0o022)
+    for directory in [output] + (recording[1:] if recording else []):
+        os.makedirs(directory, exist_ok=True)
     Build(
         spec, os.path.abspath(sources), os.path.abspath(project), os.path.abspath(rootfs), os.path.abspath(output),
         {name: Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)},
