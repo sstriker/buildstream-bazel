@@ -64,10 +64,20 @@ func (p *prefixSubFlag) Set(s string) error {
 	return nil
 }
 
+// nativeOptions are flags that only have an effect on the native backend,
+// except for the first one.
+type nativeOptions struct {
+	sourceRoot   string
+	outReads     string
+	outGenerated string
+}
+
 func main() {
 	out := flag.String("out", "", "path to write the trace artifact (canonical strace text format — pids stripped, gcc temp paths replaced with stable placeholders)")
 	useStrace := flag.Bool("strace", false, "use the host strace binary instead of the native ptrace backend (fallback for non-linux/amd64 hosts)")
 	sourceRoot := flag.String("source-root", "", "absolute path to the element's source tree. When set, the tracer also captures openat reads (in addition to execve), and canonicalize filters them to source-relative paths with the volatile fd return value stripped — the trace doubles as a configure-time read oracle (see internal/tracenorm package doc). When empty, openat events are skipped entirely; trace.log byte schema matches the legacy execve-only shape and existing AC entries stay valid.")
+	outReads := flag.String("out-reads", "", "optional: path to write the absolute paths of all files outside of --source-root to that got opened for reading, as a JSON list. Tells what the command needs from the system. Requires the native backend.")
+	outGenerated := flag.String("out-generated", "", "optional: directory to copy sources below --source-root to that the command generates and reads, as they may no longer exist afterwards. Requires the native backend.")
 	var prefixSubs prefixSubFlag
 	flag.Var(&prefixSubs, "normalize-prefix", "FROM=TO substitution applied to every trace line. Repeatable. Used to neutralize action-time mktemp paths (INSTALL_ROOT / BUILD_ROOT / DEP_PREFIX) whose bytes vary across bazel invocations.")
 	flag.Usage = func() {
@@ -102,9 +112,13 @@ func main() {
 
 	var exitCode int
 	if *useStrace || !nativeBackendAvailable() {
+		if *outReads != "" || *outGenerated != "" {
+			fmt.Fprintln(os.Stderr, "build-tracer: --out-reads and --out-generated require the native backend")
+			os.Exit(2)
+		}
 		exitCode = runStrace(rawPath, args, *sourceRoot != "")
 	} else {
-		exitCode = runNative(rawPath, args, *sourceRoot != "")
+		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated})
 	}
 
 	// Canonicalize even on non-zero exit — partial traces from

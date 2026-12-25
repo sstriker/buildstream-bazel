@@ -12,9 +12,9 @@ func nativeBackendAvailable() bool { return false }
 // runNative is the no-op stub on non-supported targets. The
 // caller checks nativeBackendAvailable first; this exists only
 // so the call site compiles on every platform.
-func runNative(out string, args []string, captureReads bool) int {
+func runNative(out string, args []string, options nativeOptions) int {
 	_ = out
 	_ = args
-	_ = captureReads
+	_ = options
 	return 1
 }

@@ -5,16 +5,21 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+	"unsafe"
 )
 
 // nativeBackendAvailable reports whether the build target
@@ -42,12 +47,10 @@ func nativeBackendAvailable() bool { return true }
 // exit, plus argv/path/cwd captured at enter (so we can emit
 // them on exit when we know the return value).
 //
-// openat capture: when captureReads is set on the tracer,
+// openat capture: when a source root is provided,
 // openat-enter saves the path + flags so openat-exit can
 // emit (or skip) based on the return value. Only successful
-// reads (rax >= 0) emit; failed-open events are noise. Path
-// filtering against the source root happens at canonicalize
-// time, not here — keeps the tracer dumb.
+// reads (rax >= 0) emit; failed-open events are noise.
 type pidState struct {
 	atEnter      bool
 	execPath     string
@@ -58,7 +61,143 @@ type pidState struct {
 	openCaptured bool
 }
 
-func runNative(out string, args []string, captureReads bool) int {
+// readRecorder selects the reads to emit: the first one of each file below the
+// source root. Compilers open the same headers for each source file, of which
+// there are thousands in large projects.
+type readRecorder struct {
+	prefix string
+	seen   map[string]struct{}
+	// everything is set to also record reads of other files, which don't
+	// become part of the trace.
+	everything bool
+	// generated is the directory to copy sources to that did not exist when
+	// the command got started.
+	generated string
+	started   time.Time
+}
+
+// sourceExtensions are those of files that compilers read, for as far as builds
+// tend to generate them.
+var sourceExtensions = map[string]bool{
+	".C": true, ".S": true, ".c": true, ".cc": true, ".cpp": true, ".cxx": true,
+	".def": true, ".h": true, ".hh": true, ".hpp": true, ".inc": true, ".s": true,
+}
+
+// opened gets called for all files that wants() selects.
+func (r *readRecorder) opened(path string) error {
+	r.seen[path] = struct{}{}
+	// Those of configure scripts are not of interest.
+	if r.generated == "" || !r.inSource(path) || !filepath.IsAbs(path) || !sourceExtensions[filepath.Ext(path)] || strings.HasPrefix(filepath.Base(path), "conftest") {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(r.started) {
+		return nil
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	copied := filepath.Join(r.generated, strings.TrimPrefix(filepath.Clean(path), r.prefix))
+	if err := os.MkdirAll(filepath.Dir(copied), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(copied, body, 0o644)
+}
+
+func (r *readRecorder) inSource(path string) bool {
+	return r.prefix != "" && (!filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), r.prefix))
+}
+
+// write stores the paths of all files that are outside of the source root.
+func (r *readRecorder) write(path string) error {
+	paths := map[string]struct{}{}
+	for p := range r.seen {
+		if filepath.IsAbs(p) && !r.inSource(p) {
+			paths[filepath.Clean(p)] = struct{}{}
+		}
+	}
+	body, err := json.MarshalIndent(slices.Sorted(maps.Keys(paths)), "", "")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(body, '\n'), 0o644)
+}
+
+// wants returns whether to record that a file gets opened, if that succeeds.
+func (r *readRecorder) wants(path string, flags uint64) bool {
+	// O_RDONLY = 0; access mode lives in the low 2 bits. Writes don't
+	// belong in the read oracle.
+	const oAccMode = 3
+	if flags&oAccMode != 0 {
+		return false
+	}
+	if !r.everything && !r.inSource(path) {
+		return false
+	}
+	_, seen := r.seen[path]
+	return !seen
+}
+
+// resume lets a tracee run up to its next stop: the exit of the system
+// call that it is performing, or the next one that the filter selects.
+func (st *pidState) resume(pid, signal int) error {
+	if st.atEnter {
+		return syscall.PtraceCont(pid, signal)
+	}
+	return syscall.PtraceSyscall(pid, signal)
+}
+
+// startTraced runs a command, which gets to a stop for each system call of
+// interest from then on.
+func startTraced(args []string, traceReads bool) (int, error) {
+	program, err := exec.LookPath(args[0])
+	if err != nil {
+		return 0, err
+	}
+	// Run the command by way of this program, which installs a
+	// filter to only have the system calls of interest stop.
+	cmd := exec.Command("/proc/self/exe")
+	cmd.Args = append([]string{filterArgv0, strconv.FormatBool(traceReads), program}, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Ptrace: true}
+	if err := cmd.Start(); err != nil {
+		return 0, fmt.Errorf("start child: %w", err)
+	}
+	rootPid := cmd.Process.Pid
+
+	// Cmd.Start() with Ptrace=true does fork+PTRACE_TRACEME+exec;
+	// the child stops at SIGTRAP after exec. Wait for that stop.
+	var ws syscall.WaitStatus
+	if _, err := syscall.Wait4(rootPid, &ws, 0, nil); err != nil {
+		return 0, fmt.Errorf("initial wait: %w", err)
+	}
+	if !ws.Stopped() {
+		return 0, fmt.Errorf("child not stopped after exec: %v", ws)
+	}
+
+	// Set options on the root tracee. New children inherit them
+	// automatically via PTRACE_O_TRACE{FORK,VFORK,CLONE}, so we
+	// only call SetOptions once.
+	opts := syscall.PTRACE_O_TRACESYSGOOD |
+		syscall.PTRACE_O_TRACEFORK |
+		syscall.PTRACE_O_TRACEVFORK |
+		syscall.PTRACE_O_TRACECLONE |
+		syscall.PTRACE_O_TRACEEXEC |
+		ptraceOTraceSeccomp
+	if err := syscall.PtraceSetOptions(rootPid, opts); err != nil {
+		return 0, fmt.Errorf("PTRACE_SETOPTIONS: %w", err)
+	}
+	if err := syscall.PtraceCont(rootPid, 0); err != nil {
+		return 0, fmt.Errorf("PTRACE_CONT: %w", err)
+	}
+	return rootPid, nil
+}
+
+func runNative(out string, args []string, options nativeOptions) int {
+	sourceRoot, outReads := options.sourceRoot, options.outReads
 	// ptrace requires every ptrace call for a given tracee to
 	// come from the same OS thread. Lock for the entire trace
 	// so the Go runtime doesn't reschedule us mid-loop.
@@ -72,54 +211,9 @@ func runNative(out string, args []string, captureReads bool) int {
 	}
 	defer traceFile.Close()
 
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Ptrace: true}
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "build-tracer: start child: %v\n", err)
-		return 1
-	}
-	rootPid := cmd.Process.Pid
-
-	// Cmd.Start() with Ptrace=true does fork+PTRACE_TRACEME+exec;
-	// the child stops at SIGTRAP after exec. Wait for that stop.
-	var ws syscall.WaitStatus
-	if _, err := syscall.Wait4(rootPid, &ws, 0, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "build-tracer: initial wait: %v\n", err)
-		return 1
-	}
-	if !ws.Stopped() {
-		fmt.Fprintf(os.Stderr, "build-tracer: child not stopped after exec: %v\n", ws)
-		return 1
-	}
-
-	// Synthesize the initial execve line — Go's
-	// SysProcAttr.Ptrace does TRACEME-then-exec without the
-	// SIGSTOP dance strace uses, so the root tracee's first
-	// exec stops AFTER the syscall completed (before we
-	// could install options). We know what command we asked
-	// for, so emit it from cmd.Path / cmd.Args. cwd at this
-	// point is the tracee's, which equals build-tracer's own
-	// (we didn't fork into a subdir).
-	rootCwd, _ := os.Getwd()
-	emitExecve(traceFile, rootPid, rootCwd, cmd.Path, cmd.Args)
-
-	// Set options on the root tracee. New children inherit them
-	// automatically via PTRACE_O_TRACE{FORK,VFORK,CLONE}, so we
-	// only call SetOptions once.
-	opts := syscall.PTRACE_O_TRACESYSGOOD |
-		syscall.PTRACE_O_TRACEFORK |
-		syscall.PTRACE_O_TRACEVFORK |
-		syscall.PTRACE_O_TRACECLONE |
-		syscall.PTRACE_O_TRACEEXEC
-	if err := syscall.PtraceSetOptions(rootPid, opts); err != nil {
-		fmt.Fprintf(os.Stderr, "build-tracer: PTRACE_SETOPTIONS: %v\n", err)
-		return 1
-	}
-	if err := syscall.PtraceSyscall(rootPid, 0); err != nil {
-		fmt.Fprintf(os.Stderr, "build-tracer: PTRACE_SYSCALL: %v\n", err)
+	rootPid, err := startTraced(args, sourceRoot != "" || outReads != "")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
 		return 1
 	}
 
@@ -129,6 +223,20 @@ func runNative(out string, args []string, captureReads bool) int {
 	// children added on PTRACE_EVENT_FORK / VFORK / CLONE.
 	states := map[int]*pidState{
 		rootPid: {atEnter: true},
+	}
+
+	var reads *readRecorder
+	if sourceRoot != "" || outReads != "" {
+		reads = &readRecorder{
+			everything: outReads != "",
+			seen:       map[string]struct{}{},
+			generated:  options.outGenerated,
+			// Clocks of file systems may be behind a bit.
+			started: time.Now().Add(-time.Second),
+		}
+		if sourceRoot != "" {
+			reads.prefix = filepath.Clean(sourceRoot) + "/"
+		}
 	}
 
 	rootExit := 0
@@ -173,52 +281,77 @@ func runNative(out string, args []string, captureReads bool) int {
 
 		if !ws.Stopped() {
 			// Continued without stop (rare). Just keep going.
-			_ = syscall.PtraceSyscall(pid, 0)
+			_ = st.resume(pid, 0)
 			continue
 		}
 
-		sigToInject := 0
-		stopSig := ws.StopSignal()
-
-		// Decode the stop reason. Three cases of interest:
-		//   1. PTRACE_O_TRACE{FORK,VFORK,CLONE,EXEC} events:
-		//      stopSig == SIGTRAP, status's high bits encode
-		//      PTRACE_EVENT_*. New child: register state.
-		//   2. Syscall stop: stopSig == SIGTRAP|0x80
-		//      (because of PTRACE_O_TRACESYSGOOD).
-		//   3. Other signal: pass through.
-		switch {
-		case stopSig == syscall.SIGTRAP|0x80:
-			handleSyscallStop(pid, st, traceFile, captureReads)
-		case stopSig == syscall.SIGTRAP:
-			event := ws.TrapCause()
-			switch event {
-			case syscall.PTRACE_EVENT_FORK,
-				syscall.PTRACE_EVENT_VFORK,
-				syscall.PTRACE_EVENT_CLONE:
-				newPid, err := syscall.PtraceGetEventMsg(pid)
-				if err == nil {
-					if _, ok := states[int(newPid)]; !ok {
-						states[int(newPid)] = &pidState{atEnter: true}
-					}
-				}
-			case syscall.PTRACE_EVENT_EXEC:
-				// Successful exec — the syscall-exit stop
-				// follows; argv we captured at enter is
-				// emitted there. State stays valid.
-			}
-		default:
-			// Real signal — pass it on.
-			sigToInject = int(stopSig)
-		}
-
-		if err := syscall.PtraceSyscall(pid, sigToInject); err != nil {
+		st, sigToInject := handleStop(pid, ws, states, traceFile, reads)
+		if err := st.resume(pid, sigToInject); err != nil {
 			// Tracee likely exited mid-loop; let the next
 			// Wait4 reap it.
 		}
 	}
 
+	if outReads != "" {
+		if err := reads.write(outReads); err != nil {
+			fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
+			return max(rootExit, 1)
+		}
+	}
 	return rootExit
+}
+
+// handleStop processes the stop of a tracee. It returns the state that the
+// tracee has from then on, and the signal to deliver when resuming it.
+func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.Writer, reads *readRecorder) (*pidState, int) {
+	st := states[pid]
+	stopSig := ws.StopSignal()
+
+	// Decode the stop reason. Three cases of interest:
+	//   1. PTRACE_O_TRACE{FORK,VFORK,CLONE,EXEC} events:
+	//      stopSig == SIGTRAP, status's high bits encode
+	//      PTRACE_EVENT_*. New child: register state.
+	//      PTRACE_EVENT_SECCOMP: a system call that the
+	//      filter selects is about to be performed.
+	//   2. Syscall stop: stopSig == SIGTRAP|0x80
+	//      (because of PTRACE_O_TRACESYSGOOD). Only
+	//      requested for the exit of selected ones.
+	//   3. Other signal: pass through.
+	switch {
+	case stopSig == syscall.SIGTRAP|0x80:
+		handleSyscallStop(pid, st, w, reads)
+	case stopSig == syscall.SIGTRAP:
+		event := ws.TrapCause()
+		switch event {
+		case syscall.PTRACE_EVENT_FORK,
+			syscall.PTRACE_EVENT_VFORK,
+			syscall.PTRACE_EVENT_CLONE:
+			newPid, err := syscall.PtraceGetEventMsg(pid)
+			if err == nil {
+				if _, ok := states[int(newPid)]; !ok {
+					states[int(newPid)] = &pidState{atEnter: true}
+				}
+			}
+		case syscall.PTRACE_EVENT_EXEC:
+			// Successful exec — the syscall-exit stop
+			// follows; argv we captured at enter is
+			// emitted there. If another thread than the
+			// main one performed it, that thread now has
+			// the PID of the main one.
+			if former, err := syscall.PtraceGetEventMsg(pid); err == nil && int(former) != pid && states[int(former)] != nil {
+				states[pid] = states[int(former)]
+				st = states[pid]
+				delete(states, int(former))
+			}
+		case ptraceEventSeccomp:
+			st.atEnter = true
+			handleSyscallStop(pid, st, w, reads)
+		}
+	default:
+		// Real signal — pass it on.
+		return st, int(stopSig)
+	}
+	return st, 0
 }
 
 // handleSyscallStop processes one syscall-enter or syscall-exit
@@ -226,14 +359,13 @@ func runNative(out string, args []string, captureReads bool) int {
 // captures argv from the tracee's memory; on the matching exit
 // with rax == 0 (success), emits the trace line.
 //
-// When captureReads is true, also handles openat (syscall 257):
+// When reads is set, also handles openat (syscall 257):
 // captures the path + flags arg at enter; on exit, if the
 // return value is a non-negative fd (= the open succeeded) AND
 // the access mode is O_RDONLY (read-only — we only care about
 // reads for the configure-time oracle), emits an openat trace
-// line. Filtering to source-tree paths happens downstream at
-// canonicalize time.
-func handleSyscallStop(pid int, st *pidState, w io.Writer, captureReads bool) {
+// line, unless readRecorder leaves it out.
+func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder) {
 	var regs syscall.PtraceRegs
 	if err := syscall.PtraceGetRegs(pid, &regs); err != nil {
 		// Tracee transient state; toggle and move on.
@@ -256,15 +388,21 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, captureReads bool) {
 			// usually identical, but recursive make can
 			// chdir mid-build, and we want the parent's.
 			st.execCwd = readCwd(pid)
+			st.execArgv = expandResponseFiles(st.execCwd, st.execArgv)
 		case sysOpenat:
-			if captureReads {
+			if reads != nil {
 				// openat(int dirfd, const char *pathname,
 				// int flags, mode_t mode) — pathname in
 				// rsi, flags in rdx. Relative paths are
 				// made absolute here, as the canonical
 				// filter only keeps those: compilers open
 				// headers below `-I.` and `-I..` that way.
-				st.openPath = resolveOpenPath(pid, int32(regs.Rdi), readCString(pid, uintptr(regs.Rsi), 4096))
+				path := resolveOpenPath(pid, int32(regs.Rdi), readCString(pid, uintptr(regs.Rsi), 4096))
+				if !reads.wants(path, regs.Rdx) {
+					// Don't stop at the exit.
+					return
+				}
+				st.openPath = path
 				st.openFlags = regs.Rdx
 				st.openCaptured = true
 			}
@@ -288,13 +426,13 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, captureReads bool) {
 		// open returns -errno (large unsigned when read
 		// from rax). int64 cast surfaces the sign.
 		ret := int64(regs.Rax)
-		// O_RDONLY = 0; access mode lives in the low 2 bits
-		// (O_ACCMODE = 3). We want flags & 3 == 0 (read
-		// only). Skip O_WRONLY (1) and O_RDWR (2); writes
-		// don't belong in the read oracle.
-		const oAccMode = 3
-		if ret >= 0 && (st.openFlags&oAccMode) == 0 {
-			emitOpenat(w, pid, st.openPath, st.openFlags, ret)
+		if ret >= 0 {
+			if err := reads.opened(st.openPath); err != nil {
+				fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
+			}
+			if reads.inSource(st.openPath) {
+				emitOpenat(w, pid, st.openPath, st.openFlags, ret)
+			}
 		}
 		st.openPath = ""
 		st.openFlags = 0
@@ -338,50 +476,73 @@ func resolveOpenPath(pid int, dirfd int32, path string) string {
 	return filepath.Join(dir, path)
 }
 
+// readMemory reads memory of the tracee at addr, up to the end of the page
+// that it is in, as the next one may not exist. Returns the number of bytes.
+//
+// process_vm_readv(2) does so with a single system call, whereas
+// PTRACE_PEEKDATA only returns 8 bytes at a time.
+func readMemory(pid int, addr uintptr, buffer []byte) int {
+	const sysProcessVMReadv, pageSize = 310, 4096
+	size := min(uintptr(len(buffer)), pageSize-addr%pageSize)
+	if size == 0 {
+		return 0
+	}
+	local := syscall.Iovec{Base: &buffer[0], Len: uint64(size)}
+	remote := struct{ base, length uintptr }{addr, size}
+	n, _, errno := syscall.Syscall6(sysProcessVMReadv, uintptr(pid), uintptr(unsafe.Pointer(&local)), 1, uintptr(unsafe.Pointer(&remote)), 1, 0)
+	if errno == 0 {
+		return int(n)
+	}
+	m, err := syscall.PtracePeekData(pid, addr, buffer[:size])
+	if err != nil {
+		return 0
+	}
+	return m
+}
+
 // readCString reads a NUL-terminated string from the tracee's
-// memory at addr, capped at maxBytes for safety. Uses
-// PTRACE_PEEKDATA which reads 8 bytes per call — fine for the
-// short argv strings we encounter (paths, flags, source
-// names).
+// memory at addr, capped at maxBytes for safety.
 func readCString(pid int, addr uintptr, maxBytes int) string {
 	if addr == 0 {
 		return ""
 	}
-	var b strings.Builder
-	var word [8]byte
-	for i := 0; i < maxBytes; i += 8 {
-		if _, err := syscall.PtracePeekData(pid, addr+uintptr(i), word[:]); err != nil {
+	var result []byte
+	var buffer [256]byte
+	for len(result) < maxBytes {
+		n := readMemory(pid, addr+uintptr(len(result)), buffer[:min(len(buffer), maxBytes-len(result))])
+		if n == 0 {
 			break
 		}
-		for j := 0; j < 8; j++ {
-			if word[j] == 0 {
-				return b.String()
-			}
-			b.WriteByte(word[j])
+		if end := bytes.IndexByte(buffer[:n], 0); end >= 0 {
+			return string(append(result, buffer[:end]...))
 		}
+		result = append(result, buffer[:n]...)
 	}
-	return b.String()
+	return string(result)
 }
 
 // readArgv reads a NULL-terminated array of char* from the
 // tracee at addr, returning each pointer's referenced
-// C-string. Caps at 4096 entries (vastly more than any real
-// argv) to stay bounded on malformed memory.
+// C-string. Capped to stay bounded on malformed memory.
 func readArgv(pid int, addr uintptr) []string {
 	if addr == 0 {
 		return nil
 	}
+	const maximum = 1 << 17
 	var out []string
-	var word [8]byte
-	for i := 0; i < 4096; i++ {
-		if _, err := syscall.PtracePeekData(pid, addr+uintptr(i*8), word[:]); err != nil {
+	var buffer [512]byte
+	for len(out) < maximum {
+		n := readMemory(pid, addr+uintptr(len(out)*8), buffer[:]) / 8
+		if n == 0 {
 			break
 		}
-		ptr := uintptr(binary.LittleEndian.Uint64(word[:]))
-		if ptr == 0 {
-			break
+		for i := range n {
+			ptr := uintptr(binary.LittleEndian.Uint64(buffer[i*8:]))
+			if ptr == 0 {
+				return out
+			}
+			out = append(out, readCString(pid, ptr, 4096))
 		}
-		out = append(out, readCString(pid, ptr, 4096))
 	}
 	return out
 }

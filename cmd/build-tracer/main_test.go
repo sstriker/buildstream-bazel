@@ -1,12 +1,15 @@
 package main_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // nativeBackendCompiledIn mirrors cmd/build-tracer's
@@ -334,4 +337,60 @@ func mustDir(t *testing.T) string {
 		t.Fatalf("getwd: %v", err)
 	}
 	return wd
+}
+
+func TestBuildTracer_OutReads(t *testing.T) {
+	if !nativeBackendCompiledIn() {
+		t.Skip("requires the native backend")
+	}
+	bin := filepath.Join(t.TempDir(), "build-tracer")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = mustDir(t)
+	if err := build.Run(); err != nil {
+		t.Fatalf("go build: %v", err)
+	}
+	source, system := t.TempDir(), t.TempDir()
+	for _, p := range []string{source + "/in.txt", system + "/out.txt"} {
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trace, reads, generated := filepath.Join(t.TempDir(), "trace"), filepath.Join(t.TempDir(), "reads"), t.TempDir()
+	old := time.Now().Add(-time.Hour)
+	if err := os.WriteFile(source+"/old.c", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(source+"/old.c", old, old); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "--out", trace, "--out-reads", reads, "--out-generated", generated, "--source-root", source, "--",
+		"/bin/sh", "-c", "mkdir sub; echo generated > sub/new.c; cat old.c sub/new.c; rm sub/new.c; cat in.txt "+system+"/out.txt "+system+"/out.txt; cat "+system+"/missing || :")
+	cmd.Dir = source
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	body, err := os.ReadFile(reads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	if err := json.Unmarshal(body, &paths); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(paths, system+"/out.txt") || slices.Contains(paths, system+"/missing") || slices.Contains(paths, source+"/in.txt") {
+		t.Errorf("unexpected reads: %q", paths)
+	}
+	body, err = os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"in.txt"`) || strings.Contains(string(body), `openat(AT_FDCWD, "`+system) {
+		t.Errorf("unexpected trace: %s", body)
+	}
+	if body, err := os.ReadFile(generated + "/sub/new.c"); err != nil || string(body) != "generated\n" {
+		t.Errorf("generated source: %q, %v", body, err)
+	}
+	if _, err := os.Stat(generated + "/old.c"); err == nil {
+		t.Error("sources that already existed should not get copied")
+	}
 }
