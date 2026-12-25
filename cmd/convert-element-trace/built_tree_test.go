@@ -100,6 +100,26 @@ func TestBuiltTree_FlagsPerFile(t *testing.T) {
 	}
 }
 
+func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
+	// Like Meson does it: the precompiled header is found through -I.
+	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")
+	f.run("build", "gcc -Itool.p -I.. -c ../tools/precompiled.h -o tool.p/precompiled.h.gch")
+	f.run("build", "gcc -Itool.p -I.. -fpch-preprocess -include precompiled.h -include config.h -c ../a.c -o tool.p/a.c.o")
+	f.run("build", "gcc -o tool tool.p/a.c.o")
+	targets := f.convert(f.tree())
+	expectList(t, "copts", targets["tool"].Copts, "-Ielements/x",
+		"-include", "elements/x/tools/precompiled.h", "-include", "elements/x/config.h")
+}
+
+func TestBuiltTree_DefinedHeaderPaths(t *testing.T) {
+	// Git includes this one through a macro. Other paths may be anything.
+	f := newBuiltTreeFixture(t, "a.c", "version.h", "tool")
+	f.run("", fmt.Sprintf(`gcc -I. -DVERSION_H="%s/version.h" -DSRCDIR="%s" -o tool a.c`, f.root, f.root))
+	targets := f.convert(f.tree())
+	expectList(t, "defines", targets["tool"].LocalDefines,
+		fmt.Sprintf("SRCDIR=%q", f.root), `VERSION_H="version.h"`)
+}
+
 func TestBuiltTree_IgnoresProbes(t *testing.T) {
 	f := newBuiltTreeFixture(t, "main.c", "tool")
 	f.run("", "gcc -o conftest conftest.c -lnothing")

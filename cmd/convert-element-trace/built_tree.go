@@ -95,6 +95,9 @@ type command struct {
 	libContents map[string][]string
 	archive     bool
 	forcedHdrs  []string // -include and -imacros, as pairs of the flag and file
+	forcedNames []string // the files of forcedHdrs, as they were specified
+	// precompiles is the header that this command precompiles, if any.
+	precompiles string
 }
 
 // unit is a source file, together with the way in which it is compiled.
@@ -306,6 +309,7 @@ func (p *driverParser) withArgument(a string) bool {
 		switch flag {
 		case "-include", "-imacros":
 			p.forcedHdrs = append(p.forcedHdrs, flag, absolute(p.cwd, value))
+			p.forcedNames = append(p.forcedNames, value)
 		case "-o":
 			p.out = absolute(p.cwd, value)
 		case "-D":
@@ -338,6 +342,8 @@ func (p *driverParser) other(a string) {
 		p.objs = append(p.objs, absolute(p.cwd, a))
 	case isLibraryFile(a):
 		p.libFiles = append(p.libFiles, absolute(p.cwd, a))
+	case isHeaderFile(a):
+		p.precompiles = absolute(p.cwd, a)
 	}
 }
 
@@ -408,12 +414,15 @@ type recordedCommands struct {
 	// archives has the last contents of static libraries, by their path.
 	archives map[string]*command
 	links    []*command
+	// precompiled has the headers that got precompiled, by the path under
+	// which others include them.
+	precompiled map[string]string
 	// reads has the paths of all files that got opened.
 	reads []string
 }
 
 func newRecordedCommands(trace []byte) *recordedCommands {
-	r := &recordedCommands{compiles: map[string]*command{}, archives: map[string]*command{}}
+	r := &recordedCommands{compiles: map[string]*command{}, archives: map[string]*command{}, precompiled: map[string]string{}}
 	for _, line := range strings.Split(string(trace), "\n") {
 		if rest, ok := strings.CutPrefix(line, `openat(AT_FDCWD, "`); ok {
 			if p, _, ok := strings.Cut(rest, `"`); ok {
@@ -448,12 +457,19 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		}
 	}
 	c, ok := parseCommand(cwd, argv)
+	if c != nil && c.precompiles != "" {
+		if name, isPrecompiled := strings.CutSuffix(c.out, ".gch"); isPrecompiled {
+			r.precompiled[name] = c.precompiles
+			return
+		}
+	}
 	if ok && !c.compile {
 		r.resolveLibraryFiles(c)
 	}
 	switch {
 	case !ok:
 	case c.compile:
+		r.resolvePrecompiled(c)
 		r.compiles[c.out] = c
 	case c.archive:
 		if existing, ok := r.archives[c.out]; ok {
@@ -469,6 +485,24 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		r.links = append(r.links, c)
 	default:
 		r.links = append(r.links, c)
+	}
+}
+
+// resolvePrecompiled has a compilation include the headers themselves, instead
+// of their precompiled counterparts. These can be in another directory, in
+// which there is no such header.
+func (r *recordedCommands) resolvePrecompiled(c *command) {
+	for i := 1; i < len(c.forcedHdrs); i += 2 {
+		candidates := []string{c.forcedHdrs[i]}
+		for j := 1; j < len(c.includes); j += 2 {
+			candidates = append(candidates, filepath.Join(c.includes[j], c.forcedNames[i/2]))
+		}
+		for _, candidate := range candidates {
+			if header, ok := r.precompiled[candidate]; ok {
+				c.forcedHdrs[i] = header
+				break
+			}
+		}
 	}
 }
 
@@ -744,7 +778,7 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 			if err != nil {
 				return fmt.Errorf("%s: %w", src, err)
 			}
-			m.units = append(m.units, unit{src: rel, copts: copts, defines: c.defines, features: features})
+			m.units = append(m.units, unit{src: rel, copts: copts, defines: t.movedHeaders(c), features: features})
 		}
 		return nil
 	}
@@ -840,9 +874,16 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 		}
 	}
 	for i := 0; i < len(c.forcedHdrs); i += 2 {
-		rel, ok := t.relative(c.forcedHdrs[i+1])
+		header := c.forcedHdrs[i+1]
+		// Compilers look for these like for any other header.
+		for j := 1; j < len(c.includes) && !t.exists(header); j += 2 {
+			if p := filepath.Join(c.includes[j], c.forcedNames[i/2]); t.exists(p) {
+				header = p
+			}
+		}
+		rel, ok := t.relative(header)
 		if !ok {
-			return nil, nil, fmt.Errorf("header %s is not part of the tree", c.forcedHdrs[i+1])
+			return nil, nil, fmt.Errorf("header %s is not part of the tree", header)
 		}
 		flags = append(flags, c.forcedHdrs[i], filepath.ToSlash(filepath.Join(t.packagePath, rel)))
 	}
@@ -860,7 +901,7 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 		case flag == "-x" || flag == "--param" || flag == "-target":
 			i++
 			flags = append(flags, flag, copts[i])
-		case flag == "-pipe" || flag == "-static-libgcc" || strings.HasPrefix(flag, "-flto"):
+		case flag == "-pipe" || flag == "-fpch-preprocess" || flag == "-static-libgcc" || strings.HasPrefix(flag, "-flto"):
 			// Up to the toolchain.
 		case strings.EqualFold(flag, "-fpic") || strings.EqualFold(flag, "-fpie"):
 			// Depends on what Bazel links the object into.
@@ -872,6 +913,26 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 		}
 	}
 	return flags, features, nil
+}
+
+// movedHeaders returns the definitions of a compilation. Those for
+// "#include NAME" with an absolute path refer to an include directory instead.
+func (t *builtTree) movedHeaders(c *command) []string {
+	defines := slices.Clone(c.defines)
+	for i, define := range defines {
+		name, value, _ := strings.Cut(define, "=")
+		p := strings.Trim(value, `"`)
+		if !filepath.IsAbs(p) || !isHeaderFile(p) || !t.exists(p) {
+			continue
+		}
+		for j := 1; j < len(c.includes); j += 2 {
+			if rel, ok := strings.CutPrefix(p, c.includes[j]+"/"); ok {
+				defines[i] = fmt.Sprintf("%s=%q", name, rel)
+				break
+			}
+		}
+	}
+	return defines
 }
 
 // subset returns whether b has all elements of a.
