@@ -13,6 +13,7 @@ in record.py. The build system that they use thereby doesn't matter. Elements
 that don't compile anything only provide what they install.
 """
 
+import glob
 import json
 import os
 import re
@@ -266,14 +267,18 @@ def add_installed(options, artifact, exports, rules):
         destination = "%s/%s" % (INSTALLED, path)
         os.makedirs(os.path.dirname(destination), exist_ok=True)
         shutil.copyfile(source, destination)
+    includes = ["%s/usr/include" % INSTALLED]
+    # Compilers also search the directory of the architecture.
+    includes = sorted(glob.glob(includes[0] + "/*-linux-gnu")) + includes
     rules += ["""\
-cc_library(
+installed_headers(
     name = "installed_headers",
     hdrs = glob(["%s/**"], allow_empty = True),
-    includes = ["%s/usr/include"],
+    includes = %s,
+    root = "%s",
     visibility = ["//visibility:public"],
 )
-""" % (INSTALLED, INSTALLED)]
+""" % (INSTALLED, json.dumps(includes), INSTALLED)]
     known = exported_names([{"exports": exports}])
     libraries = {}
     # The linker prefers shared libraries.
@@ -305,9 +310,7 @@ def finish_build_file(options, report, rules):
             # These only make sense in the main repository.
             lines = [l for l in f if not l.startswith("# gazelle:cc_search ")]
     text = "".join(lines)
-    loads = ['load("@bonanza_rules//:installed.bzl", "installed_library")\n']
-    if '"cc_library"' not in text:
-        loads.append('load("@rules_cc//cc:cc_library.bzl", "cc_library")\n')
+    loads = ['load("@bonanza_rules//:installed.bzl", "installed_headers", "installed_library")\n']
     rules.append("""\
 filegroup(
     name = "everything",

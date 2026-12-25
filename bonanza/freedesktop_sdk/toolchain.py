@@ -143,7 +143,10 @@ class Toolchain:
                  ' -ffile-prefix-map="$(pwd -P)=."'
                  # Bazel orders static libraries by dependency, which converted
                  # targets don't know. cc_config.bzl has the end of the group.
-                 ' -Wl,--start-group' % sysroot)
+                 # What elements link dynamically is static after conversion.
+                 # Like with shared libraries, the first definition is used
+                 # if there are more, as is the case for tests of OpenSSL.
+                 ' -Wl,-z,muldefs -Wl,--start-group' % sysroot)
         prepare = 'export GCC_EXEC_PREFIX="$root/%slib/gcc/"\n' % prefix
         for name in TOOLS:
             program = self.find(*(p + r"bin/([\w.]+-[\w.-]+-)?%s" % re.escape(name) for p in (prefix, "usr/")))
