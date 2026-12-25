@@ -23,15 +23,16 @@ COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "s
 
 # The number of jobs of elements that hundreds of others wait for, so that there
 # is often nothing else for a worker to do, or that would take too long: Bonanza
-# stops actions after an hour, so that LLVM and gRPC need all 16 processors of a
-# worker. The others use as many jobs as this machine has processors, at most
-# eight.
+# stops actions after an hour, so that some need all 16 processors of a worker. The
+# others use as many jobs as this machine has processors, at most eight.
 PARALLEL_JOBS = {
     "components/_private/gcc-base.bst": 12,
     "components/grpc.bst": 16,
+    "components/linux.bst": 16,
     "components/llvm.bst": 16,
     "components/rust.bst": 16,
-    "cross-compilers/gcc-i686.bst": 12,
+    "cross-compilers/gcc-i686.bst": 16,
+    "extensions/platform-vaapi-intel/intel-media-driver.bst": 16,
 }
 JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
 
@@ -51,6 +52,9 @@ COMMAND_CHANGES = {
     "components/grpc.bst": [
         (r"^cmake --build ", "timeout 3000 cmake --build "),
     ],
+    "components/linux.bst": [
+        (r"^make PREFIX=", "timeout 2700 make PREFIX="),
+    ],
     # Symlinks that have the same target also have the same inode number, for which
     # File::Find gives up. Installing them copies the files that they refer to.
     "components/po4a.bst": [
@@ -68,7 +72,17 @@ perl Build.PL"""),
     "cross-compilers/gcc-i686.bst": [
         (r"^(if .*\n  mkdir bst_build_dir\n)", RESET_TIMES + r"\1"),
         (r"^make $", "timeout 2700 make"),
-        (r"^(if .*\n  cd bst_build_dir\nfi\nmake -j1 )", RESET_TIMES + r"\1"),
+        (r"^(if .*\n  cd bst_build_dir\nfi\n)(make -j1 )", RESET_TIMES + r"\1timeout 600 \2"),
+    ],
+    "extensions/platform-vaapi-intel/intel-media-driver.bst": [
+        (r"^cmake --build ", "timeout 3000 cmake --build "),
+    ],
+    # This changes configuration files of dependencies.
+    "tests/sdk-integration.bst": [
+        (r"^(\S+/freedesktop-post\.sh)$", """find /etc -type f -exec sh -c 'for f; do
+  cp "$f" "$f.new" && chmod u+w "$f.new" && mv -f "$f.new" "$f" || exit
+done' sh {} +
+\\1"""),
     ],
 }
 
@@ -119,6 +133,10 @@ def resolve_source(source):
     elif kind in ("anitya", "cpan"):
         fetcher = source.fetcher
         result |= {"urls": urls(source, fetcher.url + (fetcher.suffix or "")), "sha256": fetcher.sha256sum}
+        if "/plocate-" in result["urls"][0]:
+            # TODO: let build_element.py deal with archives that have no directory
+            # that everything is in, the next time that all elements get built.
+            result |= {"kind": "tar", "base_dir": ""}
         if getattr(source, "exclude", None):
             result["exclude"] = list(source.exclude)
     elif kind == "pypi":
