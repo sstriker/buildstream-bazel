@@ -98,11 +98,25 @@ func main() {
 	outMapping := flag.String("out-install-mapping", "", "optional: path to write install-mapping.json sidecar (source → install-tree dest map; consumed by Phase 4 typed-filegroup work)")
 	generatedHeadersPath := flag.String("generated-headers", "", "optional: path to a newline-separated list of build-time-generated headers (config.h-style outputs of AC_CONFIG_HEADERS / yacc / etc.); added to every cc_library's hdrs so the BUILD manifest documents the dep")
 	bazelPackagePath := flag.String("bazel-package-path", "", "repo-root-relative path of the destination Bazel package (e.g. \"elements/foo\"). Frames the emitted `# gazelle:cc_search` directives so gazelle_cc's resolver — which interprets cc_search arguments repo-root relative — picks up the same include search paths the trace recorded. Empty suppresses the directive.")
+	builtRoot := flag.String("built-tree", "", "optional: absolute path of the tree in which the build ran under build-tracer --source-root, as the build left it. Yields rules that have headers, include directories and flags per file, and refuses anything that can't be converted. Only considers --trace, --imports-manifest, --install-root, --bazel-package-path, --out-build and --out-exports.")
+	installRoot := flag.String("install-root", "", "optional, for --built-tree: absolute path of the directory that the build installed to. Determines which headers libraries provide, and their names.")
+	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
 	flag.Parse()
 
 	if *outBuild == "" {
 		fmt.Fprintln(os.Stderr, "convert-element-trace: --out-build is required")
 		os.Exit(2)
+	}
+	if *builtRoot != "" {
+		if err := convertBuiltTree(*tracePath, *importsPath, *outBuild, *outExports, &builtTree{
+			root:        *builtRoot,
+			installRoot: *installRoot,
+			packagePath: *bazelPackagePath,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "convert-element-trace: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// --trace-dir mode dispatch:
@@ -225,6 +239,46 @@ func main() {
 		fmt.Fprintf(os.Stderr, "convert-element-trace: write: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// convertBuiltTree implements --built-tree.
+func convertBuiltTree(tracePath, importsPath, outBuild, outExports string, tree *builtTree) error {
+	trace, err := os.ReadFile(tracePath)
+	if err != nil {
+		return err
+	}
+	if importsPath != "" {
+		if tree.imports, err = manifest.Load(importsPath); err != nil {
+			return err
+		}
+	}
+	pkg, err := tree.convert(trace)
+	if err != nil {
+		return err
+	}
+	if outExports != "" {
+		exports, err := tree.exports(pkg)
+		if err != nil {
+			return err
+		}
+		if err := writeJSON(outExports, exports); err != nil {
+			return err
+		}
+	}
+	body := []byte(traceBuildHeader + "# (no buildable targets recovered from trace)\n")
+	if len(pkg.Targets) > 0 {
+		body, err = bazel.EmitWithOptions(pkg, bazel.Options{
+			Header:           traceBuildHeader,
+			BazelPackagePath: tree.packagePath,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(outBuild), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(outBuild, body, 0o644)
 }
 
 // writePlaceholderIRJSON emits the empty ir.Package the round-2
