@@ -32,6 +32,18 @@ transition cleanly.
 
 ## Next
 
+- **Bonanza: convert the elements of freedesktop-sdk, in one build graph.**
+  `bonanza/freedesktop_sdk` runs the original commands of every element in a
+  single action, which is the wrapper that this project exists to avoid. Use
+  the converters instead, so that every compile step is an action. Unlike with
+  Bazel, that should not need a project A and B: a repository rule can convert
+  an element, and the build uses the result in the same invocation, as
+  `bonanza/rules` does for the corpus. Repository rules only have access to
+  files in other repositories, though. Conversions that need a dependency to be
+  installed (e.g., `find_package()`) can't use the converted dependency until
+  Bonanza lets them request outputs of targets. Elements that are converted by
+  tracing need their original build to run once. The wrapper can provide that,
+  and remains the fallback for what does not convert.
 - **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991
   elements that freedesktop-sdk's `make build` needs build with
   `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the
