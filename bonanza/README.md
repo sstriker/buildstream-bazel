@@ -170,9 +170,27 @@ Missing features and bugs:
 | With `--keep_going`, only a single error is reported | Open |
 | `repository_ctx.execute()` fails if a command prints more than a megabyte, instead of omitting some of it | Open, `build_element.py` only provides the last part |
 | Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
+| A worker runs a single command of a repository rule at a time, no matter how many processors it has | Open, see below |
+| If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Open |
+| Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Open. Happened once in a build that already had a fix for it |
+| `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
 | Autoscaling removes workers that are still busy | Open, in the deployment |
+
+What takes most of the time when converting freedesktop-sdk is that commands of
+repository rules don't run in parallel. Bonanza runs all of these in a directory
+with the same name, so that they have stable paths, and a worker only has one
+such directory. The others wait for it, and are shown as executing. That also
+keeps the cluster from adding workers, as there is no queue. In a build of 27
+elements, short commands waited 57 minutes for one that built LLVM, while 10 of
+the 16 slots of the worker were idle. The 789 elements that run a build would do
+so one by one on every worker. Two ways to solve this:
+
+- Have the name of the directory depend on the repository. Paths remain stable,
+  and only commands of the same repository wait for each other.
+- Have workers give each command its own view of the file system, so that all of
+  them can use the same name.
 
 What takes time, measured with 13,455 actions on a cluster of a single machine
 with 4 processors:
