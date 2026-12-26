@@ -98,7 +98,7 @@ def run_commands(build, tracer, output):
     reads = set()
     for i, command in enumerate(spec["commands"]):
         trace = "%d.trace" % i
-        build.run(command, spec["public"]["environment"], spec["directory"], [
+        build.run(command, spec["environment"], spec["directory"], [
             "/tmp/build-tracer", "--out", "/tmp/" + trace, "--out-reads", "/tmp/reads.json",
             "--out-generated", "/tmp/generated", "--source-root", spec["build-root"], "--"])
         shutil.move("%s/%s" % (build.tmp, trace), "%s/%s" % (output, trace))

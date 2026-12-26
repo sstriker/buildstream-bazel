@@ -168,6 +168,7 @@ Missing features and bugs:
 | Modification times of files that actions create get lost | Bonanza branch |
 | Builds fail if storage drops objects that they still need. Errors differ: "expected to exist", or "expired before renewing leases completed" | Open |
 | With `--keep_going`, only a single error is reported | Open |
+| `repository_ctx.execute()` fails if a command prints more than a megabyte, instead of omitting some of it | Open, `build_element.py` only provides the last part |
 | Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |

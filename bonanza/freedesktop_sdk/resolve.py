@@ -22,10 +22,15 @@ from buildstream.types import _PipelineSelection, _Scope
 COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
 # The number of jobs of elements that hundreds of others wait for, so that there
-# is often nothing else for a worker to do, or that would take too long: Bonanza
-# stops actions after an hour, so that some need all 16 processors of a worker. The
-# others use as many jobs as this machine has processors, at most eight.
+# is often nothing else for a worker to do, or that would take too long. Workers
+# have 16 processors. The others use as many jobs as this machine has processors,
+# at most eight. Elements that use the jobserver of the worker ignore all of this,
+# but the ones that build the first compilers use a version of make without support.
 PARALLEL_JOBS = {
+    "bootstrap/build/gcc-stage1.bst": 16,
+    "bootstrap/build/gcc-stage2.bst": 16,
+    "bootstrap/gcc.bst": 16,
+    "bootstrap/glibc.bst": 16,
     "components/_private/gcc-base.bst": 12,
     "components/grpc.bst": 16,
     "components/linux.bst": 16,

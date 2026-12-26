@@ -15,6 +15,7 @@ dependencies. They are read-only, which protects the originals.
 With --record, the directory gets what record.py describes.
 """
 
+import contextlib
 import fnmatch
 import json
 import lzma
@@ -44,9 +45,38 @@ START = time.monotonic()
 # that the kernel evicts from its cache get this time again.
 SOURCE_TIME = 946684800
 
+# How much of the output to provide. Bonanza fails if it exceeds a megabyte.
+MAXIMUM_OUTPUT = 512 * 1024
+
+# Where commands find the jobserver of the worker, and what the versions of tools
+# that support it contain. Others fail or ignore it.
+JOBSERVER = "/.jobserver"
+JOBSERVER_TOOLS = {"make": b"fifo:%s", "ninja": b"jobserver-auth="}
+
 
 def log(message):
     print("[%7.1f] %s" % (time.monotonic() - START, message), file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def limited_output():
+    """Only writes the last part of what this and other processes output."""
+    sys.stderr.flush()
+    original = os.dup(2)
+    with tempfile.TemporaryFile() as output:
+        os.dup2(output.fileno(), 2)
+        try:
+            yield
+        finally:
+            sys.stderr.flush()
+            os.dup2(original, 2)
+            os.close(original)
+            size = output.seek(0, os.SEEK_END)
+            output.seek(max(0, size - MAXIMUM_OUTPUT))
+            if size > MAXIMUM_OUTPUT:
+                log("Omitted the first %d bytes of the output" % output.tell())
+            sys.stderr.buffer.write(output.read())
+            sys.stderr.flush()
 
 
 def open_tar(path):
@@ -202,6 +232,7 @@ class Build:
         self.recording = recording
         self.tmp = tempfile.mkdtemp(prefix="bst-")
         self.stage = Tree(os.path.abspath("stage"))
+        self.binds = {"/proc": "/proc", "/dev": "/dev", self.tmp: "/tmp"}
 
     # Commands
 
@@ -227,10 +258,39 @@ class Build:
         arguments = [*wrapper, "/bin/sh", "-e", "-c", command + "\n"]
         if namespaces.available():
             check(arguments, namespaces.run(
-                self.stage.root, {"/proc": "/proc", "/dev": "/dev", self.tmp: "/tmp"},
-                directory, arguments, environment))
+                self.stage.root, self.binds, directory, arguments, environment))
         else:
             self.proot(self.stage.root, directory, arguments, environment)
+
+    def use_jobserver(self):
+        """Has commands share the processors of the worker with those of other elements.
+
+        Elements specify a fixed number of jobs. That is used if the worker does
+        not have a jobserver, or if the element has tools that don't support it.
+        """
+        jobserver = re.fullmatch(r"(-j(\d+) --jobserver-auth=fifo:)(/.+)/([^/]+)", os.environ.get("MAKEFLAGS", ""))
+        environment = self.spec["environment"]
+        jobs = environment.get("MAKEFLAGS", environment.get("JOBS", "1")).removeprefix("-j")
+        if not jobserver or not namespaces.available() or jobs == "1":
+            return
+        for tool, content in JOBSERVER_TOOLS.items():
+            path = self.stage.locate("/usr/bin/" + tool)
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    if content not in f.read():
+                        return
+        options, slots, directory, name = jobserver.groups()
+        self.binds[directory] = JOBSERVER
+        environment["MAKEFLAGS"] = "%s%s/%s" % (options, JOBSERVER, name)
+        environment["CARGO_BUILD_JOBS"] = slots
+        # Tools ignore the jobserver if the number of jobs is given.
+        if environment.get("JOBS", "").startswith("-j"):
+            environment["JOBS"] = ""
+        self.spec["commands"] = [
+            re.sub(r"^(.*\bninja\b.*) -j \$\{JOBS\}", r"\1", command, flags=re.MULTILINE)
+            for command in self.spec["commands"]
+        ]
+        log("Using the jobserver of the worker, which has %s slots" % slots)
 
     # Dependencies
 
@@ -437,12 +497,15 @@ class Build:
             if kind == "build":
                 self.stage_sources(spec["build-root"])
                 self.stage.directory(spec["directory"])
+            spec["environment"] = dict(public["environment"])
+            if kind == "build":
+                self.use_jobserver()
             if self.recording:
                 import record
                 record.run_commands(self, *self.recording)
             else:
                 for command in spec["commands"]:
-                    self.run(command, public["environment"], spec["directory"])
+                    self.run(command, spec["environment"], spec["directory"])
             self.stage.resolved = {"": ""}
             result = "%s/%s" % (self.stage.root, self.stage.directory(spec["install-root"]))
         elif kind == "import":
@@ -490,11 +553,12 @@ def main():
     os.umask(0o022)
     for directory in [output] + (recording[1:] if recording else []):
         os.makedirs(directory, exist_ok=True)
-    Build(
-        spec, os.path.abspath(sources), os.path.abspath(project), os.path.abspath(rootfs), os.path.abspath(output),
-        {name: Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)},
-        recording,
-    ).execute()
+    with limited_output():
+        Build(
+            spec, os.path.abspath(sources), os.path.abspath(project), os.path.abspath(rootfs), os.path.abspath(output),
+            {name: Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)},
+            recording,
+        ).execute()
 
 
 if __name__ == "__main__":

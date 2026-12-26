@@ -53,6 +53,15 @@ Commands of this project write more than those of most others. The
 `bonanza_worker` of the demo deployment allows for 1 GB and 100 000 files.
 `bootstrap/build/gcc-stage1.bst` writes 6.6 GB, in 170 000 files.
 
+## Parallelism
+
+If workers provide a jobserver (Bonanza's `jobserver_slots` option), the
+commands of elements use it. An element can then use all processors of a worker,
+without overloading the worker if there are others. It needs elements to have
+make 4.4 and Ninja 1.13 or later, which is not the case for ones that use the
+binary seed. Those and elements on workers without a jobserver run the number of
+jobs in `elements.json`, which `resolve.py` picks.
+
 ## Updating
 
 In a checkout of freedesktop-sdk, using a Python that has BuildStream and the
