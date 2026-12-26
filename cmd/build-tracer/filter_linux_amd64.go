@@ -16,20 +16,29 @@ import (
 
 const (
 	// filterArgv0 is what this program gets invoked as to install the
-	// filter, followed by whether to select reads, the path of the program
+	// filter, followed by how to select reads, the path of the program
 	// to run, and its arguments.
 	filterArgv0 = "build-tracer-filter"
 
 	ptraceOTraceSeccomp = 0x80
 	ptraceEventSeccomp  = 7
 
-	prSetSeccomp      = 22
-	prSetNoNewPrivs   = 38
-	seccompModeFilter = 2
+	prSetNoNewPrivs = 38
 
-	seccompRetTrace = 0x7ff00000
-	seccompRetAllow = 0x7fff0000
-	auditArchX86_64 = 0xc000003e
+	seccompRetNotify = 0x7fc00000
+	seccompRetTrace  = 0x7ff00000
+	seccompRetAllow  = 0x7fff0000
+	auditArchX86_64  = 0xc000003e
+)
+
+// How to select files that get opened for reading.
+const (
+	readsIgnored = "ignore"
+	// readsStop has these system calls stop, like execve().
+	readsStop = "stop"
+	// readsNotify sends notifications of them instead, if the kernel is able
+	// to. File descriptor 3 is a socket for passing where to receive these.
+	readsNotify = "notify"
 )
 
 // Do this prior to main(), which is not guaranteed to run on the main thread.
@@ -40,7 +49,7 @@ func init() {
 		return
 	}
 	runtime.LockOSThread()
-	err := installFilter(os.Args[1] == "true")
+	err := installFilter(os.Args[1])
 	if err == nil {
 		err = syscall.Exec(os.Args[2], os.Args[3:], os.Environ())
 	}
@@ -48,7 +57,31 @@ func init() {
 	os.Exit(127)
 }
 
-func installFilter(captureReads bool) error {
+func installFilter(reads string) error {
+	const socket = 3
+	if reads == readsNotify {
+		// Not being interrupted by signals has been supported for less
+		// time than anything else that is needed.
+		listener, errno := loadFilter(seccompRetNotify, seccompFilterFlagNewListener|seccompFilterFlagWaitKillable)
+		if errno == 0 {
+			return sendListener(socket, listener)
+		}
+		syscall.Close(socket)
+		reads = readsStop
+	}
+	action := uint32(seccompRetAllow)
+	if reads == readsStop {
+		action = seccompRetTrace
+	}
+	if _, errno := loadFilter(action, 0); errno != 0 {
+		return fmt.Errorf("seccomp: %w", errno)
+	}
+	return nil
+}
+
+// loadFilter installs a filter that performs an action when files are opened
+// for reading. It returns the result of seccomp(2).
+func loadFilter(open uint32, flags uintptr) (int, syscall.Errno) {
 	load := func(offset uint32) syscall.SockFilter {
 		return syscall.SockFilter{Code: syscall.BPF_LD | syscall.BPF_W | syscall.BPF_ABS, K: offset}
 	}
@@ -58,35 +91,33 @@ func installFilter(captureReads bool) error {
 	unlessEqual := func(value uint32, skip uint8) syscall.SockFilter {
 		return syscall.SockFilter{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jf: skip, K: value}
 	}
+	const accessMode = syscall.O_RDONLY | syscall.O_WRONLY | syscall.O_RDWR
 	// Offsets are those of struct seccomp_data.
 	program := []syscall.SockFilter{
 		load(4), // arch
-		unlessEqual(auditArchX86_64, 5),
+		unlessEqual(auditArchX86_64, 8),
 		load(0), // nr
 		unlessEqual(syscall.SYS_EXECVE, 1),
 		ret(seccompRetTrace),
-		unlessEqual(syscall.SYS_OPENAT, 1),
-		ret(seccompRetTrace),
+		unlessEqual(syscall.SYS_OPENAT, 4),
+		load(32), // args[2]
+		{Code: syscall.BPF_ALU | syscall.BPF_AND | syscall.BPF_K, K: accessMode},
+		unlessEqual(syscall.O_RDONLY, 1),
+		ret(open),
 		ret(seccompRetAllow),
 	}
-	if !captureReads {
-		program[6] = ret(seccompRetAllow)
-	}
 	header := syscall.SockFprog{Len: uint16(len(program)), Filter: &program[0]}
-	install := func() syscall.Errno {
-		_, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prSetSeccomp, seccompModeFilter, uintptr(unsafe.Pointer(&header)))
-		return errno
+	install := func() (int, syscall.Errno) {
+		result, _, errno := syscall.RawSyscall(sysSeccomp, seccompSetModeFilter, flags, uintptr(unsafe.Pointer(&header)))
+		return int(result), errno
 	}
-	errno := install()
+	result, errno := install()
 	if errno == syscall.EACCES {
 		// Users without privileges have to give up on obtaining them.
 		if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); e != 0 {
-			return fmt.Errorf("PR_SET_NO_NEW_PRIVS: %w", e)
+			return 0, e
 		}
-		errno = install()
+		result, errno = install()
 	}
-	if errno != 0 {
-		return fmt.Errorf("PR_SET_SECCOMP: %w", errno)
-	}
-	return nil
+	return result, errno
 }

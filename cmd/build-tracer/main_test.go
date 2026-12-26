@@ -394,3 +394,75 @@ func TestBuildTracer_OutReads(t *testing.T) {
 		t.Error("sources that already existed should not get copied")
 	}
 }
+
+// TestBuildTracer_ReadsWithoutNotifications checks that it makes no difference
+// whether the kernel is able to send notifications of files that get opened.
+func TestBuildTracer_ReadsWithoutNotifications(t *testing.T) {
+	if !nativeBackendCompiledIn() {
+		t.Skip("requires the native backend")
+	}
+	bin := filepath.Join(t.TempDir(), "build-tracer")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = mustDir(t)
+	if err := build.Run(); err != nil {
+		t.Fatalf("go build: %v", err)
+	}
+	source, system := t.TempDir(), t.TempDir()
+	for _, p := range []string{source + "/a.h", source + "/b.h", system + "/c.h", system + "/unused.h", system + "/written.h"} {
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"/link.h": system + "/c.h", "/dangling.h": system + "/missing.h"} {
+		if err := os.Symlink(target, source+link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `
+mkdir sub
+for i in 1 2 3 4 5 6 7 8; do
+  (cd sub; for j in 1 2 3 4 5 6 7 8 9; do cat ../a.h ../missing$j.h $SYSTEM/missing$j.h; done; echo $i > new$i.c; cat new$i.c) &
+done
+wait
+cat b.h link.h dangling.h a.h/file $SYSTEM/c.h $SYSTEM
+echo >> $SYSTEM/written.h
+exit 3
+`
+	record := func(environment ...string) (string, []string) {
+		if err := os.RemoveAll(source + "/sub"); err != nil {
+			t.Fatal(err)
+		}
+		trace, reads, generated := filepath.Join(t.TempDir(), "trace"), filepath.Join(t.TempDir(), "reads"), t.TempDir()
+		cmd := exec.Command(bin, "--out", trace, "--out-reads", reads, "--out-generated", generated, "--source-root", source, "--", "/bin/sh", "-c", script)
+		cmd.Dir = source
+		cmd.Env = append(append(os.Environ(), "SYSTEM="+system), environment...)
+		if out, err := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 3 {
+			t.Fatalf("%v: %s", err, out)
+		}
+		copies, err := filepath.Glob(generated + "/sub/new*.c")
+		if err != nil || len(copies) != 8 {
+			t.Errorf("generated sources: %q, %v", copies, err)
+		}
+		body, err := os.ReadFile(reads)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Processes run at the same time.
+		return string(body), slices.Sorted(strings.Lines(string(lines)))
+	}
+	reads, trace := record()
+	stopReads, stopTrace := record("BUILD_TRACER_STOP_READS=1")
+	if reads != stopReads {
+		t.Errorf("reads differ: %s\n%s", reads, stopReads)
+	}
+	if !slices.Equal(trace, stopTrace) {
+		t.Errorf("traces differ: %s\n%s", trace, stopTrace)
+	}
+	if !strings.Contains(reads, "/c.h") || strings.Contains(reads, "missing") || strings.Contains(reads, "written") {
+		t.Errorf("unexpected reads: %s", reads)
+	}
+}

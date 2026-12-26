@@ -70,6 +70,9 @@ type nativeOptions struct {
 	sourceRoot   string
 	outReads     string
 	outGenerated string
+	// stopReads disables the use of notifications, which is what happens
+	// if the kernel doesn't support them.
+	stopReads bool
 }
 
 func main() {
@@ -118,7 +121,7 @@ func main() {
 		}
 		exitCode = runStrace(rawPath, args, *sourceRoot != "")
 	} else {
-		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated})
+		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated, stopReads: os.Getenv("BUILD_TRACER_STOP_READS") != ""})
 	}
 
 	// Canonicalize even on non-zero exit — partial traces from

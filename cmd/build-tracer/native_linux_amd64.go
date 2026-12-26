@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -52,6 +53,9 @@ func nativeBackendAvailable() bool { return true }
 // emit (or skip) based on the return value. Only successful
 // reads (rax >= 0) emit; failed-open events are noise.
 type pidState struct {
+	// attached is false until the SIGSTOP that new tracees start with. That
+	// is only there for the tracer: delivering it would stop the process.
+	attached     bool
 	atEnter      bool
 	execPath     string
 	execArgv     []string
@@ -66,7 +70,9 @@ type pidState struct {
 // there are thousands in large projects.
 type readRecorder struct {
 	prefix string
-	seen   map[string]struct{}
+	// Protects seen.
+	lock sync.Mutex
+	seen map[string]struct{}
 	// everything is set to also record reads of other files, which don't
 	// become part of the trace.
 	everything bool
@@ -83,9 +89,25 @@ var sourceExtensions = map[string]bool{
 	".def": true, ".h": true, ".hh": true, ".hpp": true, ".inc": true, ".s": true,
 }
 
-// opened gets called for all files that wants() selects.
-func (r *readRecorder) opened(path string) error {
+// record gets called for files that wants() selects, if opening them succeeds.
+func (r *readRecorder) record(w io.Writer, pid int, path string, flags uint64, fd int64) {
+	r.lock.Lock()
+	_, seen := r.seen[path]
 	r.seen[path] = struct{}{}
+	r.lock.Unlock()
+	if seen {
+		return
+	}
+	if err := r.opened(path); err != nil {
+		fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
+	}
+	if r.inSource(path) {
+		emitOpenat(w, pid, path, flags, fd)
+	}
+}
+
+// opened gets called once for each file.
+func (r *readRecorder) opened(path string) error {
 	// Those of configure scripts are not of interest.
 	if r.generated == "" || !r.inSource(path) || !filepath.IsAbs(path) || !sourceExtensions[filepath.Ext(path)] || strings.HasPrefix(filepath.Base(path), "conftest") {
 		return nil
@@ -111,6 +133,8 @@ func (r *readRecorder) inSource(path string) bool {
 
 // write stores the paths of all files that are outside of the source root.
 func (r *readRecorder) write(path string) error {
+	r.lock.Lock()
+	defer r.lock.Unlock()
 	paths := map[string]struct{}{}
 	for p := range r.seen {
 		if filepath.IsAbs(p) && !r.inSource(p) {
@@ -135,8 +159,22 @@ func (r *readRecorder) wants(path string, flags uint64) bool {
 	if !r.everything && !r.inSource(path) {
 		return false
 	}
+	r.lock.Lock()
+	defer r.lock.Unlock()
 	_, seen := r.seen[path]
 	return !seen
+}
+
+// lockedWriter allows multiple threads to write to a file.
+type lockedWriter struct {
+	lock sync.Mutex
+	w    io.Writer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	return w.w.Write(p)
 }
 
 // resume lets a tracee run up to its next stop: the exit of the system
@@ -149,8 +187,9 @@ func (st *pidState) resume(pid, signal int) error {
 }
 
 // startTraced runs a command, which gets to a stop for each system call of
-// interest from then on.
-func startTraced(args []string, traceReads bool) (int, error) {
+// interest from then on. The socket is for passing on where to receive
+// notifications of reads, and is only used by readsNotify.
+func startTraced(args []string, reads string, socket *os.File) (int, error) {
 	program, err := exec.LookPath(args[0])
 	if err != nil {
 		return 0, err
@@ -158,10 +197,13 @@ func startTraced(args []string, traceReads bool) (int, error) {
 	// Run the command by way of this program, which installs a
 	// filter to only have the system calls of interest stop.
 	cmd := exec.Command("/proc/self/exe")
-	cmd.Args = append([]string{filterArgv0, strconv.FormatBool(traceReads), program}, args...)
+	cmd.Args = append([]string{filterArgv0, reads, program}, args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	if reads == readsNotify {
+		cmd.ExtraFiles = []*os.File{socket}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Ptrace: true}
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start child: %w", err)
@@ -204,14 +246,30 @@ func runNative(out string, args []string, options nativeOptions) int {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	traceFile, err := os.Create(out)
+	file, err := os.Create(out)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build-tracer: open trace: %v\n", err)
 		return 1
 	}
-	defer traceFile.Close()
+	defer file.Close()
+	traceFile := &lockedWriter{w: file}
 
-	rootPid, err := startTraced(args, sourceRoot != "" || outReads != "")
+	readMode := readsIgnored
+	var receiver int
+	var sender *os.File
+	if sourceRoot != "" || outReads != "" {
+		readMode = readsStop
+		if !options.stopReads {
+			readMode = readsNotify
+			sockets, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "build-tracer: socketpair: %v\n", err)
+				return 1
+			}
+			receiver, sender = sockets[0], os.NewFile(uintptr(sockets[1]), "socket")
+		}
+	}
+	rootPid, err := startTraced(args, readMode, sender)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
 		return 1
@@ -222,7 +280,7 @@ func runNative(out string, args []string, options nativeOptions) int {
 	// emit them on exit (when we know the return value). New
 	// children added on PTRACE_EVENT_FORK / VFORK / CLONE.
 	states := map[int]*pidState{
-		rootPid: {atEnter: true},
+		rootPid: {attached: true, atEnter: true},
 	}
 
 	var reads *readRecorder
@@ -236,6 +294,10 @@ func runNative(out string, args []string, options nativeOptions) int {
 		}
 		if sourceRoot != "" {
 			reads.prefix = filepath.Clean(sourceRoot) + "/"
+		}
+		if readMode == readsNotify {
+			sender.Close()
+			go handleNotifications(receiver, traceFile, reads)
 		}
 	}
 
@@ -347,6 +409,8 @@ func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.W
 			st.atEnter = true
 			handleSyscallStop(pid, st, w, reads)
 		}
+	case stopSig == syscall.SIGSTOP && !st.attached:
+		st.attached = true
 	default:
 		// Real signal — pass it on.
 		return st, int(stopSig)
@@ -427,12 +491,7 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder) 
 		// from rax). int64 cast surfaces the sign.
 		ret := int64(regs.Rax)
 		if ret >= 0 {
-			if err := reads.opened(st.openPath); err != nil {
-				fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
-			}
-			if reads.inSource(st.openPath) {
-				emitOpenat(w, pid, st.openPath, st.openFlags, ret)
-			}
+			reads.record(w, pid, st.openPath, st.openFlags, ret)
 		}
 		st.openPath = ""
 		st.openFlags = 0
