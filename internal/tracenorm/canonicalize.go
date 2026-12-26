@@ -5,9 +5,10 @@
 //
 //   - Canonicalize: rewrite a raw strace-format trace into the form
 //     downstream consumers (convert-element-trace, the action
-//     cache) hash. Strips pids, replaces gcc-driver mkstemps random
-//     suffixes with stable counters, applies caller-supplied
-//     prefix substitutions for sandbox mktemp paths.
+//     cache) hash. Strips pids, replaces names that tools choose
+//     at random by stable ones, applies caller-supplied prefix
+//     substitutions for sandbox mktemp paths, and orders commands
+//     that ran in parallel.
 //   - FilterMakeDB: drop the `make -np` lines whose bytes vary
 //     across runs of an otherwise-identical build (mtime
 //     diagnostics, file-count summaries, the print-data-base
@@ -36,6 +37,8 @@ package tracenorm
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,22 +130,26 @@ func CanonicalizeBytesWith(raw []byte, opts Options) []byte {
 	if len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
 		lines = lines[:len(lines)-1]
 	}
+	canonical := make([]string, 0, len(lines))
 	for _, line := range lines {
-		lineOut, keep := c.line(string(line))
-		if !keep {
-			continue
+		if lineOut, keep := c.line(string(line)); keep {
+			canonical = append(canonical, lineOut)
 		}
-		b.WriteString(lineOut)
+	}
+	for _, line := range orderLines(canonical) {
+		b.WriteString(line)
 		b.WriteByte('\n')
 	}
 	return b.Bytes()
 }
 
 type canonicalizer struct {
-	tempPaths   map[string]string
-	tempCounter int
-	prefixSubs  []PrefixSub
-	sourceRoot  string // absolute, with trailing slash stripped
+	// randomNames has what replaces the names that got chosen at random.
+	randomNames map[string]string
+	// origins counts how many names have the same origin.
+	origins    map[string]int
+	prefixSubs []PrefixSub
+	sourceRoot string // absolute, with trailing slash stripped
 }
 
 func newCanonicalizer(opts Options) *canonicalizer {
@@ -164,7 +171,7 @@ func newCanonicalizer(opts Options) *canonicalizer {
 		// filter. filepath.Clean is the safe normalizer.
 		root = filepath.Clean(root)
 	}
-	return &canonicalizer{tempPaths: map[string]string{}, prefixSubs: subs, sourceRoot: root}
+	return &canonicalizer{randomNames: map[string]string{}, origins: map[string]int{}, prefixSubs: subs, sourceRoot: root}
 }
 
 // pidPrefixRE matches a leading `<pid> ` (decimal pid + one or
@@ -173,9 +180,27 @@ func newCanonicalizer(opts Options) *canonicalizer {
 // numbers don't trip the match.
 var pidPrefixRE = regexp.MustCompile(`^\d+ +`)
 
-// gccTempPathRE matches the gcc-driver mkstemps shape: `/tmp/`
-// + `cc` + 6+ alphanumerics + `.` + short alphabetic extension.
-var gccTempPathRE = regexp.MustCompile(`/tmp/cc[A-Za-z0-9]{6,}\.[a-zA-Z]+`)
+// randomNameRE matches names that tools choose at random, or that contain the
+// id of a process. The second group is the random part.
+var randomNameRE = regexp.MustCompile(strings.Join([]string{
+	// mkstemps() of GCC's driver.
+	`(/tmp/cc)([A-Za-z0-9]{6,})(\.[a-zA-Z]+)`,
+	// Autoconf: its own programs, config.guess, checks for symlinks, and config.status.
+	`(/tmp/cg)([A-Za-z0-9]{6,})()`,
+	`(/tmp/(?:am4t|ah|ar|au)|/am4t|/ah)(\w{6})(\b)`,
+	`(\bconf)([0-9]+)(\.(?:dir|exe|file)\b|subs\.|\*|")`,
+	`(/conf)([A-Za-z0-9]{6})(/(?:conf[a-z]*\.h|defines\.awk|out|stdin|subs1?\.awk)\b)`,
+	`(\["rm", "-fr", "\./conf)([A-Za-z0-9]{6})("\])`,
+	`(/conf)([A-Za-z0-9]{6})(", [A-Z_|]*\|O_DIRECTORY\b)`,
+	// Gettext's autopoint.
+	`(\btmpwrk)([0-9]+)(\b)`,
+	// CMake: checks of the compiler, and files that it replaces atomically.
+	`(\bTryCompile-)([A-Za-z0-9]{6})(\b)`,
+	`(\bcmTC_)([0-9a-f]{5})(\b|_)`,
+	`(\.tmp)([0-9a-f]{5})(\b)`,
+	// The stripper of freedesktop-sdk.
+	`(/tmp/tmpfile)([A-Za-z0-9]{6})(\b)`,
+}, "|"))
 
 // openatLineRE matches strace-format openat lines. Capture
 // groups:
@@ -214,10 +239,10 @@ var openatLineRE = regexp.MustCompile(`^(openat\((?:AT_FDCWD|-?\d+), ")((?:[^"\\
 
 func (c *canonicalizer) line(s string) (string, bool) {
 	s = pidPrefixRE.ReplaceAllString(s, "")
+	s = c.replaceRandomNames(s)
 	if strings.HasPrefix(s, "openat(") {
 		return c.openatLine(s)
 	}
-	s = gccTempPathRE.ReplaceAllStringFunc(s, c.replaceTemp)
 	for _, sub := range c.prefixSubs {
 		s = strings.ReplaceAll(s, sub.From, sub.To)
 	}
@@ -368,13 +393,48 @@ func quoteStrace(s string) string {
 	return b.String()
 }
 
-func (c *canonicalizer) replaceTemp(match string) string {
-	if existing, ok := c.tempPaths[match]; ok {
-		return existing
+// replaceRandomNames replaces the random part of names by a hash of the line
+// that first mentions them. As opposed to numbering them, this doesn't depend
+// on what else the build runs in parallel.
+func (c *canonicalizer) replaceRandomNames(s string) string {
+	matches := randomNameRE.FindAllStringSubmatchIndex(s, -1)
+	if matches == nil {
+		return s
 	}
-	c.tempCounter++
-	ext := filepath.Ext(match)
-	canonical := "/tmp/cc" + strconv.Itoa(c.tempCounter) + ext
-	c.tempPaths[match] = canonical
-	return canonical
+	type name struct{ start, end int }
+	var names []name
+	for _, m := range matches {
+		for group := 2; group < len(m); group += 6 {
+			if m[group] >= 0 {
+				names = append(names, name{m[group+2], m[group+3]})
+			}
+		}
+	}
+	replace := func(replacement func(random string) string) string {
+		var b strings.Builder
+		last := 0
+		for _, n := range names {
+			b.WriteString(s[last:n.start])
+			b.WriteString(replacement(s[n.start:n.end]))
+			last = n.end
+		}
+		b.WriteString(s[last:])
+		return b.String()
+	}
+	origin := replace(func(random string) string {
+		if known, ok := c.randomNames[random]; ok {
+			return known
+		}
+		return "@"
+	})
+	return replace(func(random string) string {
+		known, ok := c.randomNames[random]
+		if !ok {
+			c.origins[origin]++
+			hash := sha256.Sum256(fmt.Appendf(nil, "%d %s", c.origins[origin], origin))
+			known = "@" + hex.EncodeToString(hash[:6])
+			c.randomNames[random] = known
+		}
+		return known
+	})
 }

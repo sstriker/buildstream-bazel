@@ -38,8 +38,8 @@ func TestCanonicalize_OpenatFilteredAndStabilized(t *testing.T) {
 `
 	got := string(CanonicalizeBytesWith([]byte(in), Options{SourceRoot: "/work"}))
 	want := `execve("/usr/bin/cc", ["cc", "-c", "x.c"], 0x0) = 0
-openat(AT_FDCWD, "src/x.c", O_RDONLY|O_CLOEXEC) = ?
 openat(AT_FDCWD, "include/foo.h", O_RDONLY|O_CLOEXEC) = ?
+openat(AT_FDCWD, "src/x.c", O_RDONLY|O_CLOEXEC) = ?
 `
 	if got != want {
 		t.Errorf("openat oracle pass\nwant:\n%s\ngot:\n%s", want, got)

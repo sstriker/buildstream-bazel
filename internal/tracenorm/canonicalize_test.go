@@ -3,6 +3,7 @@ package tracenorm
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -31,15 +32,10 @@ func TestCanonicalize_StableTempPaths(t *testing.T) {
 3  execve("/usr/bin/ld", ["ld", "-o", "app", "/tmp/ccDEF456.o", "-plugin-opt=-fresolution=/tmp/ccGHI789.res"], 0x0) = 0
 `
 	got := canonicalizeString(t, in, nil)
-	for _, want := range []string{
-		`"-o", "/tmp/cc1.s"`,
-		`"-o", "/tmp/cc2.o", "/tmp/cc1.s"`,
-		`"-o", "app", "/tmp/cc2.o"`,
-		`"-plugin-opt=-fresolution=/tmp/cc3.res"`,
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q\n--got--\n%s", want, got)
-		}
+	names := regexp.MustCompile(`"-o", "(/tmp/cc@[0-9a-f]+\.s)"[^\n]*\n[^\n]*"-o", "(/tmp/cc@[0-9a-f]+\.o)", "(/tmp/cc@[0-9a-f]+\.s)"[^\n]*\n` +
+		`[^\n]*"-o", "app", "(/tmp/cc@[0-9a-f]+\.o)", "-plugin-opt=-fresolution=/tmp/cc@[0-9a-f]+\.res"`).FindStringSubmatch(got)
+	if names == nil || names[1] != names[3] || names[2] != names[4] {
+		t.Errorf("names don't refer to the same files\n%s", got)
 	}
 	for _, banned := range []string{"ccABC123", "ccDEF456", "ccGHI789"} {
 		if strings.Contains(got, banned) {
