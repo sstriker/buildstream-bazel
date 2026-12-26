@@ -24,6 +24,35 @@ def repository_name(element):
         name = name.replace(character, "_")
     return "bst_" + name
 
+SCRIPTS = "conversion_scripts"
+
+def _scripts_repo_impl(rctx):
+    for file in rctx.attr.files:
+        path = rctx.path(file)
+        rctx.file(path.basename, rctx.read(path))
+    rctx.file("BUILD.bazel", "")
+
+scripts_repo = repository_rule(
+    implementation = _scripts_repo_impl,
+    doc = """Copies of the scripts that convert elements.
+
+Repository rules that run commands depend on all files of the repositories that
+they use. Without this, changing any file of these modules would convert all
+elements again.""",
+    attrs = {
+        "files": attr.label_list(default = [
+            "//:adjust.py",
+            "//:compact.py",
+            "//:convert_element.py",
+            "//:enter.py",
+            "@bonanza_freedesktop_sdk//:build_element.py",
+            "@bonanza_freedesktop_sdk//:cargo_vendor.py",
+            "@bonanza_freedesktop_sdk//:go_vendor.py",
+            "@bonanza_freedesktop_sdk//:namespaces.py",
+        ]),
+    },
+)
+
 def _directory(rctx, label):
     # The repository of the label gets evaluated at this point.
     return str(rctx.path(label).dirname)
@@ -43,6 +72,7 @@ def _bst_element_impl(rctx):
         return _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, repository_name(name))))
 
     built = _directory(rctx, rctx.attr.built)
+    scripts = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, SCRIPTS)))
     recording = built + "/recording" if element["type"] == "build" else ""
     dependencies, system_libraries = {}, []
     if recording:
@@ -77,14 +107,14 @@ def _bst_element_impl(rctx):
     rctx.file("options.json", json.encode(options))
     run_in_rootfs(
         rctx,
-        ["python3", rctx.path(rctx.attr._convert), "options.json", rctx.path(rctx.attr._build_element)],
+        ["python3", scripts + "/convert_element.py", "options.json", scripts + "/build_element.py"],
         binds = [
             path
-            for path in [options["artifact"], options["project"], options["sources"], recording] +
+            for path in [scripts, options["artifact"], options["project"], options["sources"], recording] +
                         parents + [d["path"] for d in dependencies.values()]
             if path
         ],
-        namespaces = True,
+        scripts = scripts,
     )
     rctx.delete("options.json")
 
@@ -97,7 +127,5 @@ bst_element = repository_rule(
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
-        "_build_element": attr.label(default = "@bonanza_freedesktop_sdk//:build_element.py"),
-        "_convert": attr.label(default = "//:convert_element.py"),
     },
 )

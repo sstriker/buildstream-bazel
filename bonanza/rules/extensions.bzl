@@ -2,7 +2,7 @@
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "built_name", "has_downloads", "lock_elements", "refers_to_project", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "stage_of")
-load(":bst_element.bzl", "bst_element", "repository_name")
+load(":bst_element.bzl", "SCRIPTS", "bst_element", "repository_name", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
@@ -109,6 +109,7 @@ def _elements_impl(module_ctx):
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
+    scripts_repo(name = SCRIPTS)
     for name, element in elements.items():
         attributes = {}
         if element["type"] == "build":
