@@ -1,6 +1,6 @@
 """Module extension that declares @freedesktop_sdk, and repositories for its elements and their sources."""
 
-load(":repositories.bzl", "built_element", "built_name", "driver_files", "element_sources", "elements_repo", "has_downloads", "lock_elements", "project_repo", "selected_files", "sources_name")
+load(":repositories.bzl", "artifact", "artifact_name", "built_element", "built_name", "driver_files", "element_sources", "elements_repo", "has_downloads", "lock_elements", "project_repo", "selected_files", "sources_name")
 
 def _freedesktop_sdk_impl(mctx):
     lock = json.decode(mctx.read(Label("//:elements.json")))
@@ -9,6 +9,7 @@ def _freedesktop_sdk_impl(mctx):
         if has_downloads(element):
             element_sources(name = sources_name(name), sources = json.encode(element["sources"]))
         built_element(name = built_name(name), element = json.encode(element), element_name = name)
+        artifact(name = artifact_name(name), built = "@{}//:BUILD.bazel".format(built_name(name)))
     for name, files in driver_files().items():
         selected_files(name = name, files = files)
 

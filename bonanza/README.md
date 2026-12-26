@@ -94,8 +94,10 @@ which each element goes through these steps:
 1. The repository `built_<element>` of `freedesktop_sdk` builds the element with its
    own commands, in the sandbox that BuildStream would use. `build-tracer` records
    what gets executed and read, and `record.py` stores that together with the
-   files that got generated. The elements in the sandbox are repositories of the
-   same kind.
+   files that got generated. The elements in the sandbox are provided by the
+   repositories `artifact_<element>`, which only refer to the files that these
+   install. Recordings can differ if an element gets built again, even if what it
+   installs is identical. That doesn't affect others this way.
 2. The repository `bst_<element>` reads that recording. It tells which files of
    which other elements were used, so only the repositories of those get
    requested. As it is not the one that builds the element, changes to the
@@ -173,6 +175,9 @@ Missing features and bugs:
 | A worker runs a single command of a repository rule at a time, no matter how many processors it has | Bonanza branch, see below. Deployed |
 | If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Bonanza branch. Deployed |
 | Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Bonanza branch. Deployed. Could be reproduced by canceling commands: the runner may still be starting one when the next one uses the same directory |
+| Storage loses track of objects although it has space for them, which repeats the actions that created them. Of the 16 places at which it looks for an entry of its index, all may be taken if just 23% of the index is used, as these are not spread well | `maximumGetAttempts: 64` prevents this in a simulation. Deployed. Bonanza's hash function could be improved |
+| Commands that exceed their timeout may leave processes behind on the worker | Open |
+| There is no way to list the failures of a build with `--keep_going` before it ends | Open |
 | `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
@@ -195,6 +200,18 @@ repository rules that wait for 4 seconds took 8 seconds instead of 34. On the
 cluster, 32 of them ran at the same time, for which it added a worker. Letting
 the name of the directory depend on the repository is not an option, as
 repositories may contain absolute paths of others.
+
+What takes most of the remaining time:
+
+- **Compilers get built one after another.** Everything else waits for the stages
+  of GCC and glibc, which took more than two hours, using one or two commands at
+  a time. More workers don't help here.
+- **Recording what a build reads.** Tracing used to stop a process for every file
+  that it opened or looked for, which made builds with many include directories
+  up to 90 times slower. `build-tracer` now receives notifications for these.
+- **Builds that get repeated, even if just one element has to be.** Nothing after
+  it needs to be built again if it installs the same files, provided that the
+  repositories of others don't depend on anything else, such as logs.
 
 What takes time, measured with 13,455 actions on a cluster of a single machine
 with 4 processors:

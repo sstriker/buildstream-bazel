@@ -57,8 +57,12 @@ def sources_name(element):
     return "src_" + _key(element)
 
 def built_name(element):
-    """Returns the name of the repository with the artifact of an element."""
+    """Returns the name of the repository with the artifact and recording of an element."""
     return "built_" + _key(element)
+
+def artifact_name(element):
+    """Returns the name of the repository with only the artifact of an element."""
+    return "artifact_" + _key(element)
 
 def lock_elements(lock):
     """Returns the elements in elements.json, by name, including what they have in common."""
@@ -113,6 +117,27 @@ def driver_files():
         "tracer": ["@converter_tools//:bin/build-tracer"],
     } | {"driver_" + module: ["//:{}.py".format(module)] for module in _MODULES.values()}
 
+def _artifact_impl(rctx):
+    rctx.symlink(rctx.path(rctx.attr.built).dirname.get_child("artifact"), "artifact")
+    rctx.file("BUILD.bazel", _build_file(["artifact"]))
+
+artifact = repository_rule(
+    implementation = _artifact_impl,
+    doc = """Refers to the artifact of an element.
+
+Commands of repository rules depend on all files of the repositories that they
+use. An element that uses this one through this repository doesn't depend on its
+recording, so it isn't built again if just that changes. The files don't get
+copied, as Bonanza only loads the directory that the symlink refers to.""",
+    attrs = {"built": attr.label(mandatory = True, doc = "BUILD file of the built_element().")},
+)
+
+def artifact_path(rctx, build_file):
+    """Returns the path of an artifact, given the BUILD file of its artifact()."""
+
+    # Commands may run in a sandbox that doesn't have what the symlink refers to.
+    return str(rctx.path(build_file).dirname.get_child("artifact").realpath)
+
 def _built_element_impl(rctx):
     element = json.decode(rctx.attr.element)
 
@@ -146,7 +171,7 @@ def _built_element_impl(rctx):
             str(rootfs.dirname),
             here + "/artifact",
         ] + [
-            "{}={}/artifact".format(name, directory(built_name(name)))
+            "{}={}".format(name, artifact_path(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, artifact_name(name)))))
             for _, names in element["layout"]
             for name in names
         ],

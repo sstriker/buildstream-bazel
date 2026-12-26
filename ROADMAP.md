@@ -35,8 +35,8 @@ transition cleanly.
 - **Bonanza: convert the elements of freedesktop-sdk, in one build graph.**
   [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
   how `@converted_sdk` does so. What is left:
-  - Go through all elements, and count what converts and builds. So far this
-    only happened for those that a single machine can build.
+  - Go through all elements, and count what converts and builds. A build of all
+    of them on a cluster ran for hours, but got stopped before it reported this.
   - Convert shared libraries as such, with their version scripts.
   - Record elements without repeating their builds for each change to their
     sources, for example by only doing so if files get added or removed.

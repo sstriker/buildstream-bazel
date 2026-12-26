@@ -1,6 +1,6 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "built_name", "has_downloads", "lock_elements", "refers_to_project", "sources_name", "target_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "stage_of")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "repository_name", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
@@ -136,7 +136,7 @@ def _elements_impl(module_ctx):
         sdk_toolchain(
             name = "sdk_toolchain_" + stage,
             elements = {
-                name: "{}{}//:BUILD.bazel".format(base, built_name(name))
+                name: "{}{}//:BUILD.bazel".format(base, artifact_name(name))
                 for _, names in layout
                 for name in names
             },

@@ -1,6 +1,7 @@
 """A repository with a compiler of freedesktop-sdk, for use without a sandbox."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS")
 
 _BUILD = """\
@@ -51,7 +52,7 @@ def _sdk_toolchain_impl(rctx):
     # artifacts there would prevent creating hard links to files.
     result = rctx.execute(
         python.command + [rctx.path(rctx.attr.script), "layout.json", "toolchain"] + [
-            "{}={}/artifact".format(name, rctx.path(build_file).dirname)
+            "{}={}".format(name, artifact_path(rctx, build_file))
             for name, build_file in rctx.attr.elements.items()
         ],
         environment = python.environment,
@@ -73,7 +74,7 @@ sdk_toolchain = repository_rule(
     attrs = {
         "elements": attr.string_keyed_label_dict(
             mandatory = True,
-            doc = "Names of the elements that the compiler consists of, and BUILD files of their built_element().",
+            doc = "Names of the elements that the compiler consists of, and BUILD files of their artifact().",
         ),
         "layout": attr.string(mandatory = True, doc = "Where to stage these."),
         "script": attr.label(mandatory = True, doc = "The path of toolchain.py."),

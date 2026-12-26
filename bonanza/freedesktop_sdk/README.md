@@ -31,6 +31,9 @@ files, using the `elements.json` of this directory.
    commands, and collect the result. The commands of elements that build
    something get recorded, as `record.py` describes. `@freedesktop_sdk` only
    refers to these repositories.
+4. Elements use each other through the repositories of `artifact()`. These have a
+   symlink to the files that an element installs, so that elements don't depend
+   on recordings.
 
 Elements are not targets, because the rules that convert them need the recording
 to know what targets there are. Like Bazel, Bonanza evaluates repositories

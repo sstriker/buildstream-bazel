@@ -26,6 +26,12 @@ MAXIMUM_SIZE = 16 << 20
 CODE = re.compile(r".*\.([chS]|cc|cpp|cxx|hh|hpp|hxx|inc|inl|ipp|tcc|def|tbl|s)")
 
 
+# These differ every time: logs with times or names of temporary files, and what
+# checks of CMake and Autoconf leave behind in directories with random names.
+VOLATILE = re.compile(r"(.*/)?(config\.log|\.ninja_deps|\.ninja_log|CMakeConfigureLog\.yaml|CMakeScratch/.*)")
+TEMPORARY = re.compile(r"(.*/)?conf[A-Za-z0-9]{6}/(conf[a-z]*\.h|defines\.awk|out|stdin|subs1?\.awk)")
+
+
 def snapshot(root):
     """Maps the paths of all files to what identifies their contents.
 
@@ -117,13 +123,13 @@ def run_commands(build, tracer, output):
     after = snapshot(root)
     generated = build.tmp + "/generated"
     for path in snapshot(generated):
-        if path not in after:
+        if path not in after and not VOLATILE.fullmatch(path) and not TEMPORARY.fullmatch(path):
             copy = "%s/files/%s" % (output, path)
             os.makedirs(os.path.dirname(copy), exist_ok=True)
             shutil.copyfile("%s/%s" % (generated, path), copy)
     compiled, links = [], {}
     for path, (kind, content) in sorted(after.items()):
-        if before.get(path) == (kind, content):
+        if before.get(path) == (kind, content) or VOLATILE.fullmatch(path):
             continue
         full = "%s/%s" % (root, path)
         if kind == "link":
