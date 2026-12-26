@@ -172,7 +172,7 @@ Missing features and bugs:
 | Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
 | A worker runs a single command of a repository rule at a time, no matter how many processors it has | Open, see below |
 | If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Open |
-| Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Open. Happened once in a build that already had a fix for it |
+| Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Open, despite an earlier fix. Happened in two out of four attempts to convert `components/_private/cmake-stage1.bst`, and nowhere else |
 | `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
