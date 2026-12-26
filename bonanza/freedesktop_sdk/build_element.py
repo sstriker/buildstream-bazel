@@ -329,10 +329,17 @@ class Build:
         log("Staged sources")
 
     def unpack(self, archive, destination, base_dir, exclude=()):
-        """Extracts a tar file, without the directory that everything is in."""
+        """Extracts a tar file, without the directory that everything is in.
+
+        If there is no such directory, base_dir must be None."""
         with open_tar(archive) as tar:
             members = tar.getmembers()
             prefix = ""
+            if base_dir is None:
+                names = [m.name.removeprefix("./") for m in members]
+                top = {name.partition("/")[0] for name in names if "/" in name}
+                files = [n for n in names if "/" not in n and n not in top | {"", "."}]
+                base_dir = "" if files and len(top) != 1 else "*"
             if base_dir:
                 names = sorted({
                     "/".join(m.name.removeprefix("./").split("/")[:base_dir.count("/") + 1])
@@ -359,7 +366,7 @@ class Build:
         self.unpack(path + "/file", destination, source["base_dir"])
 
     def stage_anitya(self, source, path, destination):
-        self.unpack(path + "/file", destination, "*", source.get("exclude", ()))
+        self.unpack(path + "/file", destination, None, source.get("exclude", ()))
 
     def stage_cpan(self, source, path, destination):
         if source["urls"][0].endswith(".zip"):

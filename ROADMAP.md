@@ -46,13 +46,10 @@ transition cleanly.
   elements that freedesktop-sdk's `make build` needs build with
   `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the
   same files as those of BuildStream.
-- **Bonanza: remove the workarounds for freedesktop-sdk.** `COMMAND_CHANGES` in
-  `resolve.py` works around workers that lose the modification times of files,
-  that stop actions after an hour, and whose file system reports a block size
-  of zero, which OSTree divides by. Fix the last one in Buildbarn. The other
-  two have fixes in Bonanza that need to be deployed. `build_element.py` should
-  also handle archives without a top-level directory, instead of `resolve.py`
-  doing so for `plocate`. That rebuilds everything.
+- **Bonanza: remove the last workaround for freedesktop-sdk.** `COMMAND_CHANGES`
+  in `resolve.py` has a change for `flatpak-release-repo.bst`, as the file system
+  of workers reports a block size of zero, which OSTree divides by. Fix that in
+  Buildbarn.
 - **Bonanza rules: the rest of the corpus.** `bonanza/README.md` lists what
   builds. `buildbox` needs its wrapper of `protoc` to use the converted protobuf
   and grpc. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit.

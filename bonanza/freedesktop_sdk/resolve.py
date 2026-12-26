@@ -41,24 +41,11 @@ PARALLEL_JOBS = {
 }
 JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
 
-# Workers don't store modification times. Files that the kernel evicts from its
-# cache get the time that build_element.py gives to sources. If other files are
-# newer, make and Cargo build them again. This makes all files equally old.
-RESET_TIMES = "find /buildstream-build ! -type l -exec touch -d @946684800 {} +\n"
-
 # Changes to commands that fail on Bonanza's workers, as regular expressions.
-# Bonanza doesn't provide the logs of actions that it stops after an hour, so stop
-# those that may take that long before it does.
 COMMAND_CHANGES = {
     # Files of dependencies can't be made writable. This is meant for new ones.
     "components/ca-certificates.bst": [
         (r"(chmod -R u\+w /etc/pki/ca-trust/extracted)$", r"\1 || true"),
-    ],
-    "components/grpc.bst": [
-        (r"^cmake --build ", "timeout 3000 cmake --build "),
-    ],
-    "components/linux.bst": [
-        (r"^make PREFIX=", "timeout 2700 make PREFIX="),
     ],
     # Symlinks that have the same target also have the same inode number, for which
     # File::Find gives up. Installing them copies the files that they refer to.
@@ -67,20 +54,6 @@ COMMAND_CHANGES = {
   [ ! -L "$f" ] || cp --remove-destination "$(readlink -f "$f")" "$f"
 done
 perl Build.PL"""),
-    ],
-    "components/rust.bst": [
-        (r"^python3 x\.py build", "timeout 3000 python3 x.py build"),
-        (r"^(DESTDIR=\S+) python3 x\.py -j1 install",
-         RESET_TIMES + r"\1 timeout 900 python3 x.py -j${MAXJOBS} install"),
-    ],
-    # It generates new configure scripts.
-    "cross-compilers/gcc-i686.bst": [
-        (r"^(if .*\n  mkdir bst_build_dir\n)", RESET_TIMES + r"\1"),
-        (r"^make $", "timeout 2700 make"),
-        (r"^(if .*\n  cd bst_build_dir\nfi\n)(make -j1 )", RESET_TIMES + r"\1timeout 600 \2"),
-    ],
-    "extensions/platform-vaapi-intel/intel-media-driver.bst": [
-        (r"^cmake --build ", "timeout 3000 cmake --build "),
     ],
     # OSTree divides by the block size of the file system that the repository is on,
     # which is zero for the one of Buildbarn's workers. It only looks at the
@@ -160,10 +133,6 @@ def resolve_source(source):
     elif kind in ("anitya", "cpan"):
         fetcher = source.fetcher
         result |= {"urls": urls(source, fetcher.url + (fetcher.suffix or "")), "sha256": fetcher.sha256sum}
-        if "/plocate-" in result["urls"][0]:
-            # TODO: let build_element.py deal with archives that have no directory
-            # that everything is in, the next time that all elements get built.
-            result |= {"kind": "tar", "base_dir": ""}
         if getattr(source, "exclude", None):
             result["exclude"] = list(source.exclude)
     elif kind == "pypi":
