@@ -9,7 +9,7 @@ def _freedesktop_sdk_impl(mctx):
         if has_downloads(element):
             element_sources(name = sources_name(name), sources = json.encode(element["sources"]))
         built_element(name = built_name(name), element = json.encode(element), element_name = name)
-        artifact(name = artifact_name(name), built = "@{}//:BUILD.bazel".format(built_name(name)))
+        artifact(name = artifact_name(name), element_name = name)
     for name, files in driver_files().items():
         selected_files(name = name, files = files)
 

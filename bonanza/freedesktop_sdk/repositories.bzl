@@ -118,7 +118,10 @@ def driver_files():
     } | {"driver_" + module: ["//:{}.py".format(module)] for module in _MODULES.values()}
 
 def _artifact_impl(rctx):
-    rctx.symlink(rctx.path(rctx.attr.built).dirname.get_child("artifact"), "artifact")
+    # Like those that built_element() uses, this repository is not visible.
+    prefix = rctx.name.removesuffix(artifact_name(rctx.attr.element_name))
+    built = Label("@@{}{}//:BUILD.bazel".format(prefix, built_name(rctx.attr.element_name)))
+    rctx.symlink(rctx.path(built).dirname.get_child("artifact"), "artifact")
     rctx.file("BUILD.bazel", _build_file(["artifact"]))
 
 artifact = repository_rule(
@@ -129,7 +132,7 @@ Commands of repository rules depend on all files of the repositories that they
 use. An element that uses this one through this repository doesn't depend on its
 recording, so it isn't built again if just that changes. The files don't get
 copied, as Bonanza only loads the directory that the symlink refers to.""",
-    attrs = {"built": attr.label(mandatory = True, doc = "BUILD file of the built_element().")},
+    attrs = {"element_name": attr.string(mandatory = True, doc = "The name of the element, such as components/libpng.bst.")},
 )
 
 def artifact_path(rctx, build_file):
