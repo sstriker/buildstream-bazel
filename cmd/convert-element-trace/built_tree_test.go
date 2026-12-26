@@ -145,6 +145,21 @@ func TestBuiltTree_IncludedSources(t *testing.T) {
 	expectList(t, "textual headers", targets["internal_headers"].TextualHdrs, "b.c", "names.list")
 }
 
+// Code may be in files with any extension, which include others in turn.
+func TestBuiltTree_IncludedSourcesOfIncludedSources(t *testing.T) {
+	f := newBuiltTreeFixture(t, "z.ch", "notes.txt", "unused.ch", "tool")
+	f.write(filepath.Join(f.root, "a.c"), "#include \"c.ch\"\n")
+	f.write(filepath.Join(f.root, "c.ch"), "#include \"b.ch\"\n")
+	f.write(filepath.Join(f.root, "b.ch"), "#  define FILE     \"z.ch\"\n#include FILE\n")
+	f.write(filepath.Join(f.root, "other.txt"), "#include \"unused.ch\"\n")
+	f.run("", "gcc -o tool a.c")
+	for _, name := range []string{"a.c", "b.ch", "c.ch", "notes.txt", "other.txt", "unused.ch", "z.ch"} {
+		f.read(name)
+	}
+	targets := f.convert(f.tree())
+	expectList(t, "textual headers", targets["internal_headers"].TextualHdrs, "b.ch", "c.ch", "z.ch")
+}
+
 func TestBuiltTree_ExplicitStartupObjects(t *testing.T) {
 	// Libtool's names of directories can't be part of those of targets.
 	f := newBuiltTreeFixture(t, "a.cc", "b.cc", ".libs/libx.so.1", "b/.libs/libx.so.1")

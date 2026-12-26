@@ -1016,16 +1016,14 @@ func isTextualHeader(p string) bool {
 var includeDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(?:include(?:_next)?[ \t]*["<]([^">\n]+)[">]|define[ \t]+\w+[ \t]+["<]([^">\n]+\.[^">\n]+)[">])`)
 
 // includedNames returns the names of all files that code refers to, and whether
-// any of these are in a parent directory.
+// any of these are in a parent directory. Code is what has the extension of a
+// source file or header, and any other file that code includes.
 func (t *builtTree) includedNames(reads []string) (names map[string]bool, parents bool) {
 	names = map[string]bool{}
-	for _, p := range reads {
-		if !isHeaderFile(p) && !isTextualHeader(p) {
-			continue
-		}
+	scan := func(p string) {
 		body, err := os.ReadFile(filepath.Join(t.root, p))
 		if err != nil {
-			continue
+			return
 		}
 		for _, match := range includeDirective.FindAllSubmatch(body, -1) {
 			name := string(match[1]) + string(match[2])
@@ -1033,7 +1031,28 @@ func (t *builtTree) includedNames(reads []string) (names map[string]bool, parent
 			parents = parents || strings.HasPrefix(name, "../")
 		}
 	}
-	return names, parents
+	var others []string
+	for _, p := range reads {
+		if isHeaderFile(p) || isTextualHeader(p) {
+			scan(p)
+		} else {
+			others = append(others, p)
+		}
+	}
+	for {
+		var remaining []string
+		for _, p := range others {
+			if names[filepath.Base(p)] {
+				scan(p)
+			} else {
+				remaining = append(remaining, p)
+			}
+		}
+		if len(remaining) == len(others) {
+			return names, parents
+		}
+		others = remaining
+	}
 }
 
 // objects returns libraries for all sources of a module, one for each set of
