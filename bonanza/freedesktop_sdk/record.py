@@ -20,8 +20,10 @@ import os
 import re
 import shutil
 
-# No sources are this large, but what gets generated from them can be.
+# Large files that a build generates are typically data, which conversions don't
+# need. Code can be large as well: LLVM generates a header that exceeds this.
 MAXIMUM_SIZE = 16 << 20
+CODE = re.compile(r".*\.([chS]|cc|cpp|cxx|hh|hpp|hxx|inc|inl|ipp|tcc|def|tbl|s)")
 
 
 def snapshot(root):
@@ -42,6 +44,11 @@ def snapshot(root):
                 with open(path, "rb") as f:
                     result[relative] = "file", hashlib.file_digest(f, "blake2b").digest()
     return result
+
+
+def is_excluded(path):
+    """Returns whether knowing that a file exists suffices."""
+    return is_compiled(path) or os.path.getsize(path) > MAXIMUM_SIZE and not CODE.fullmatch(path)
 
 
 def is_compiled(path):
@@ -121,7 +128,7 @@ def run_commands(build, tracer, output):
         full = "%s/%s" % (root, path)
         if kind == "link":
             links[path] = content
-        elif is_compiled(full) or os.path.getsize(full) > MAXIMUM_SIZE:
+        elif is_excluded(full):
             compiled.append(path)
         else:
             copy = "%s/files/%s" % (output, path)
