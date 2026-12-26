@@ -170,9 +170,9 @@ Missing features and bugs:
 | With `--keep_going`, only a single error is reported | Open |
 | `repository_ctx.execute()` fails if a command prints more than a megabyte, instead of omitting some of it | Open, `build_element.py` only provides the last part |
 | Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
-| A worker runs a single command of a repository rule at a time, no matter how many processors it has | Open, see below |
-| If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Open |
-| Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Open, despite an earlier fix. Happened in two out of four attempts to convert `components/_private/cmake-stage1.bst`, and nowhere else |
+| A worker runs a single command of a repository rule at a time, no matter how many processors it has | Bonanza branch, see below. Also needs changes to the deployment |
+| If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Bonanza branch |
+| Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Bonanza branch. Could be reproduced by canceling commands: the runner may still be starting one when the next one uses the same directory |
 | `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
@@ -185,12 +185,15 @@ such directory. The others wait for it, and are shown as executing. That also
 keeps the cluster from adding workers, as there is no queue. In a build of 27
 elements, short commands waited 57 minutes for one that built LLVM, while 10 of
 the 16 slots of the worker were idle. The 789 elements that run a build would do
-so one by one on every worker. Two ways to solve this:
+so one by one on every worker.
 
-- Have the name of the directory depend on the repository. Paths remain stable,
-  and only commands of the same repository wait for each other.
-- Have workers give each command its own view of the file system, so that all of
-  them can use the same name.
+The solution is to give every slot of a worker its own directory, and its own
+`bb_runner` in a mount namespace in which that directory has the same path as the
+others. Bonanza already supports that, except that the runners did not share a
+jobserver. The branch solves this. On a machine with 4 processors, eight
+repository rules that wait for 4 seconds took 8 seconds instead of 34. Letting
+the name of the directory depend on the repository is not an option, as
+repositories may contain absolute paths of others.
 
 What takes time, measured with 13,455 actions on a cluster of a single machine
 with 4 processors:
