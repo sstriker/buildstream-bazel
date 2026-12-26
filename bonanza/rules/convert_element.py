@@ -91,6 +91,24 @@ class Artifact:
             if "/include/" in path and self.resolve(path):
                 yield path, "%s/%s" % (self.root, self.resolve(path))
 
+    def include_directories(self):
+        """Directories that pkg-config tells users of the element to search."""
+        installed = {os.path.dirname(path) for path, _ in self.headers()}
+        result = []
+        for path in sorted(p for p in self.files if re.search(r"/pkgconfig/[^/]+\.pc$", p)):
+            with open("%s/%s" % (self.root, path), encoding="utf-8", errors="replace") as f:
+                contents = f.read()
+            variables = dict(re.findall(r"^[ \t]*([\w.]+)[ \t]*=[ \t]*(.*?)[ \t]*$", contents, re.M))
+            for flags in re.findall(r"^[ \t]*Cflags[ \t]*:(.*)$", contents, re.M | re.I):
+                for _ in range(10):
+                    flags = re.sub(r"\$\{([\w.]+)\}", lambda m: variables.get(m[1], ""), flags)
+                for directory in re.findall(r"(?:^|\s)-I\s*(\S+)", flags):
+                    directory = os.path.normpath(directory.strip("\"'")).lstrip("/")
+                    if directory in result or not any((d + "/").startswith(directory + "/") for d in installed):
+                        continue
+                    result.append(directory)
+        return result
+
     def libraries(self):
         """Maps the paths of libraries to those of the files that they refer to."""
         result = {}
@@ -270,6 +288,9 @@ def add_installed(options, artifact, exports, rules):
     includes = ["%s/usr/include" % INSTALLED]
     # Compilers also search the directory of the architecture.
     includes = sorted(glob.glob(includes[0] + "/*-linux-gnu")) + includes
+    for directory in artifact.include_directories():
+        if "%s/%s" % (INSTALLED, directory) not in includes:
+            includes.append("%s/%s" % (INSTALLED, directory))
     rules += ["""\
 installed_headers(
     name = "installed_headers",
