@@ -151,9 +151,7 @@ func TestBuiltTree_ModulesOfGlibc(t *testing.T) {
 func TestBuiltTree_LinkedDirectories(t *testing.T) {
 	// The headers of alsa-lib include <alsa/x.h>.
 	f := newBuiltTreeFixture(t, "x.c", "include/x.h", "x")
-	if err := os.WriteFile(filepath.Join(f.root, "x.c"), []byte("#include <alsa/x.h>\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	f.write(filepath.Join(f.root, "x.c"), "#include <alsa/x.h>\n")
 	for _, name := range []string{"alsa", "unused"} {
 		if err := os.Symlink(".", filepath.Join(f.root, "include", name)); err != nil {
 			t.Fatal(err)
@@ -172,6 +170,23 @@ func TestBuiltTree_WithoutDefaultLibraries(t *testing.T) {
 	targets := f.convert(f.tree())
 	expectList(t, "linkopts of x", targets["x"].LinkOpts, "-lgcc", "-nostdlib")
 	expectList(t, "linkopts of y", targets["y"].LinkOpts)
+}
+
+func TestBuiltTree_ReplacedPlaceholder(t *testing.T) {
+	// Libglycin copies the library that Cargo built over one without code,
+	// while the copy of other projects may be a stripped version.
+	f := newBuiltTreeFixture(t, "libx.so", "y.c", "liby.so")
+	f.run("", "gcc -shared -o libx.so /usr/lib/libm.so")
+	f.run("", "cp -a target/release/libx.so libx.so")
+	f.run("", "gcc -shared -o liby.so y.c")
+	f.run("", "strip -o liby.tmp liby.so")
+	f.run("", "mv liby.tmp liby.so")
+	tree := f.tree()
+	targets := f.convert(tree)
+	if _, ok := targets["x"]; ok || len(tree.refused) != 1 || tree.refused[0].Output != "libx.so" {
+		t.Errorf("got refusals %v", tree.refused)
+	}
+	expectList(t, "srcs", targets["y_objects_0"].Srcs, "y.c")
 }
 
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {

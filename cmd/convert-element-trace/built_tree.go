@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/cclang"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
@@ -464,6 +466,9 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		return
 	}
 	switch bin := filepath.Base(argv[0]); {
+	case bin == "cp" || bin == "mv":
+		r.replacePlaceholder(cwd, argv)
+		return
 	case bin == "rm":
 		for _, a := range argv[1:] {
 			delete(r.archives, absolute(cwd, a))
@@ -504,6 +509,24 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		r.links = append(r.links, c)
 	default:
 		r.links = append(r.links, c)
+	}
+}
+
+// replacePlaceholder handles copies over the output of a link without any code.
+// Libglycin has Meson link one, and replaces it by the library that Cargo built.
+// Don't mistake other cases for that: the copy may be a stripped version.
+func (r *recordedCommands) replacePlaceholder(cwd string, argv []string) {
+	paths := slices.DeleteFunc(slices.Clone(argv[1:]), func(a string) bool { return strings.HasPrefix(a, "-") })
+	if len(paths) != 2 {
+		return
+	}
+	for i, c := range r.links {
+		if c.out == absolute(cwd, paths[1]) && len(c.srcs)+len(c.objs)+len(c.libContents) == 0 {
+			// Results in a refusal, as nothing compiles this.
+			replacement := *c
+			replacement.objs = []string{absolute(cwd, paths[0])}
+			r.links[i] = &replacement
+		}
 	}
 }
 
@@ -947,9 +970,7 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 			flags = append(flags, flag, copts[i])
 		case flag == "-pipe" || flag == "-fpch-preprocess" || flag == "-static-libgcc" || strings.HasPrefix(flag, "-flto"):
 			// Up to the toolchain.
-		case flag == "-Wmissing-include-dirs" || flag == "-Werror=missing-include-dirs":
-			// Bazel also passes the directories that generated headers
-			// would be in, even if there are none.
+		case cclang.WarnsOfMissingIncludeDirs(flag):
 		case strings.EqualFold(flag, "-fpic") || strings.EqualFold(flag, "-fpie"):
 			// Depends on what Bazel links the object into.
 		case linkFlags[flag] && flag != "-pthread" && flag != "-fopenmp":
@@ -998,6 +1019,7 @@ func (t *builtTree) internalHeaders(reads []string, compiled, forced map[string]
 		info, err := os.Stat(filepath.Join(t.root, p))
 		return err != nil || !info.Mode().IsRegular()
 	})
+	t.makeIncludesRelative(reads)
 	included, parents := t.includedNames(reads)
 	reads = sliceutil.SortedUnique(append(reads, t.linkedHeaders(reads, included)...))
 	for _, p := range reads {
@@ -1062,6 +1084,40 @@ func isTextualHeader(p string) bool {
 // includeDirective also matches macros whose value may be the name of a file, as
 // these can be used by #include.
 var includeDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(?:include(?:_next)?[ \t]*["<]([^">\n]+)[">]|define[ \t]+\w+[ \t]+["<]([^">\n]+\.[^">\n]+)[">])`)
+
+// makeIncludesRelative changes code that includes other files of the tree by
+// absolute path, as the tree may be elsewhere by now. CMake generates such
+// precompiled headers.
+func (t *builtTree) makeIncludesRelative(reads []string) {
+	root := t.environment.SourceRoot
+	if root == "" {
+		root = t.root
+	}
+	include := regexp.MustCompile(`(?m)^([ \t]*#[ \t]*include[ \t]*)["<](` + regexp.QuoteMeta(strings.TrimSuffix(root, "/")) + `/[^">\n]+)[">]`)
+	for _, p := range reads {
+		if !isHeaderFile(p) && !isTextualHeader(p) {
+			continue
+		}
+		file := filepath.Join(t.root, p)
+		body, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		changed := include.ReplaceAllFunc(body, func(line []byte) []byte {
+			match := include.FindSubmatch(line)
+			target, _ := t.relative(string(match[2]))
+			rel, err := filepath.Rel(filepath.Dir(p), target)
+			if err != nil {
+				return line
+			}
+			return fmt.Appendf(nil, "%s%q", match[1], rel)
+		})
+		if !bytes.Equal(body, changed) {
+			// Failing to do so leaves an include that compilers report.
+			_ = os.WriteFile(file, changed, 0o644)
+		}
+	}
+}
 
 // linkedHeaders returns additional paths of headers, by way of symlinks to
 // directories that code refers to. The ones of alsa-lib include <alsa/x.h>, where

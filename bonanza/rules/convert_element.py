@@ -154,7 +154,6 @@ def replay_changes(recording, build_root):
             os.unlink(path)
     if os.path.isdir(recording + "/files"):
         shutil.copytree(recording + "/files", ".", dirs_exist_ok=True, copy_function=shutil.copyfile)
-        make_includes_relative(recording + "/files", build_root)
     placeholders = changes["compiled"]
     for path in placeholders:
         if not os.path.exists(path):
@@ -168,24 +167,6 @@ def replay_changes(recording, build_root):
                 target = os.path.relpath(os.path.normpath(target)[len(root):], directory)
             os.symlink(target, path)
     return placeholders, changes
-
-
-def make_includes_relative(generated, build_root):
-    """Changes the generated files that include others by absolute path, like CMake's precompiled headers."""
-    include = re.compile(rb'^([ \t]*#[ \t]*include[ \t]*)["<]%s/([^">\n]+)[">]' % re.escape(build_root.rstrip("/").encode()), re.M)
-    for directory, _, names in os.walk(generated):
-        directory = os.path.relpath(directory, generated)
-        for name in names:
-            path = os.path.join(directory, name)
-            if os.path.islink(path) or not os.path.isfile(path):
-                continue
-            with open(path, "rb") as f:
-                contents = f.read()
-            changed = include.sub(
-                lambda m: b'%s"%s"' % (m[1], os.path.relpath(m[2], directory.encode())), contents)
-            if changed != contents:
-                with open(path, "wb") as f:
-                    f.write(changed)
 
 
 def delete_leftovers(placeholders, changes, recording):
