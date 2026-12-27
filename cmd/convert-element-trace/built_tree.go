@@ -84,6 +84,7 @@ const toolchainCoptsFeature = "element_copts"
 // command is an invocation of a compiler driver or archiver. All paths are
 // absolute.
 type command struct {
+	cwd      string
 	out      string
 	srcs     []string
 	objs     []string
@@ -110,6 +111,7 @@ type unit struct {
 	copts    []string
 	defines  []string
 	features []string
+	embeds   []string // files that end up in the object as they are
 }
 
 // module is a library or program that consists of object files.
@@ -240,6 +242,7 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 	}
 
 	p := &driverParser{cwd: cwd, argv: argv[1:]}
+	p.command.cwd = cwd
 	for len(p.argv) > 0 {
 		a := p.argv[0]
 		p.argv = p.argv[1:]
@@ -644,6 +647,9 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 	for _, m := range slices.Concat(libraries, programs) {
 		for _, u := range m.units {
 			compiled[u.src] = true
+			for _, file := range u.embeds {
+				forced[file] = true
+			}
 			for i, flag := range u.copts {
 				file, specs := strings.CutPrefix(flag, "-specs=")
 				if specs || i > 0 && (u.copts[i-1] == "-include" || u.copts[i-1] == "-imacros") {
@@ -879,7 +885,15 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 			if err != nil {
 				return fmt.Errorf("%s: %w", src, err)
 			}
-			m.units = append(m.units, unit{src: rel, copts: copts, defines: t.movedHeaders(c), features: features})
+			embeds, err := t.embeddedFiles(c, rel)
+			if err != nil {
+				return err
+			}
+			if flag := "-I" + t.directory(c.cwd); len(embeds) > 0 && !slices.Contains(copts, flag) {
+				// The assembler also searches these directories.
+				copts = append(copts, flag)
+			}
+			m.units = append(m.units, unit{src: rel, copts: copts, defines: t.movedHeaders(c), features: features, embeds: embeds})
 		}
 		return nil
 	}
@@ -946,6 +960,40 @@ func (t *builtTree) addLibrary(m *module, name, target string, fromTree bool, ex
 		return fmt.Errorf("the imports manifest has no library %q", name)
 	}
 	return nil
+}
+
+var incbinDirective = regexp.MustCompile(`(?m)\.incbin[ \t]+"([^"\n]+)"`)
+
+// embeddedFiles returns the files that assembly code includes as they are. Das
+// U-Boot has programs that it embeds in others.
+func (t *builtTree) embeddedFiles(c *command, src string) ([]string, error) {
+	if ext := filepath.Ext(src); ext != ".S" && ext != ".s" {
+		return nil, nil
+	}
+	body, err := os.ReadFile(filepath.Join(t.root, src))
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, match := range incbinDirective.FindAllSubmatch(body, -1) {
+		file, ok := t.relative(absolute(c.cwd, string(match[1])))
+		if !ok || !t.exists(absolute(c.cwd, string(match[1]))) {
+			// Possibly in code that isn't used.
+			continue
+		}
+		if t.isEmpty(file) {
+			return nil, fmt.Errorf("source %s embeds %s, which the build creates", src, file)
+		}
+		files = append(files, file)
+	}
+	return files, nil
+}
+
+// directory returns the path of a directory of the tree, relative to where
+// Bazel runs commands.
+func (t *builtTree) directory(p string) string {
+	rel, _ := t.relative(p)
+	return filepath.ToSlash(filepath.Join(t.packagePath, rel))
 }
 
 // includeDirectories returns where to find what was in an include directory.

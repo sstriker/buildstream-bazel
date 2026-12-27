@@ -229,6 +229,22 @@ func TestBuiltTree_SpecFile(t *testing.T) {
 	expectList(t, "files", targets["internal_headers"].TextualHdrs, "src/gcc.specs")
 }
 
+func TestBuiltTree_EmbeddedFiles(t *testing.T) {
+	f := newBuiltTreeFixture(t, "lib/x.S", "lib/x.efi", "x", "lib/y.S", "lib/program", "y")
+	f.write(filepath.Join(f.root, "lib/x.S"), "\t.incbin \"lib/x.efi\"\n#ifdef OTHER\n.incbin \"none\"\n#endif\n")
+	f.write(filepath.Join(f.root, "lib/y.S"), ".incbin \"lib/program\"\n")
+	f.write(filepath.Join(f.root, "lib/program"), "")
+	f.run("", "gcc lib/x.S -o x")
+	f.run("", "gcc lib/y.S -o y")
+	tree := f.tree()
+	targets := f.convert(tree)
+	expectList(t, "copts", targets["x"].Copts, "-Ielements/x")
+	expectList(t, "files", targets["internal_headers"].TextualHdrs, "lib/x.efi")
+	if _, ok := targets["y"]; ok || len(tree.refused) != 1 || !strings.Contains(tree.refused[0].Reason, "embeds lib/program") {
+		t.Errorf("got refusals %v", tree.refused)
+	}
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")
