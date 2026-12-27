@@ -68,21 +68,35 @@ class Source:
 def compact(directory):
     """Reduces the size of a package's BUILD file if it exceeds the limit."""
     path = os.path.join(directory, "BUILD.bazel")
-    for step in (share, outline):
+    for step in (share, outline, outline_all):
         if os.path.getsize(path) > MAXIMUM_SIZE:
             step(directory, Source(path))
 
 
 def outline(directory, source):
     """Moves long and repeated lists to .bzl files, none of which are too large."""
-    lists = [(n, tuple(_strings(n) or ())) for call in source.calls for n in ast.walk(call)]
     # GCC has over a thousand targets that repeat short lists, such as flags.
+    _move_lists(directory, source, "lists", lambda _, values, count: len(values) >= 10 or len(values) > 1 and count > 1)
+
+
+def outline_all(directory, source):
+    """Moves all other lists that are longer than the names that replace them.
+
+    Linux has thousands of targets, with lists that hardly any others have.
+    """
+    _move_lists(directory, source, "short_lists", lambda size, *_: size > 60)
+
+
+def _move_lists(directory, source, file_name, condition):
+    # Arguments of load() have to be literals.
+    lists = [(n, tuple(_strings(n) or ())) for call in source.calls if getattr(call.func, "id", "") != "load"
+             for n in ast.walk(call)]
     count = collections.Counter(values for _, values in lists)
     names, files = {}, []
     for node, values in lists:
-        if len(values) >= 10 or len(values) > 1 and count[values] > 1:
+        if values and condition(source.end(node) - source.begin(node), values, count[values]):
             if values not in names:
-                names[values] = "LIST_%d" % len(names)
+                names[values] = "%s_%d" % (file_name[:-1].upper(), len(names))
                 definition = "%s = %s\n" % (names[values], _list(values))
                 if not files or files[-1][1] + len(definition.encode()) > MAXIMUM_SIZE:
                     files.append([[], 0, []])
@@ -92,7 +106,7 @@ def outline(directory, source):
             source.replace(node, names[values])
     loads = ""
     for i, (definitions, _, symbols) in enumerate(files):
-        name = "lists_%d.bzl" % i
+        name = "%s_%d.bzl" % (file_name, i)
         with open(os.path.join(directory, name), "x", encoding="utf-8") as f:
             f.writelines(definitions)
         loads += "load(%s)\n" % ", ".join(map(_quote, [":" + name] + symbols))

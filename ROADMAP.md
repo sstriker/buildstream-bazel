@@ -38,6 +38,8 @@ transition cleanly.
   - Go through all elements, and count what converts and builds. A build of all
     of them on a cluster ran for hours, but got stopped before it reported this.
   - Convert shared libraries as such, with their version scripts.
+  - Convert static libraries that consist of others, which Linux creates for
+    each of its directories (`built-in.a`).
   - Only provide the header directories that pkg-config lists to code outside of
     freedesktop-sdk. Elements have flags for the ones that they need, and
     NetworkManager finds the wrong `nss.h` in these.
