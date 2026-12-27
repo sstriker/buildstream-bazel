@@ -8,9 +8,10 @@ is empty. Writes:
     conversion/installed       the headers that it installs
     conversion/report.json     what became of the libraries and programs
 
-Conversion is based on a recording of the element's own commands, as described
-in record.py. The build system that they use thereby doesn't matter. Elements
-that don't compile anything only provide what they install.
+The converter for the build system of the element has run already if there is
+one, as described in introspect.py. For other elements, conversion is based on a
+recording of their own commands, as described in record.py. Elements that don't
+compile anything only provide what they install.
 """
 
 import glob
@@ -215,6 +216,10 @@ def delete_leftovers(placeholders, changes, recording):
             break
         for path in dangling:
             os.unlink(path)
+    delete_absolute_links()
+
+
+def delete_absolute_links():
     # Bonanza copies what these refer to, which fails for ones like /dev/null.
     for directory, directories, names in os.walk("."):
         for path in (os.path.join(directory, name) for name in directories + names):
@@ -272,6 +277,13 @@ def convert(options, artifact, recording):
         "--out-exports", EXPORTS,
         "--out-report", "conversion/refused.json",
     ])
+
+
+def use_introspection(directory):
+    """Adds the BUILD files that a converter for a build system wrote."""
+    for path, content in load(directory + "/build_files.json").items():
+        write(path + "/BUILD.bazel", content)
+    return load(directory + "/report.json")["targets"]
 
 
 def exported_names(exports):
@@ -377,15 +389,23 @@ filegroup(
 %s    ],
     visibility = ["//visibility:public"],
 )
-""" % "".join('        ":%s",\n' % name for name in report["converted"]))
-    if options["stage"]:
-        # Have Bazel pick the toolchain of the compiler that builds this element.
-        text = re.sub(
-            r'^((?:cc_(?:binary|library)|rust_\w+)\(\n    name = .*\n)',
-            r'\1    exec_compatible_with = ["@bonanza_freedesktop_sdk//stages:%s"],\n' % options["stage"],
-            text, flags=re.M)
+""" % "".join('        "%s",\n' % (name if "//" in name else ":" + name) for name in report["converted"]))
     write("BUILD.bazel", "".join(loads) + text + "\n" + "\n".join(rules))
-    compact.compact(".")
+    for directory, _, names in os.walk("."):
+        if "BUILD.bazel" in names:
+            use_stage(options["stage"], directory + "/BUILD.bazel")
+            compact.compact(directory)
+
+
+def use_stage(stage, path):
+    """Has Bazel pick the toolchain of the compiler that builds this element."""
+    if stage:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        write(path, re.sub(
+            r'^((?:cc_(?:binary|library)|rust_\w+|cargo_build_script)\(\n    name = .*\n)',
+            r'\1    exec_compatible_with = ["@bonanza_freedesktop_sdk//stages:%s"],\n' % stage,
+            text, flags=re.M))
 
 
 def main():
@@ -394,7 +414,17 @@ def main():
     os.mkdir("conversion")
     artifact, recording = Artifact(options["artifact"]), options["recording"]
     rules, report = [], {"status": "nothing to compile", "converted": [], "refused": []}
-    if recording:
+    if options["introspection"]:
+        stage_sources(options, sys.argv[2])
+        adjust.delete_build_files(".")
+        delete_absolute_links()
+        report["converted"] = use_introspection(options["introspection"])
+        report["status"], report["converter"] = "converted", options["converter"]
+        exports = []
+    elif recording:
+        report["converter"] = "trace"
+        if options["refusal"]:
+            report["refused_by_" + options["converter"]] = options["refusal"]
         stage_sources(options, sys.argv[2])
         adjust.delete_build_files(".")
         placeholders, changes = replay_changes(recording, options["element"]["build-root"])

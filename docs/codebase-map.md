@@ -12,6 +12,7 @@ The things you actually run.
 |---|---|
 | `cmd/write-a` | Static renderer. Parses the `.bst` graph and writes project A + B BUILD files. Per-kind dispatch in `handler_*.go`. |
 | `converter/cmd/convert-element-cmake` | The cmake converter. cmake File API + `--trace-expand` → `BUILD.bazel.out` + cmake-config bundle. |
+| `converter/cmd/convert-element-cargo` | The Cargo converter. `cargo build --unit-graph` + `cargo metadata` → a `BUILD.bazel` for each crate, with rules of rules_rust. Only `bonanza/` uses it so far. |
 | `converter/cmd/convert-element-meson` | The meson converter. `meson setup` + `meson introspect` → `BUILD.bazel.out`. |
 | `converter/cmd/convert-element-pyproject` | The pyproject converter. Static parse of `pyproject.toml` + source-tree walk per build-backend (flit / hatchling / setuptools / poetry-core). |
 | `cmd/convert-element-trace` | Trace-driven converter shared by `kind:autotools` / `make` / `manual` / `script` / `makemaker` / `modulebuild`. Parses execve trace + optional `make -np` db → `cc_library` / `cc_binary`. `--built-tree` converts with the tree of the finished build at hand instead, which yields headers and per-file flags as well; `bonanza/rules` uses that. |

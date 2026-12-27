@@ -9,6 +9,7 @@ _CMAKE_SHA256 = "927b2368a946c37269c3a66225ab00544e756459cdd0b5d0da438694fb9ff80
 
 _TOOLS = {
     "build-tracer": "./cmd/build-tracer",
+    "convert-element-cargo": "./converter/cmd/convert-element-cargo",
     "convert-element-cmake": "./converter/cmd/convert-element-cmake",
     "convert-element-meson": "./converter/cmd/convert-element-meson",
     "convert-element-trace": "./cmd/convert-element-trace",

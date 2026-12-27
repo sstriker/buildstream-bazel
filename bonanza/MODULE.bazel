@@ -92,7 +92,7 @@ single_version_override(
 
 single_version_override(
     module_name = "rules_rust",
-    # Bonanza does not accept map_each = None.
+    # Bonanza accepts neither map_each = None, nor depset() in such functions or macros.
     patches = ["//:patches/rules_rust/bonanza.diff"],
 )
 

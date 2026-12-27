@@ -110,6 +110,10 @@ _MODULES = {
     "go_mod_vendor": "go_vendor",
 }
 
+def source_modules(element):
+    """Returns repositories with modules that build_element.py needs for an element's sources."""
+    return {"driver_" + _MODULES[s["kind"]]: None for s in element["sources"] if s["kind"] in _MODULES}.keys()
+
 def driver_files():
     """Returns repositories of selected_files() that built_element() uses."""
     return {

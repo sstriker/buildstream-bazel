@@ -1,4 +1,5 @@
 load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES")
+load("@rules_rust//cargo:defs.bzl", "cargo_toolchain")
 
 # These are not next to the compilers, so that Bonanza only has to build the
 # compilers that get used.
@@ -34,4 +35,22 @@ toolchain(
     ],
     toolchain = "@sdk_rust_toolchain//:rust",
     toolchain_type = "@rules_rust//rust:toolchain_type",
+)
+
+# Build scripts only run Cargo in rare cases, and it has many dependencies. Without
+# this, rules_rust would download the one that it uses by default.
+cargo_toolchain(
+    name = "no_cargo",
+    cargo = "no_cargo.sh",
+    visibility = ["//visibility:public"],
+)
+
+toolchain(
+    name = "cargo",
+    exec_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    toolchain = ":no_cargo",
+    toolchain_type = "@rules_rust//cargo:toolchain_type",
 )

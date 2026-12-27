@@ -139,6 +139,8 @@ func nativeRuleExpr(t ir.Target) (*build.CallExpr, error) {
 			r.SetAttr(a.Name, strListExpr(a.List))
 		case a.Dict != nil:
 			r.SetAttr(a.Name, strDictExpr(a.Dict))
+		case a.Glob != nil:
+			r.SetAttr(a.Name, nativeGlobExpr(a.Glob))
 		case a.Ident != "":
 			r.SetAttr(a.Name, &build.Ident{Name: a.Ident})
 		default:
@@ -146,6 +148,20 @@ func nativeRuleExpr(t ir.Target) (*build.CallExpr, error) {
 		}
 	}
 	return call, nil
+}
+
+func nativeGlobExpr(g *ir.NativeGlob) build.Expr {
+	call := &build.CallExpr{X: &build.Ident{Name: "glob"}, List: []build.Expr{strListExpr(g.Include)}}
+	set := func(name string, value build.Expr) {
+		call.List = append(call.List, &build.AssignExpr{LHS: &build.Ident{Name: name}, Op: "=", RHS: value})
+	}
+	if g.AllowEmpty {
+		set("allow_empty", boolIdent(true))
+	}
+	if len(g.Exclude) > 0 {
+		set("exclude", strListExpr(g.Exclude))
+	}
+	return call
 }
 
 // ccEmbedExpr is the AST form of emitCCEmbed: scalar src/symbol/out_*, the

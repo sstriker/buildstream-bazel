@@ -1,10 +1,11 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "sources_name", "target_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "rust_layout", "stage_of")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "repository_name", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
+load(":introspected_element.bzl", "introspected_element", "introspected_name", "source_converter")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
@@ -118,13 +119,30 @@ def _elements_impl(module_ctx):
                 attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
             if refers_to_project(element):
                 attributes["project"] = base + "project//:BUILD.bazel"
+        converter = source_converter(element)
+        conversion = {}
+        if converter:
+            introspected_element(
+                name = introspected_name(repository_name(name)),
+                converter = "{}converter_{}//:convert-element-{}".format(base, converter, converter),
+                dependencies = {
+                    dependency: "{}{}//:BUILD.bazel".format(base, artifact_name(dependency))
+                    for _, names in element["layout"]
+                    for dependency in names
+                },
+                element = json.encode(element),
+                modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
+                script = base + "introspection//:introspect.py",
+                **attributes
+            )
+            conversion["converter"] = converter
         bst_element(
             name = repository_name(name),
             artifact_label = "@freedesktop_sdk" + target_name(name),
             built = "{}{}//:BUILD.bazel".format(base, built_name(name)),
             element = json.encode(element),
             element_name = name,
-            **attributes
+            **(attributes | conversion)
         )
     stages = {}
     without_libc = {}

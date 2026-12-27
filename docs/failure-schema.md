@@ -310,6 +310,32 @@ manifest or pre-stage it on the executor.
 **Emission point:** `cmd/convert-element-meson` `runMesonSetup`
 return path + introspection load.
 
+### `cargo-failed` _(Cargo)_
+
+`cargo build --unit-graph` or `cargo metadata` failed, or the command to convert
+is not one that builds something. Cargo's own message is on stderr.
+
+**Operator action:** check that all dependencies are part of the sources, as
+Cargo runs without network access.
+
+**Emission point:** `cmd/convert-element-cargo` `run`.
+
+### `unsupported-cargo-package` _(Cargo)_
+
+A crate is not below `--source-root`, or `cargo metadata` does not have it.
+
+**Operator action:** vendor the crate, for example with `cargo vendor`.
+
+**Emission point:** `cmd/convert-element-cargo` `lowerer.newRule`.
+
+### `unsupported-cargo-target` _(Cargo)_
+
+A crate has a type that there is no rule for, or the command does something other
+than building, such as running tests.
+
+**Emission point:** `cmd/convert-element-cargo` `lowerer.collect` and
+`lowerer.newRule`.
+
 ### `unsupported-meson-target-type` _(kind:meson)_
 
 `meson introspect --targets` reported a target whose `type`

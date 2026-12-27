@@ -1,3 +1,17 @@
+diff --git cargo/private/cargo_build_script_wrapper.bzl cargo/private/cargo_build_script_wrapper.bzl
+--- cargo/private/cargo_build_script_wrapper.bzl
++++ cargo/private/cargo_build_script_wrapper.bzl
+@@ -204,9 +204,7 @@
+     script_kwargs["target_compatible_with"] = exec_compatible_with
+     script_kwargs["exec_compatible_with"] = exec_compatible_with
+ 
+-    binary_tags = depset(
+-        (tags if tags else []) + ["manual"],
+-    ).to_list()
++    binary_tags = {tag: None for tag in (tags if tags else []) + ["manual"]}.keys()
+ 
+     # This target exists as the actual build script.
+     rust_binary(
 diff --git rust/private/rustc.bzl rust/private/rustc.bzl
 --- rust/private/rustc.bzl
 +++ rust/private/rustc.bzl
@@ -31,3 +45,12 @@ diff --git rust/private/rustc.bzl rust/private/rustc.bzl
      )
  
      # Cargo caps the lints of every package the user cannot edit (registry and
+@@ -3703,7 +3706,7 @@
+     link_input, use_pic, _, _ = make_link_flags_args
+ 
+     # De-duplicate names.
+-    return depset([get_preferred_artifact(lib, use_pic).dirname for lib in link_input.libraries]).to_list()
++    return {get_preferred_artifact(lib, use_pic).dirname: None for lib in link_input.libraries}.keys()
+ 
+ def _add_native_link_flags(
+         args,

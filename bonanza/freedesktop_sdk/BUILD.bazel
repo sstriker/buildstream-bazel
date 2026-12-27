@@ -16,6 +16,7 @@ exports_files([
     "elements.json",
     "go_vendor.py",
     "images.py",
+    "introspect.py",
     "namespaces.py",
     "record.py",
     "rust_toolchain.py",

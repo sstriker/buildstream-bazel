@@ -8,14 +8,16 @@ them. Its targets include:
 
 In addition it has the directory conversion, which convert_element.py describes.
 
-To know how to compile an element, this uses its built_element(), which records
-how the element gets built. The recording tells which other elements it uses, of
-which there are typically far fewer than there are in its sandbox. Only those
-have to be converted first.
+If there is a converter for the build system of an element, that tells how to
+compile it: see introspected_element(). Otherwise, or if that refuses to convert
+it, this uses the recording of its built_element(). That tells which other
+elements it uses, of which there are typically far fewer than there are in its
+sandbox. Only those have to be converted first.
 """
 
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
+load(":introspected_element.bzl", "introspected_name")
 
 def repository_name(element):
     """Returns the name of the repository of an element."""
@@ -74,6 +76,15 @@ def _bst_element_impl(rctx):
     built = _directory(rctx, rctx.attr.built)
     scripts = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, SCRIPTS)))
     recording = built + "/recording" if element["type"] == "build" else ""
+    introspection, refusal = "", None
+    if rctx.attr.converter:
+        introspected = "@@{}{}//:BUILD.bazel".format(prefix, introspected_name(repository))
+        introspection = _directory(rctx, Label(introspected)) + "/introspection"
+        failure = rctx.path(introspection + "/failure.json")
+        if failure.exists:
+            introspection, refusal = "", json.decode(rctx.read(failure))
+        else:
+            recording = ""
     dependencies, system_libraries = {}, []
     if recording:
         reads = json.decode(rctx.read(recording + "/reads.json"))
@@ -92,12 +103,15 @@ def _bst_element_impl(rctx):
     options = {
         "artifact": built + "/artifact",
         "artifact_label": rctx.attr.artifact_label,
+        "converter": rctx.attr.converter,
         "dependencies": dependencies,
         "element": element,
+        "introspection": introspection,
         "package_path": "external/" + rctx.name,
         "parents": parents,
         "project": _directory(rctx, rctx.attr.project) + "/project" if rctx.attr.project else "",
         "recording": recording,
+        "refusal": refusal,
         "repository": repository,
         "sources": _directory(rctx, rctx.attr.sources) + "/sources" if rctx.attr.sources else "",
         "stage": stage_of(element) or "",
@@ -111,7 +125,7 @@ def _bst_element_impl(rctx):
         ["python3", scripts + "/convert_element.py", "options.json", scripts + "/build_element.py"],
         binds = [
             path
-            for path in [scripts, options["artifact"], options["project"], options["sources"], recording] +
+            for path in [scripts, options["artifact"], options["project"], options["sources"], introspection, recording] +
                         parents + [d["path"] for d in dependencies.values()]
             if path
         ],
@@ -124,6 +138,7 @@ bst_element = repository_rule(
     attrs = ROOTFS_ATTRS | {
         "artifact_label": attr.string(mandatory = True, doc = "The target that is the artifact of the element, for use in BUILD.bazel."),
         "built": attr.label(mandatory = True, doc = "BUILD file of the built_element()."),
+        "converter": attr.string(doc = "Name of the converter for its build system, if there is an introspected_element()."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
