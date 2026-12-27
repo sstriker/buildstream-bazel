@@ -22,7 +22,7 @@ func TestLower_StaticLibAndExecutable(t *testing.T) {
 						Language:   "c",
 						Machine:    "host",
 						Compiler:   []string{"cc"},
-						Parameters: []string{"-I/src/include", "-DFOO_BUILD", "-Wall", "-O2", "-fPIC", "-fdiagnostics-color=always"},
+						Parameters: []string{"-I/src/include", "-DFOO_BUILD", "-Wall", "-Werror=missing-include-dirs", "-O2", "-fPIC", "-fdiagnostics-color=always"},
 						Sources:    []string{"/src/src/hello.c"},
 					},
 					{

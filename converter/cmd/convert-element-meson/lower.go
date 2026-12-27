@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/cclang"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
 
@@ -587,6 +588,7 @@ func applyCompileParameters(out *ir.Target, params []string, opts LowerOptions) 
 			out.Includes = appendUnique(out.Includes, rel)
 		case strings.HasPrefix(p, "-D"):
 			out.LocalDefines = appendUnique(out.LocalDefines, strings.TrimPrefix(p, "-D"))
+		case cclang.WarnsOfMissingIncludeDirs(p):
 		case isToolchainHandledFlag(p):
 			// Bazel's cc toolchain emits the canonical form of
 			// these flags; preserving the meson copy would

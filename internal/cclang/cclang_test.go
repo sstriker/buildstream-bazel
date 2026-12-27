@@ -112,3 +112,16 @@ func TestIsTextualImplHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestWarnsOfMissingIncludeDirs(t *testing.T) {
+	for flag, want := range map[string]bool{
+		"-Wmissing-include-dirs":          true,
+		"-Werror=missing-include-dirs":    true,
+		"-Wno-error=missing-include-dirs": false,
+		"-Werror":                         false,
+	} {
+		if got := WarnsOfMissingIncludeDirs(flag); got != want {
+			t.Errorf("WarnsOfMissingIncludeDirs(%q) = %v, want %v", flag, got, want)
+		}
+	}
+}

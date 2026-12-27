@@ -5215,7 +5215,7 @@ func lowerCompileGroups(irt *ir.Target, t *fileapi.Target, tt targetTrace, lc ta
 		var idirWalk []string
 		copts, idirWalk = reanchorIDirAfterCopts(copts, pchCtx.cmakeSrc, pchCtx.reanchor, pchCtx.pkgPath)
 		privateIncDirs = append(privateIncDirs, idirWalk...)
-		irt.Copts = copts
+		irt.Copts = slices.DeleteFunc(copts, cclang.WarnsOfMissingIncludeDirs)
 
 		for _, d := range cg.Defines {
 			if baked, ok := bakeAutoinitIncludeDefine(d.Define, cmakeBuild, cc, irt); ok {

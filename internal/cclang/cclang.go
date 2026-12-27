@@ -92,3 +92,11 @@ var textualImplHeaderExts = map[string]bool{
 func IsTextualImplHeader(path string) bool {
 	return textualImplHeaderExts[strings.ToLower(filepath.Ext(path))]
 }
+
+// WarnsOfMissingIncludeDirs reports whether a compiler flag concerns include
+// directories that don't exist. Converted targets can't have these: Bazel also
+// passes the directories that generated headers would be in, even if there are
+// none. OSTree and Pango turn the warning into an error.
+func WarnsOfMissingIncludeDirs(flag string) bool {
+	return flag == "-Wmissing-include-dirs" || flag == "-Werror=missing-include-dirs"
+}
