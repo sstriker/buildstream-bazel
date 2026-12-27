@@ -170,13 +170,15 @@ Missing features and bugs:
 | Modification times of files that actions create get lost | Bonanza branch |
 | Builds fail if storage drops objects that they still need. Errors differ: "expected to exist", or "expired before renewing leases completed" | Open |
 | With `--keep_going`, only a single error is reported | Open |
+| If the package of a single target fails to load, nothing gets compiled, even with `--keep_going`. The build file of GCC exceeding 1 MiB kept all 991 elements from being compiled | Open. Building in groups of 50 elements, leaving out those that fail, avoids it |
+| Evaluation is expensive compared to the actions: groups of 50 elements take hundreds of thousands of evaluation steps, and minutes if all actions are cached. While compiling, a `bonanza_builder` with 4 processors kept 6 workers only 20% busy | Open. The deployment uses 8 processors |
 | `repository_ctx.execute()` fails if a command prints more than a megabyte, instead of omitting some of it | Open, `build_element.py` only provides the last part |
 | Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
 | A worker runs a single command of a repository rule at a time, no matter how many processors it has | Bonanza branch, see below. Deployed |
 | If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Bonanza branch. Deployed |
 | Commands of repository rules may fail with `Failed to open stdout path "…/server_logs/stdout": file exists` | Bonanza branch. Deployed. Could be reproduced by canceling commands: the runner may still be starting one when the next one uses the same directory |
 | Storage loses track of objects although it has space for them, which repeats the actions that created them. Of the 16 places at which it looks for an entry of its index, all may be taken if just 23% of the index is used, as these are not spread well | `maximumGetAttempts: 64` prevents this in a simulation. Deployed. Bonanza's hash function could be improved |
-| Commands that exceed their timeout may leave processes behind on the worker | Open |
+| Commands that exceed their timeout may leave processes behind on the worker | Fixed in the deployment |
 | There is no way to list the failures of a build with `--keep_going` before it ends | Open |
 | `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
