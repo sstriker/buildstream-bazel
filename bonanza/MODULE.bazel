@@ -12,6 +12,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "protobuf", version = "36.2")
 bazel_dep(name = "rules_buildstream_bazel")
 bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_rust", version = "0.76.2")
 
 local_path_override(
     module_name = "bonanza_freedesktop_sdk",
@@ -87,6 +88,12 @@ single_version_override(
 single_version_override(
     module_name = "rules_python",
     patches = ["//:patches/rules_python/recursive-enum.diff"],
+)
+
+single_version_override(
+    module_name = "rules_rust",
+    # Bonanza does not accept map_each = None.
+    patches = ["//:patches/rules_rust/bonanza.diff"],
 )
 
 register_execution_platforms("//:worker")

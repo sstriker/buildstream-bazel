@@ -1,0 +1,33 @@
+diff --git rust/private/rustc.bzl rust/private/rustc.bzl
+--- rust/private/rustc.bzl
++++ rust/private/rustc.bzl
+@@ -1282,6 +1282,9 @@
+             return True
+     return False
+ 
++def _unchanged(value):
++    return value
++
+ def construct_arguments(
+         *,
+         ctx,
+@@ -1932,8 +1935,8 @@
+         # require_explicit_unstable_features makes no sense when all features are allowed anyway
+         if require_explicit_unstable_features:
+             process_wrapper_flags.add("--require-explicit-unstable-features", "true")
+-    rustc_flags.add_all(extra_rustc_flags, map_each = map_flag)
+-    rustc_flags.add_all(tool_flags, map_each = map_flag)
++    rustc_flags.add_all(extra_rustc_flags, map_each = map_flag or _unchanged)
++    rustc_flags.add_all(tool_flags, map_each = map_flag or _unchanged)
+ 
+     if is_no_std(ctx, toolchain, crate_info.is_test):
+         rustc_flags.add('--cfg=feature="no_std"')
+@@ -1982,7 +1985,7 @@
+             data_paths,
+             {},
+         ),
+-        map_each = map_flag,
++        map_each = map_flag or _unchanged,
+     )
+ 
+     # Cargo caps the lints of every package the user cannot edit (registry and

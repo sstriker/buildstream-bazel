@@ -137,6 +137,8 @@ func nativeRuleExpr(t ir.Target) (*build.CallExpr, error) {
 		switch {
 		case a.List != nil:
 			r.SetAttr(a.Name, strListExpr(a.List))
+		case a.Dict != nil:
+			r.SetAttr(a.Name, strDictExpr(a.Dict))
 		case a.Ident != "":
 			r.SetAttr(a.Name, &build.Ident{Name: a.Ident})
 		default:

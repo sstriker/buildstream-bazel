@@ -77,7 +77,7 @@ def is_toolchain(name, reads):
     if base.startswith("binutils"):
         # Some programs use its libraries.
         return not [r for r in reads if "/include/" in r]
-    return base.startswith("gcc") or base in ["binary-seed", "glibc", "linux-headers"]
+    return base.startswith("gcc") or base in ["binary-seed", "glibc", "linux-headers", "rust"]
 
 def compiler_layout(element):
     """Returns the part of an element's sandbox that is its compiler."""
@@ -92,6 +92,30 @@ def compiler_layout(element):
         if parts:
             result.append([location, parts])
     return result
+
+# The element that provides the Rust compiler, and what that needs to run.
+_RUST = "components/rust.bst"
+
+_RUST_PARTS = [
+    "gcc-libs",
+    "glibc",
+    "libffi",
+    "libxml2",
+    "llvm",
+    "rust",
+    "zlib",
+    "zlib-ng",
+    "zstd",
+]
+
+def rust_layout(element):
+    """Returns the part of an element's sandbox that is the Rust compiler, or None if it has none."""
+    if not any([_RUST in names for _, names in element["layout"]]):
+        return None
+    return [
+        [location, [name for name in names if _base_name(name) in _RUST_PARTS]]
+        for location, names in element["layout"]
+    ]
 
 def has_libc(stage, layout):
     """Returns whether programs can be linked. This is not so for the element that builds the C library."""

@@ -18,5 +18,6 @@ exports_files([
     "images.py",
     "namespaces.py",
     "record.py",
+    "rust_toolchain.py",
     "toolchain.py",
 ])

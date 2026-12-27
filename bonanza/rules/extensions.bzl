@@ -1,10 +1,11 @@
 """Module extensions that declare the projects to convert."""
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "sources_name", "target_name")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "stage_of")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "rust_layout", "stage_of")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "repository_name", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
+load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
 _ARCHIVE_ATTRS = {
@@ -149,6 +150,19 @@ def _elements_impl(module_ctx):
             script = base + "toolchain//:toolchain.py",
             stage = stage,
         )
+
+    # All elements that use Rust have the same compiler.
+    layout = [rust_layout(e) for e in elements.values() if e["type"] == "build" and rust_layout(e)][0]
+    sdk_rust_toolchain(
+        name = "sdk_rust_toolchain",
+        elements = {
+            name: "{}{}//:BUILD.bazel".format(base, artifact_name(name))
+            for _, names in layout
+            for name in names
+        },
+        layout = json.encode(layout),
+        script = base + "rust_toolchain//:rust_toolchain.py",
+    )
     _elements_hub(
         name = "converted_sdk",
         repositories = {name: repository_name(name) for name in elements},

@@ -124,6 +124,8 @@ type module struct {
 	units   []unit
 	deps    []string
 	options []string
+	// rule is the target of a crate, which has no units.
+	rule *ir.Target
 }
 
 // flagsWithArgument are options of GCC and Clang whose argument may be passed
@@ -488,6 +490,8 @@ type recordedCommands struct {
 	// archives has the last contents of static libraries, by their path.
 	archives map[string]*command
 	links    []*command
+	// crates has the libraries and programs that are written in Rust.
+	crates []*crate
 	// combined has the commands that link objects into another object.
 	combined map[string]*command
 	// precompiled has the headers that got precompiled, by the path under
@@ -518,6 +522,10 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		if c, ok := r.compiles[from]; ok {
 			r.compiles[to] = c
 		}
+		return
+	}
+	if c, ok := parseRustc(cwd, argv); ok {
+		r.crates = append(r.crates, c)
 		return
 	}
 	switch bin := filepath.Base(argv[0]); {
@@ -653,16 +661,23 @@ func (r *recordedCommands) extract(cwd, archive string) {
 // convert returns the targets for everything that the build left behind.
 func (t *builtTree) convert(trace []byte) *ir.Package {
 	commands := newRecordedCommands(trace)
+	byRust := map[string]bool{}
+	for _, c := range commands.crates {
+		for _, kind := range c.types {
+			byRust[c.output(kind)] = true
+		}
+	}
 	links := slices.DeleteFunc(commands.links, func(c *command) bool {
-		// Libtool doesn't clean up all that configure scripts do.
-		return !t.exists(c.out) || strings.HasPrefix(filepath.Base(c.out), "conftest")
+		// Libtool doesn't clean up all that configure scripts do. Rustc runs
+		// a compiler to link.
+		return !t.exists(c.out) || strings.HasPrefix(filepath.Base(c.out), "conftest") || byRust[c.out]
 	})
 	for _, out := range sortedNames(commands.combined) {
 		if output, ok := t.relative(out); ok && t.exists(out) {
 			t.refused = append(t.refused, refusal{Output: output, Reason: "combines objects into another one"})
 		}
 	}
-	libraries, programs := t.modules(links, commands.compiles)
+	libraries, programs := t.modules(links, commands.compiles, t.rustTargets(commands.crates))
 	pkg := &ir.Package{}
 	if len(libraries)+len(programs) == 0 {
 		return pkg
@@ -729,7 +744,7 @@ func (t *builtTree) uniqueName(name string, c *command, taken map[string]*comman
 }
 
 // modules determines what libraries and programs consist of.
-func (t *builtTree) modules(links []*command, compiles map[string]*command) (libraries, programs []*module) {
+func (t *builtTree) modules(links []*command, compiles map[string]*command, rust []*rustTarget) (libraries, programs []*module) {
 	// Of a library that was built both ways, convert the static one, but
 	// only the shared one knows its dependencies.
 	static, shared := map[string]*command{}, map[string]*command{}
@@ -761,6 +776,7 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 		}
 	}
 	aliases := t.linkedNames(shared, local)
+	t.addRustNames(rust, aliases, slices.Concat(sortedNames(local), sortedNames(binaries)))
 	fill := func(m *module, dependencies *command) bool {
 		same := m.link == dependencies
 		dependencies = resolveCopies(dependencies, m.link, static, compiles)
@@ -802,6 +818,15 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 		if fill(m, m.link) {
 			programs = append(programs, m)
 		}
+	}
+	for _, target := range rust {
+		m, err := t.rustModule(target, aliases)
+		if err != nil {
+			output, _ := t.relative(m.link.out)
+			t.refused = append(t.refused, refusal{Output: output, Reason: err.Error()})
+			continue
+		}
+		libraries = append(libraries, m)
 	}
 	return t.dropDependents(libraries, programs)
 }
@@ -1386,6 +1411,9 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 // ones that compile its sources. Those are separate, as GCC ignores -I flags
 // for directories that are also in includes, which would affect their order.
 func (m *module) library(deps []string, publicHeaders string) []ir.Target {
+	if m.rule != nil {
+		return []ir.Target{*m.rule}
+	}
 	targets := m.objects(deps, false)
 	main := ir.Target{
 		Name:       m.name,

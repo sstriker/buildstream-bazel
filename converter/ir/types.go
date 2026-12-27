@@ -1114,14 +1114,14 @@ type NativeRuleSpec struct {
 	SubPackage string
 }
 
-// NativeAttr is one attribute of a NativeRuleSpec. Exactly one of List / Str is
-// meaningful: when List is non-nil the attribute renders as a string list, else
-// as the scalar string Str. (Sufficient for the proto rule family — name/srcs/
-// deps/visibility; extend with typed variants if a recognizer needs bool/dict.)
+// NativeAttr is one attribute of a NativeRuleSpec. Exactly one of List / Dict /
+// Str is meaningful: when List is non-nil the attribute renders as a string
+// list, when Dict is non-nil as a dict of strings, else as the scalar string Str.
 type NativeAttr struct {
 	Name string
 	Str  string
 	List []string
+	Dict map[string]string `json:",omitempty"`
 	// Ident renders as a BARE identifier (unquoted) — e.g. `grpc_only = True`.
 	// Non-empty selects this form over Str; used for bool/keyword attribute
 	// values a native rule expects unquoted (cc_grpc_library's grpc_only).

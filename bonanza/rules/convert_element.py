@@ -30,7 +30,7 @@ INSTALLED = "conversion/installed"
 REPORT = "conversion/report.json"
 
 # Written by build systems, and of no use to the converted project.
-LEFTOVERS = re.compile(r".*\.(l?o|l?a|d|P?lo|Po|Plo|status)|config\.log|config\.cache|\.ninja_\w+")
+LEFTOVERS = re.compile(r".*\.(l?o|l?a|d|P?lo|Po|Plo|status|rmeta)|config\.log|config\.cache|\.ninja_\w+")
 
 
 def run(command, **kwargs):
@@ -381,7 +381,7 @@ filegroup(
     if options["stage"]:
         # Have Bazel pick the toolchain of the compiler that builds this element.
         text = re.sub(
-            r'^(cc_(?:binary|library)\(\n    name = .*\n)',
+            r'^((?:cc_(?:binary|library)|rust_\w+)\(\n    name = .*\n)',
             r'\1    exec_compatible_with = ["@bonanza_freedesktop_sdk//stages:%s"],\n' % options["stage"],
             text, flags=re.M)
     write("BUILD.bazel", "".join(loads) + text + "\n" + "\n".join(rules))
@@ -403,7 +403,7 @@ def main():
         delete_leftovers(placeholders, changes, recording)
         with open("BUILD.bazel", encoding="utf-8") as f:
             report["converted"] = re.findall(
-                r'^cc_\w+\(\n    name = "((?!internal_headers")(?![^"]*_objects_\d+")[^"]+)"', f.read(), re.M)
+                r'^(?:cc_\w+|rust_(?:binary|shared_library|static_library))\(\n    name = "((?!internal_headers")(?![^"]*_objects_\d+")[^"]+)"', f.read(), re.M)
         report["refused"] = load("conversion/refused.json")
         if report["converted"]:
             report["status"] = "partially converted" if report["refused"] else "converted"
