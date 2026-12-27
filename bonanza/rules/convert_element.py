@@ -152,8 +152,8 @@ def replay_changes(recording, build_root):
     for path in changes["deleted"]:
         if os.path.lexists(path):
             os.unlink(path)
-    if os.path.isdir(recording + "/files"):
-        shutil.copytree(recording + "/files", ".", dirs_exist_ok=True, copy_function=shutil.copyfile)
+    # Builds may create files by way of links to directories, like that of alsa-lib.
+    copy_files(recording + "/files", lambda path: not is_below(path, changes["links"]))
     placeholders = changes["compiled"]
     for path in placeholders:
         if not os.path.exists(path):
@@ -166,7 +166,33 @@ def replay_changes(recording, build_root):
             if target.startswith(root):
                 target = os.path.relpath(os.path.normpath(target)[len(root):], directory)
             os.symlink(target, path)
+    copy_files(recording + "/files", lambda path: not os.path.lexists(path) and is_inside(path, changes["links"]))
     return placeholders, changes
+
+
+def copy_files(source, condition):
+    for directory, _, names in os.walk(source):
+        for name in names:
+            path = os.path.relpath(os.path.join(directory, name), source)
+            if condition(path):
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                shutil.copyfile(os.path.join(directory, name), path)
+
+
+def is_below(path, directories):
+    while path := os.path.dirname(path):
+        if path in directories:
+            return True
+    return False
+
+
+def is_inside(path, links):
+    """Returns whether links to directories of the project lead to a path."""
+    root = os.path.realpath(".") + "/"
+    while path := os.path.dirname(path):
+        if path in links and not (os.path.isdir(path) and (os.path.realpath(path) + "/").startswith(root)):
+            return False
+    return True
 
 
 def delete_leftovers(placeholders, changes, recording):
@@ -175,8 +201,9 @@ def delete_leftovers(placeholders, changes, recording):
             os.unlink(path)
     for directory, _, names in os.walk(recording + "/files"):
         for name in names:
-            if LEFTOVERS.fullmatch(name):
-                os.unlink(os.path.join(directory[len(recording + "/files"):].lstrip("/"), name))
+            path = os.path.join(directory[len(recording + "/files"):].lstrip("/"), name)
+            if LEFTOVERS.fullmatch(name) and os.path.lexists(path):
+                os.unlink(path)
     # Links may refer to these, to each other, and to other elements.
     while True:
         dangling = [p for p in changes["links"] if os.path.islink(p) and not os.path.exists(p)]
