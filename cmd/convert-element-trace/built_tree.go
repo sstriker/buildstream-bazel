@@ -131,7 +131,7 @@ var flagsWithArgument = map[string]bool{
 
 // symbolFlags returns the options for the linker that affect which symbols a
 // program has, given an argument that starts with -Wl. The tests of audit wrap
-// malloc().
+// malloc(), and those of systemd have unused code that refers to missing symbols.
 func symbolFlags(a string) []string {
 	var result []string
 	args := strings.Split(a, ",")[1:]
@@ -141,6 +141,8 @@ func symbolFlags(a string) []string {
 		switch {
 		case arg == "export-dynamic" || args[i] == "-E":
 			result = append(result, "-rdynamic")
+		case arg == "gc-sections":
+			result = append(result, "-Wl,--gc-sections")
 		case name != "wrap" && name != "defsym":
 		case hasValue:
 			result = append(result, "-Wl,--"+name+"="+value)
@@ -1251,9 +1253,12 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 				Copts:        u.copts,
 				LocalDefines: defines,
 				Features:     u.features,
-				Deps:         append(slices.Clone(deps), m.deps...),
 				Linkstatic:   true,
 				Visibility:   []string{"//visibility:private"},
+				// Don't let others see the headers of these. Bazel searches the
+				// top level directories of all dependencies before anything
+				// else, so libppd would include the config.h of cups.
+				ImplementationDeps: append(slices.Clone(deps), m.deps...),
 			})
 		}
 		targets[i].Srcs = append(targets[i].Srcs, u.src)
@@ -1316,7 +1321,7 @@ func (m *module) program(deps []string) []ir.Target {
 		main.Copts = targets[0].Copts
 		main.LocalDefines = targets[0].LocalDefines
 		main.Features = targets[0].Features
-		main.Deps = targets[0].Deps
+		main.Deps = targets[0].ImplementationDeps
 		return []ir.Target{main}
 	}
 	if len(targets) == 0 {

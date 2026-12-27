@@ -191,11 +191,11 @@ func TestBuiltTree_ReplacedPlaceholder(t *testing.T) {
 
 func TestBuiltTree_LinkerOptions(t *testing.T) {
 	f := newBuiltTreeFixture(t, "x.c", "x", "y.c", "liby.so")
-	f.run("", "gcc x.c -o x -Wl,--as-needed -Wl,--wrap=malloc -Wl,-z,now,-wrap,free,-E -Wl,--defsym=a=b")
+	f.run("", "gcc x.c -o x -Wl,--as-needed -Wl,--wrap=malloc -Wl,-z,now,-wrap,free,-E -Wl,--defsym=a=b -Wl,--gc-sections")
 	f.run("", "gcc -shared y.c -o liby.so -Wl,--wrap=malloc")
 	targets := f.convert(f.tree())
 	expectList(t, "linkopts of x", targets["x"].LinkOpts,
-		"-Wl,--defsym=a=b", "-Wl,--wrap=free", "-Wl,--wrap=malloc", "-rdynamic")
+		"-Wl,--defsym=a=b", "-Wl,--gc-sections", "-Wl,--wrap=free", "-Wl,--wrap=malloc", "-rdynamic")
 	expectList(t, "copts of x", targets["x"].Copts)
 	// Would apply to everything that uses it.
 	expectList(t, "linkopts of y", targets["y"].LinkOpts)
@@ -422,7 +422,7 @@ func TestBuiltTree_ImportsAndExports(t *testing.T) {
 	}
 	targets := f.convert(tree)
 	expectList(t, "copts", targets["png16_objects_0"].Copts, "-Ielements/lcms/installed/usr/include/lcms2")
-	expectList(t, "deps of objects", targets["png16_objects_0"].Deps, "//elements/lcms:installed_headers", "//elements/zlib-ng:z")
+	expectList(t, "deps of objects", targets["png16_objects_0"].ImplementationDeps, "//elements/lcms:installed_headers", "//elements/zlib-ng:z")
 	expectList(t, "deps", targets["png16"].Deps, "//elements/zlib-ng:z", ":installed_headers", ":png16_objects_0")
 
 	exports := tree.exports(tree.convert([]byte(f.trace.String())))
