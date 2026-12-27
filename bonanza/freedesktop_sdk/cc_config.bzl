@@ -13,6 +13,14 @@ _COMPILE = [
     ACTION_NAMES.cpp_header_parsing,
 ]
 
+_PREPROCESS = [
+    ACTION_NAMES.preprocess_assemble,
+    ACTION_NAMES.c_compile,
+    ACTION_NAMES.cpp_compile,
+    ACTION_NAMES.cpp_header_parsing,
+    ACTION_NAMES.linkstamp_compile,
+]
+
 _LINK = [
     ACTION_NAMES.cpp_link_executable,
     ACTION_NAMES.cpp_link_dynamic_library,
@@ -34,6 +42,18 @@ def _sdk_cc_config_impl(ctx):
         compiler = "gcc",
         features = [
             feature(name = "supports_pic", enabled = True),
+            # Unlike the default one, this doesn't have -iquote for the top level
+            # directories of projects. Builds don't search these before
+            # any other: glibc has more than one version.h. Converted
+            # targets have -I flags for all directories that they need.
+            feature(
+                name = "include_paths",
+                enabled = True,
+                flag_sets = [flag_set(actions = _PREPROCESS, flag_groups = [
+                    flag_group(flags = ["-I%{include_paths}"], iterate_over = "include_paths"),
+                    flag_group(flags = ["-isystem", "%{system_include_paths}"], iterate_over = "system_include_paths"),
+                ])],
+            ),
             # Converted targets disable this one if the element compiles them
             # with other flags.
             _flags("element_copts", _COMPILE, ctx.attr.copts),

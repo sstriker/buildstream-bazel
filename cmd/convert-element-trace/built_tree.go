@@ -60,6 +60,9 @@ type buildEnvironment struct {
 	SystemLibraries []string `json:"system_libraries"`
 	// ToolchainCopts are options that Bazel's toolchain provides as well.
 	ToolchainCopts []string `json:"toolchain_copts"`
+	// WithoutLibc is whether Bazel's toolchain can't link programs, as it
+	// is for building the C library.
+	WithoutLibc bool `json:"without_libc"`
 }
 
 // headerGroup is headers of another element.
@@ -783,6 +786,13 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 		if fill(m, dependencies) {
 			libraries = append(libraries, m)
 		}
+	}
+	if t.environment.WithoutLibc {
+		for _, name := range sortedNames(binaries) {
+			output, _ := t.relative(binaries[name].out)
+			t.refused = append(t.refused, refusal{Output: output, Reason: "the toolchain has no C library to link programs with"})
+		}
+		binaries = nil
 	}
 	for _, name := range sortedNames(binaries) {
 		m := &module{name: name, link: binaries[name]}

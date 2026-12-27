@@ -14,7 +14,7 @@ which there are typically far fewer than there are in its sandbox. Only those
 have to be converted first.
 """
 
-load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "is_toolchain", "stage_of")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
 
 def repository_name(element):
@@ -103,6 +103,7 @@ def _bst_element_impl(rctx):
         "stage": stage_of(element) or "",
         "system_libraries": system_libraries,
         "toolchain_copts": SDK_COPTS,
+        "without_libc": stage_of(element) in STAGES_WITHOUT_LIBC,
     }
     rctx.file("options.json", json.encode(options))
     run_in_rootfs(

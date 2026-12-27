@@ -239,6 +239,7 @@ def build_environment(options, reads):
         "system_libraries": sorted({
             name for name in map(library_name, options["system_libraries"]) if name and name not in ("c", "gcc", "gcc_s")}),
         "toolchain_copts": options["toolchain_copts"],
+        "without_libc": options["without_libc"],
     }
 
 

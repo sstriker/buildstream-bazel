@@ -260,6 +260,19 @@ func TestBuiltTree_CombinedObjects(t *testing.T) {
 	}
 }
 
+func TestBuiltTree_WithoutLibc(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "x", "y.c", "liby.a")
+	f.run("", "gcc x.c -o x")
+	f.run("", "gcc -c y.c")
+	f.run("", "ar cr liby.a y.o")
+	tree := f.tree()
+	tree.environment.WithoutLibc = true
+	targets := f.convert(tree)
+	if _, ok := targets["y"]; !ok || len(tree.refused) != 1 || tree.refused[0].Output != "x" {
+		t.Errorf("got targets %v and refusals %v", targets, tree.refused)
+	}
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

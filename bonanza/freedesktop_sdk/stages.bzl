@@ -19,6 +19,9 @@ _JUNCTION = "cross-compilers/freedesktop-sdk-i686.bst:"
 
 STAGES = [stage for _, stage in _COMPILERS] + ["i686_stage1", "i686_seed"]
 
+# Stages whose compiler has no C library in any sandbox, as they only build that.
+STAGES_WITHOUT_LIBC = ["i686_stage1"]
+
 # What the compilers need to run, and to create programs.
 _PARTS = [
     "binary-seed",
