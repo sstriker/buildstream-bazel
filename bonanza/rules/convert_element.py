@@ -88,7 +88,7 @@ class Artifact:
 
     def headers(self):
         for path in [*self.files, *self.links]:
-            if "/include/" in path and self.resolve(path):
+            if is_header(path) and self.resolve(path):
                 yield path, "%s/%s" % (self.root, self.resolve(path))
 
     def include_directories(self):
@@ -118,6 +118,11 @@ class Artifact:
                 if resolved:
                     result[path] = resolved
         return result
+
+
+def is_header(path):
+    # Perl installs headers for its extensions in another directory.
+    return "/include/" in path or re.match(r"/?usr/lib/.*\.h$", path)
 
 
 def library_name(path):
@@ -192,7 +197,7 @@ def build_environment(options, reads):
     for name, dependency in options["dependencies"].items():
         files = {
             read: installed for read, installed in reads[name].items()
-            if "/include/" in read and os.path.exists("%s/%s/%s" % (dependency["path"], INSTALLED, installed))
+            if is_header(read) and os.path.exists("%s/%s/%s" % (dependency["path"], INSTALLED, installed))
         }
         if files:
             headers.append({
