@@ -117,10 +117,12 @@ func TestBuiltTree_Sysroot(t *testing.T) {
 
 func TestBuiltTree_ForcedFiles(t *testing.T) {
 	// Libgcc passes generated files with declarations.
-	f := newBuiltTreeFixture(t, "x.c", "x.vis", "x")
+	f := newBuiltTreeFixture(t, "x.c", "x.vis", "x", "y.c", "y")
 	f.run("", "gcc -nostdinc -include x.vis x.c -o x")
+	f.run("", "gcc --include=x.vis y.c -o y")
 	targets := f.convert(f.tree())
-	expectList(t, "copts", targets["x"].Copts, "-include", "elements/x/x.vis")
+	expectList(t, "copts of x", targets["x"].Copts, "-include", "elements/x/x.vis")
+	expectList(t, "copts of y", targets["y"].Copts, "-include", "elements/x/x.vis")
 	expectList(t, "headers", targets["internal_headers"].TextualHdrs, "x.vis")
 }
 
@@ -216,8 +218,8 @@ func TestBuiltTree_ExplicitStartupObjects(t *testing.T) {
 	targets := f.convert(f.tree())
 	expectList(t, "srcs", targets["x_objects_0"].Srcs, "a.cc")
 	expectList(t, "srcs", targets["b_x_objects_0"].Srcs, "b.cc")
-	// The compiler adds this one by itself.
-	expectList(t, "linkopts", targets["b_x"].LinkOpts, "-lstdc++")
+	// The compiler adds these by itself.
+	expectList(t, "linkopts", targets["b_x"].LinkOpts, "-lm", "-lstdc++")
 	for name, target := range targets {
 		if slices.Contains(target.LinkOpts, "-nostdlib") {
 			t.Errorf("%s has -nostdlib", name)

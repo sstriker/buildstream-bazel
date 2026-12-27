@@ -224,8 +224,8 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 	}
 	if !c.compile {
 		c.dropStartupObjects()
-		if cxx && !slices.Contains(c.libNames, "stdc++") {
-			c.libNames = append(c.libNames, "stdc++")
+		if cxx {
+			c.libNames = append(c.libNames, "stdc++", "m")
 		}
 	}
 	if c.compile && c.out == "" && len(c.srcs) == 1 {
@@ -313,6 +313,9 @@ func (p *driverParser) next() string {
 // withArgument handles flags whose argument is either part of them, or the
 // next one.
 func (p *driverParser) withArgument(a string) bool {
+	if value, ok := strings.CutPrefix(a, "--include="); ok {
+		a = "-include" + value
+	}
 	// Those that start with another one come first.
 	for _, flag := range []string{"-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-I", "-o", "-D", "-l", "-L"} {
 		value, ok := strings.CutPrefix(a, flag)
