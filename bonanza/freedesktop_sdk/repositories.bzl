@@ -187,6 +187,10 @@ def _built_element_impl(rctx):
     if result.return_code != 0:
         fail("Failed to build {}:\n{}".format(rctx.attr.element_name, result.stderr[-4000:]))
     rctx.delete("element.json")
+
+    # The sandbox would become part of the repository. Links in it that refer to
+    # devices, such as those in the tests of libeconf, make Bonanza fail.
+    rctx.delete("stage")
     rctx.file("BUILD.bazel", _build_file(outputs))
 
 built_element = repository_rule(
