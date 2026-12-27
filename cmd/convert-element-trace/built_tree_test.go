@@ -148,6 +148,23 @@ func TestBuiltTree_ModulesOfGlibc(t *testing.T) {
 	expectList(t, "deps", targets["x"].Deps, ":x_objects_0")
 }
 
+func TestBuiltTree_LinkedDirectories(t *testing.T) {
+	// The headers of alsa-lib include <alsa/x.h>.
+	f := newBuiltTreeFixture(t, "x.c", "include/x.h", "x")
+	if err := os.WriteFile(filepath.Join(f.root, "x.c"), []byte("#include <alsa/x.h>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"alsa", "unused"} {
+		if err := os.Symlink(".", filepath.Join(f.root, "include", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.run("", "gcc -Iinclude x.c -o x")
+	f.read("x.c")
+	f.read("include/x.h")
+	expectList(t, "headers", f.convert(f.tree())["internal_headers"].Hdrs, "include/alsa/x.h", "include/x.h")
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

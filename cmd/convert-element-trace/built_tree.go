@@ -994,6 +994,7 @@ func (t *builtTree) internalHeaders(reads []string, compiled, forced map[string]
 		return err != nil || !info.Mode().IsRegular()
 	})
 	included, parents := t.includedNames(reads)
+	reads = sliceutil.SortedUnique(append(reads, t.linkedHeaders(reads, included)...))
 	for _, p := range reads {
 		switch {
 		case isHeaderFile(p):
@@ -1057,8 +1058,33 @@ func isTextualHeader(p string) bool {
 // these can be used by #include.
 var includeDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(?:include(?:_next)?[ \t]*["<]([^">\n]+)[">]|define[ \t]+\w+[ \t]+["<]([^">\n]+\.[^">\n]+)[">])`)
 
-// includedNames returns the names of all files that code refers to, and whether
-// any of these are in a parent directory. Code is what has the extension of a
+// linkedHeaders returns additional paths of headers, by way of symlinks to
+// directories that code refers to. The ones of alsa-lib include <alsa/x.h>, where
+// alsa is a link to the directory that has these.
+func (t *builtTree) linkedHeaders(reads []string, included map[string]bool) []string {
+	var paths []string
+	_ = filepath.WalkDir(t.root, func(link string, entry os.DirEntry, err error) error {
+		if err != nil || entry.Type()&os.ModeSymlink == 0 || !included[entry.Name()+"/"] {
+			return nil
+		}
+		target, err := os.Readlink(link)
+		if err != nil || filepath.IsAbs(target) {
+			return nil
+		}
+		from, _ := filepath.Rel(t.root, link)
+		to := filepath.Join(filepath.Dir(from), target)
+		for _, p := range reads {
+			if rel, err := filepath.Rel(to, p); err == nil && isHeaderFile(p) && !strings.HasPrefix(rel, "../") {
+				paths = append(paths, filepath.Join(from, rel))
+			}
+		}
+		return nil
+	})
+	return paths
+}
+
+// includedNames returns the names of all files that code refers to, those of
+// directories with a trailing slash, and whether any are in a parent directory. Code is what has the extension of a
 // source file or header, and any other file that code includes.
 func (t *builtTree) includedNames(reads []string) (names map[string]bool, parents bool) {
 	names = map[string]bool{}
@@ -1070,6 +1096,11 @@ func (t *builtTree) includedNames(reads []string) (names map[string]bool, parent
 		for _, match := range includeDirective.FindAllSubmatch(body, -1) {
 			name := string(match[1]) + string(match[2])
 			names[filepath.Base(name)] = true
+			if directory := filepath.Dir(name); directory != "." {
+				for _, component := range strings.Split(directory, "/") {
+					names[component+"/"] = true
+				}
+			}
 			parents = parents || strings.HasPrefix(name, "../")
 		}
 	}
