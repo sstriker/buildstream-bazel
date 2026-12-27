@@ -485,6 +485,8 @@ type recordedCommands struct {
 	// archives has the last contents of static libraries, by their path.
 	archives map[string]*command
 	links    []*command
+	// combined has the commands that link objects into another object.
+	combined map[string]*command
 	// precompiled has the headers that got precompiled, by the path under
 	// which others include them.
 	precompiled map[string]string
@@ -493,7 +495,7 @@ type recordedCommands struct {
 }
 
 func newRecordedCommands(trace []byte) *recordedCommands {
-	r := &recordedCommands{compiles: map[string]*command{}, archives: map[string]*command{}, precompiled: map[string]string{}}
+	r := &recordedCommands{compiles: map[string]*command{}, archives: map[string]*command{}, combined: map[string]*command{}, precompiled: map[string]string{}}
 	for _, line := range strings.Split(string(trace), "\n") {
 		if rest, ok := strings.CutPrefix(line, `openat(AT_FDCWD, "`); ok {
 			if p, _, ok := strings.Cut(rest, `"`); ok {
@@ -538,6 +540,7 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		}
 	}
 	if ok && !c.compile {
+		r.resolveCombined(c)
 		r.resolveLibraryFiles(c)
 	}
 	switch {
@@ -557,6 +560,8 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		}
 		r.archives[c.out] = c
 		r.links = append(r.links, c)
+	case slices.Contains(c.copts, "-r"):
+		r.combined[c.out] = c
 	default:
 		r.links = append(r.links, c)
 	}
@@ -578,6 +583,20 @@ func (r *recordedCommands) replacePlaceholder(cwd string, argv []string) {
 			r.links[i] = &replacement
 		}
 	}
+}
+
+// resolveCombined replaces objects that consist of others by these. Glibc does
+// so for the code that starts programs.
+func (r *recordedCommands) resolveCombined(c *command) {
+	var objs []string
+	for _, obj := range c.objs {
+		if combined, ok := r.combined[obj]; ok && len(combined.srcs) == 0 {
+			objs = append(objs, combined.objs...)
+		} else {
+			objs = append(objs, obj)
+		}
+	}
+	c.objs = objs
 }
 
 // resolvePrecompiled has a compilation include the headers themselves, instead
@@ -635,6 +654,11 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 		// Libtool doesn't clean up all that configure scripts do.
 		return !t.exists(c.out) || strings.HasPrefix(filepath.Base(c.out), "conftest")
 	})
+	for _, out := range sortedNames(commands.combined) {
+		if output, ok := t.relative(out); ok && t.exists(out) {
+			t.refused = append(t.refused, refusal{Output: output, Reason: "combines objects into another one"})
+		}
+	}
 	libraries, programs := t.modules(links, commands.compiles)
 	pkg := &ir.Package{}
 	if len(libraries)+len(programs) == 0 {

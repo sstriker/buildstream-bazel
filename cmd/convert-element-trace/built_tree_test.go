@@ -245,6 +245,21 @@ func TestBuiltTree_EmbeddedFiles(t *testing.T) {
 	}
 }
 
+func TestBuiltTree_CombinedObjects(t *testing.T) {
+	f := newBuiltTreeFixture(t, "a.c", "b.c", "c.c", "start.o", "x")
+	for _, name := range []string{"a", "b", "c"} {
+		f.run("", "gcc -c "+name+".c")
+	}
+	f.run("", "gcc -nostdlib -r -o start.o a.o b.o")
+	f.run("", "gcc -o x c.o start.o")
+	tree := f.tree()
+	targets := f.convert(tree)
+	expectList(t, "srcs", targets["x"].Srcs, "a.c", "b.c", "c.c")
+	if len(targets) != 1 || len(tree.refused) != 1 || tree.refused[0].Output != "start.o" {
+		t.Errorf("got targets %v and refusals %v", targets, tree.refused)
+	}
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

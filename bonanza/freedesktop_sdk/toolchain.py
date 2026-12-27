@@ -45,6 +45,13 @@ lib={library_path}
 """
 
 
+# Programs that the compilers have to be able to create.
+TESTS = (
+    ("gcc", "c", "#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n"),
+    ("g++", "c++", "#include <iostream>\nint main() { std::cout << 1; }\n"),
+)
+
+
 class Toolchain:
     def __init__(self, layout, output, artifacts):
         self.layout = layout
@@ -166,14 +173,20 @@ class Toolchain:
     def test(self, gcc):
         """Fails if the compiler can't create programs."""
         directory = os.path.dirname(self.output)
-        for name, language, source in (
-                ("gcc", "c", "#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n"),
-                ("g++", "c++", "#include <iostream>\nint main() { std::cout << 1; }\n")):
+        names = [n for _, names in self.layout for n in names]
+        if any("gcc-stage1" in n for n in names) and not any(n.endswith("/glibc.bst") for n in names):
+            # Builds the C library, and is not used for anything else.
+            tests = (("gcc", "c", "int main(void) { return 0; }\n"),)
+            options = ["-c"]
+        else:
+            tests = TESTS
+            options = []
+        for name, language, source in tests:
             # The compiler that builds the C library does not have one for C++.
-            if name == "g++" and any("gcc-stage1" in n for _, names in self.layout for n in names):
+            if name == "g++" and any("gcc-stage1" in n for n in names):
                 continue
             result = subprocess.run(
-                [os.path.relpath("%s/bin/%s" % (self.output, name)), "-x", language, "-", "-o", "test.out", "-O2"],
+                [os.path.relpath("%s/bin/%s" % (self.output, name)), "-x", language, "-", "-o", "test.out", "-O2", *options],
                 input=source.encode(), stdout=sys.stderr)
             if result.returncode:
                 sys.exit("%s of %s does not work" % (name, directory))
