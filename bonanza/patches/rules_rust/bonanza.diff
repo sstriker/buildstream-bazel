@@ -1,3 +1,25 @@
+diff --git cargo/private/cargo_build_script_runner/bin.rs cargo/private/cargo_build_script_runner/bin.rs
+--- cargo/private/cargo_build_script_runner/bin.rs
++++ cargo/private/cargo_build_script_runner/bin.rs
+@@ -131,7 +131,17 @@
+     let working_directory = resolve_rundir(&rundir, &exec_root, &manifest_dir)?;
+ 
+     let script_path = exec_root.join(&progname);
+-    let mut command = Command::new(&script_path);
++    // A program that runs the script, such as in a sandbox that has the
++    // programs which the script uses.
++    let mut command = match env::var("CARGO_BUILD_SCRIPT_WRAPPER") {
++        Ok(wrapper) => {
++            let wrapper = wrapper.trim_start_matches("${pwd}/");
++            let mut command = Command::new(exec_root.join(wrapper));
++            command.arg(&script_path);
++            command
++        }
++        Err(_) => Command::new(&script_path),
++    };
+     command
+         .current_dir(&working_directory)
+         .envs(target_env_vars)
 diff --git cargo/private/cargo_build_script_wrapper.bzl cargo/private/cargo_build_script_wrapper.bzl
 --- cargo/private/cargo_build_script_wrapper.bzl
 +++ cargo/private/cargo_build_script_wrapper.bzl

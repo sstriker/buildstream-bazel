@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
 	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
@@ -228,4 +229,44 @@ func (f *headerFinder) addHeaders(out *ir.Target, t Target, installed []string) 
 		out.Srcs = appendUnique(out.Srcs, header)
 	}
 	out.TextualHdrs = nil
+}
+
+// addHeadersOfInputs declares what generated sources include, as far as that
+// is known from the files that they get generated from: parsers have the code of
+// their grammar, and those for the types of headers include these.
+func (f *headerFinder) addHeadersOfInputs(out *ir.Target, t Target, generated []*ninja.Build) {
+	for _, src := range t.TargetSources {
+		if !src.IsCompile() {
+			continue
+		}
+		var sources []string
+		for _, build := range generated {
+			for _, path := range slices.Concat(build.Inputs, build.ImplicitInputs) {
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(f.opts.BuildDir, path)
+				}
+				if rel := projectInclude(filepath.Clean(path), f.opts.SourceRoot); rel != "" && !isUnderDir(path, f.opts.BuildDir) {
+					sources = append(sources, rel)
+				}
+			}
+		}
+		found := f.find(sources, src.Parameters)
+		for _, rel := range sources {
+			if isHeaderFile(rel) {
+				found.headers = append(found.headers, rel)
+				found.directories = append(found.directories, filepath.ToSlash(filepath.Dir(rel)))
+			}
+		}
+		if out.Kind == ir.KindCCLibrary {
+			out.Hdrs = sliceutil.SortedUnique(append(out.Hdrs, found.headers...))
+			out.TextualHdrs = sliceutil.SortedUnique(append(out.TextualHdrs, found.textual...))
+		} else {
+			for _, header := range slices.Concat(found.headers, found.textual) {
+				out.Srcs = appendUnique(out.Srcs, header)
+			}
+		}
+		for _, dir := range found.directories {
+			out.Includes = appendUnique(out.Includes, dir)
+		}
+	}
 }

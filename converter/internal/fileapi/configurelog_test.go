@@ -3,6 +3,7 @@ package fileapi_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/fileapi"
@@ -164,6 +165,36 @@ func TestLoadConfigureLogYAML_FindPackageFound(t *testing.T) {
 	}
 	if events[1].Found == nil || events[1].Found.IsFound {
 		t.Errorf("event[1].Found: %+v", events[1].Found)
+	}
+}
+
+// cmake 4.3 tells more about components than their names.
+func TestLoadConfigureLogYAML_ComponentMappings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.yaml")
+	if err := os.WriteFile(path, []byte(`---
+events:
+  -
+    kind: "find_package-v1"
+    name: "SDL3"
+    components:
+      -
+        name: "Headers"
+        required: true
+        found: true
+      -
+        name: "SDL3-shared"
+        required: true
+        found: false
+...
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events, err := fileapi.LoadConfigureLogYAML(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := events[0].Components, []fileapi.EventComponent{"Headers", "SDL3-shared"}; !slices.Equal(got, want) {
+		t.Errorf("components are %q, want %q", got, want)
 	}
 }
 

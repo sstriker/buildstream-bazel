@@ -22,11 +22,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/converter/emit/bazel"
@@ -47,6 +50,9 @@ type args struct {
 	infoDir                   string // offline mode: pre-recorded meson-info dir
 	outBuild                  string
 	outFailure                string
+	outReport                 string
+	outExports                string
+	elementSourceRoot         string
 	outBundleDir              string
 	importsManifest           string
 	mesonExtraArgs            []string
@@ -102,6 +108,9 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	fs.StringVar(&a.infoDir, "info-dir", "", "skip meson invocation; read intro-*.json from this dir (testing). Still requires --source-root.")
 	fs.StringVar(&a.outBuild, "out-build", "BUILD.bazel.out", "destination path for generated BUILD.bazel.out")
 	fs.StringVar(&a.outFailure, "out-failure", "", "write Tier-1 failure JSON here on per-codebase errors (optional)")
+	fs.StringVar(&a.outReport, "out-report", "", "write JSON here with the custom targets that got left out, as they can't be converted while no library or program needs them (optional)")
+	fs.StringVar(&a.outExports, "out-exports", "", "write an imports manifest here, which has the libraries that get installed (optional)")
+	fs.StringVar(&a.elementSourceRoot, "element-source-root", "", "absolute path of the directory that is the Bazel package, if it isn't the one with the project's meson.build but one above it (optional)")
 	fs.StringVar(&a.outBundleDir, "out-bundle-dir", "", "directory for synthesized pkg-config bundle (optional; v1 emits an empty bundle)")
 	fs.StringVar(&a.importsManifest, "imports-manifest", "", "path to JSON imports manifest mapping cross-element meson dependency names to Bazel labels (optional)")
 	var mesonArgs string
@@ -240,8 +249,12 @@ func run(a args) error {
 		}
 	}
 
-	pkg, err := Lower(intro, LowerOptions{
-		SourceRoot: a.sourceRoot,
+	root := a.sourceRoot
+	if a.elementSourceRoot != "" {
+		root = a.elementSourceRoot
+	}
+	pkg, report, err := LowerWithReport(intro, LowerOptions{
+		SourceRoot: root,
 		BuildDir:   buildDir,
 		Imports:    imports,
 	})
@@ -309,6 +322,17 @@ func run(a args) error {
 		return err
 	}
 
+	if a.outReport != "" {
+		if err := writeJSONFile(a.outReport, report); err != nil {
+			return err
+		}
+	}
+	if a.outExports != "" {
+		if err := writeJSONFile(a.outExports, exportsManifest(pkg.Name, a.bazelPackagePath, report.libraries)); err != nil {
+			return err
+		}
+	}
+
 	if a.outBundleDir != "" {
 		// v1: emit an empty bundle directory. The genrule contract
 		// requires the declared output to exist; the synthesis of
@@ -326,4 +350,25 @@ func handleError(a args, err error) int {
 		return exitTier1
 	}
 	return exitTier2
+}
+
+// exportsManifest describes the libraries of a package to those that use it.
+func exportsManifest(name, packagePath string, libraries map[string]string) *manifest.Imports {
+	element := &manifest.Element{Name: name}
+	for _, library := range slices.Sorted(maps.Keys(libraries)) {
+		element.Exports = append(element.Exports, &manifest.Export{
+			CMakeTarget:   name + "::" + library,
+			BazelLabel:    "//" + packagePath + ":" + libraries[library],
+			LinkLibraries: []string{library},
+		})
+	}
+	return &manifest.Imports{Version: 1, Elements: []*manifest.Element{element}}
+}
+
+func writeJSONFile(path string, value any) error {
+	content, err := json.MarshalIndent(value, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(content, '\n'), 0o644)
 }

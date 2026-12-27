@@ -2,6 +2,7 @@ package lower
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/shadow"
@@ -512,6 +513,12 @@ func classifyMultiCommandPipeline(call shadow.ExecuteProcessCall, driver string,
 	}
 }
 
+// isMessage returns whether a call only prints a message, that nothing captures.
+func isMessage(argv []string, call shadow.ExecuteProcessCall) bool {
+	return isCMakeDriver(argv[0]) && len(argv) > 2 && argv[1] == "-E" && (argv[2] == "echo" || argv[2] == "echo_append") &&
+		call.OutputFile == "" && call.ErrorFile == "" && call.OutputVariable == "" && call.ErrorVariable == ""
+}
+
 // classifyCMakeEBuiltin recognizes `cmake -E <op>` builtins. Returns (result,
 // true) when argv[0] is a cmake driver invoked with `-E` (this overrides
 // stamp / probe / file-producing patterns even when the call also sets
@@ -683,6 +690,9 @@ func Classify(call shadow.ExecuteProcessCall) ClassifyResult {
 	// cmake -E builtin recognition first — overrides stamp /
 	// probe / file-producing patterns even if the call also
 	// happens to set OutputFile.
+	if isMessage(argv, call) {
+		return ClassifyResult{Bucket: BucketCMakeE, Reason: "cmake -E " + argv[2] + " prints a message", CMakeEOp: "console_noop"}
+	}
 	if res, ok := classifyCMakeEBuiltin(argv); ok {
 		return res
 	}
@@ -789,13 +799,8 @@ func Classify(call shadow.ExecuteProcessCall) ClassifyResult {
 		}
 	}
 
-	// `<tool> --version` only reports on the tool, whichever tool it is
-	// (SDL asks wayland-scanner). The answer is used at configure time.
-	if len(realArgv) == 2 && realArgv[1] == "--version" && call.OutputFile == "" {
-		return ClassifyResult{
-			Bucket: BucketProbe,
-			Reason: realDriver + " --version is a tool version query" + outputContext(call),
-		}
+	if res, ok := classifyQueryOfTool(realDriver, realArgv, call); ok {
+		return res
 	}
 
 	// File-producing fallback. OUTPUT_FILE is the strong
@@ -820,6 +825,25 @@ func Classify(call shadow.ExecuteProcessCall) ClassifyResult {
 		Bucket: BucketRefuse,
 		Reason: unliftableShapeReason(driver, call),
 	}
+}
+
+// classifyQueryOfTool recognizes calls that only tell something about a tool,
+// whichever tool it is.
+func classifyQueryOfTool(driver string, argv []string, call shadow.ExecuteProcessCall) (ClassifyResult, bool) {
+	if call.OutputFile != "" {
+		return ClassifyResult{}, false
+	}
+	// find_program() yields this if there is no such program. Running it
+	// fails, so it has no effect.
+	if strings.HasSuffix(argv[0], "-NOTFOUND") {
+		return ClassifyResult{Bucket: BucketProbe, Reason: argv[0] + " is a tool that does not exist" + outputContext(call)}, true
+	}
+	// Such as SDL asking wayland-scanner, or x265 asking nasm. The answer is
+	// used at configure time.
+	if len(argv) == 2 && slices.Contains([]string{"--version", "-version", "-V", "-v", "--help"}, argv[1]) {
+		return ClassifyResult{Bucket: BucketProbe, Reason: driver + " " + argv[1] + " is a query of the tool's version or options" + outputContext(call)}, true
+	}
+	return ClassifyResult{}, false
 }
 
 // unliftableShapeReason builds a structural diagnosis for a

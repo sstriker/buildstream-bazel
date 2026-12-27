@@ -290,6 +290,7 @@ def use_introspection(directory, repository, repositories):
             with open(path + "/BUILD.bazel", encoding="utf-8") as f:
                 lines = f.readlines()
             add_headers(lines, deps)
+            adjust.use_sandbox(lines, "sandbox_" + repository.removeprefix("bst_"))
             write(path + "/BUILD.bazel", "".join(lines))
     targets = report["targets"] or compiled_targets()
     libraries = [e for e in report["exports"] if e.get("kind") != "executable"]
@@ -306,7 +307,8 @@ def compiled_targets():
             with open(path + "/BUILD.bazel", encoding="utf-8") as f:
                 for rule in re.split(r"^\)\n", f.read(), flags=re.M):
                     match = re.search(r'^cc_(?:binary|library|shared_library)\(\n    name = "([^"]+)"', rule, re.M)
-                    if match and '"manual"' not in rule:
+                    # What only the package itself can use gets built if it does.
+                    if match and '"manual"' not in rule and "//visibility:private" not in rule:
                         result.append("//%s:%s" % (os.path.relpath(path, ".").removeprefix("."), match[1]))
     return sorted(result)
 
@@ -325,7 +327,7 @@ def add_headers(lines, deps):
 
 
 def exported_names(exports):
-    return {name for element in exports for export in element.get("exports") or () for name in export["link_libraries"]}
+    return {name for element in exports for export in element.get("exports") or () for name in export.get("link_libraries") or ()}
 
 
 def converted_exports(options):
@@ -333,9 +335,14 @@ def converted_exports(options):
     exports = load(EXPORTS)["elements"] if os.path.exists(EXPORTS) else []
     prefix = "//%s:" % options["package_path"]
     for element in exports:
+        targets = set()
         for export in element.get("exports") or ():
-            export["bazel_label"] = "@%s//:%s" % (
-                options["repository"], export["bazel_label"].removeprefix(prefix))
+            target = export["bazel_label"].removeprefix(prefix)
+            export["bazel_label"] = "@%s//:%s" % (options["repository"], target)
+            # A project can export the same name for a static and a shared library.
+            if export.get("cmake_target") in targets:
+                export["cmake_target"] = "%s::%s" % (options["repository"], target)
+            targets.add(export.get("cmake_target"))
     return exports
 
 
@@ -346,7 +353,7 @@ def inherited_exports(options, names):
         for element in load("%s/%s" % (parent, EXPORTS))["elements"]:
             exports += [
                 export for export in element.get("exports") or ()
-                if names.intersection(export["link_libraries"]) and "//:installed_" not in export["bazel_label"]]
+                if names.intersection(export.get("link_libraries") or ()) and "//:installed_" not in export["bazel_label"]]
     return exports
 
 
@@ -416,7 +423,7 @@ def add_names(options, artifact, exports, rules):
     prefix = "@%s//" % options["repository"]
     labels = {}
     for export in exports:
-        for name in export["link_libraries"]:
+        for name in export.get("link_libraries") or ():
             labels.setdefault(name, export["bazel_label"].replace(prefix, "//"))
     for name in sorted({library_name(path) for path in artifact.libraries()} & labels.keys()):
         rules.append("""\

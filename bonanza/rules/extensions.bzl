@@ -5,6 +5,7 @@ load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "ru
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
+load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":introspected_element.bzl", "introspected_element", "introspected_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
@@ -138,6 +139,18 @@ def _elements_impl(module_ctx):
                 **attributes
             )
             conversion["converter"] = converter
+            element_sandbox(
+                name = sandbox_name(name),
+                dependencies = {
+                    dependency: "{}{}//:BUILD.bazel".format(base, artifact_name(dependency))
+                    for _, names in element["layout"]
+                    for dependency in names
+                },
+                element_name = name,
+                environment = json.encode(element["public"]["environment"]),
+                layout = json.encode(element["layout"]),
+                script = base + "sandbox//:in_sandbox.py",
+            )
         bst_element(
             name = repository_name(name),
             artifact_label = "@freedesktop_sdk" + target_name(name),

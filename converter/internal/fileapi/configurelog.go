@@ -76,7 +76,7 @@ type Event struct {
 
 	// Components is the list of COMPONENTS / OPTIONAL_COMPONENTS the
 	// find_package() call requested. Set on find_package-v1.
-	Components []string `yaml:"components,omitempty"`
+	Components []EventComponent `yaml:"components,omitempty"`
 
 	// Found is set on find_package-v1: the resolved package metadata
 	// (or absence when the package wasn't located).
@@ -97,6 +97,26 @@ type Event struct {
 	// decoded from a typed accessor and the caller didn't request
 	// the raw node.
 	Raw yaml.Node `yaml:"-"`
+}
+
+// EventComponent is the name of a component that a find_package() call
+// requested. cmake 4.3 made these mappings, which also tell whether it is
+// required and got found. Those before had the names only.
+type EventComponent string
+
+// UnmarshalYAML decodes both formats.
+func (c *EventComponent) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return value.Decode((*string)(c))
+	}
+	var fields struct {
+		Name string `yaml:"name"`
+	}
+	if err := value.Decode(&fields); err != nil {
+		return err
+	}
+	*c = EventComponent(fields.Name)
+	return nil
 }
 
 // EventDirectories carries the source and build directories cmake set

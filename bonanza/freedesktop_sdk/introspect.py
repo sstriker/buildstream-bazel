@@ -41,8 +41,9 @@ for argument; do
         # Commands may continue after a failure. The first conversion counts.
         [ -e {0}/status ] && exit 113
         {0}/convert-element-cargo --cargo={1} --source-root={2} --directory="$PWD" --out-root={0}/files \\
-            --out-report={0}/report.json --out-failure={0}/failure.json -- "$@"
+            --out-report={0}/report.json --out-failure={0}/failure.json -- "$@" 2> {0}/log
         echo $? > {0}/status
+        cat {0}/log >&2
         exit 113
         ;;
     -*|+*) ;;
@@ -65,8 +66,9 @@ PATH="${{PATH#{0}/bin:}}"
 {0}/convert-element-cmake --element-source-root={2} --bazel-package-path={3} --imports-manifest={0}/imports.json \\
     --allow-cmake-version-mismatch --cmake-script-bake --detect-fused-sources --split-packages \\
     --out-build={0}/files/BUILD.bazel --out-config-settings={0}/files/config/BUILD.bazel \\
-    --out-exports={0}/exports.json --out-failure={0}/failure.json -- "$@"
+    --out-exports={0}/exports.json --out-failure={0}/failure.json -- "$@" 2> {0}/log
 echo $? > {0}/status
+cat {0}/log >&2
 exit 113
 """
 
@@ -78,9 +80,11 @@ for argument; do
         [ -e {0}/status ] && exit 113
         # The converter runs Meson itself.
         PATH="${{PATH#{0}/bin:}}"
-        {0}/convert-element-meson --bazel-package-path={3} --imports-manifest={0}/imports.json \\
-            --out-build={0}/files/BUILD.bazel --out-failure={0}/failure.json -- "$@"
+        {0}/convert-element-meson --element-source-root={2} --bazel-package-path={3} --imports-manifest={0}/imports.json \\
+            --out-build={0}/files/BUILD.bazel --out-exports={0}/exports.json --out-report={0}/report.json \\
+            --out-failure={0}/failure.json -- "$@" 2> {0}/log
         echo $? > {0}/status
+        cat {0}/log >&2
         exit 113
         ;;
     -*) ;;
@@ -248,7 +252,11 @@ class Introspection(build_element.Build):
             return
         with open(directory + "/status", encoding="utf-8") as f:
             if f.read().strip() != "0":
-                sys.exit("The converter failed")
+                with open(directory + "/log", encoding="utf-8", errors="replace") as log:
+                    message = log.read().strip()[-1000:]
+                build_element.write(self.output + "/failure.json", json.dumps(
+                    {"tier": 2, "code": "converter-error", "message": message}, indent=1))
+                return
         files, report = {}, {"exports": [], "headers": [], "targets": []}
         for name in ("report", "exports"):
             if os.path.exists("%s/%s.json" % (directory, name)):

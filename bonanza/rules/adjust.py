@@ -53,3 +53,52 @@ def use_rootfs(lines):
         add_to(lines, begin, end, "tools", ["@ubuntu_rootfs//:enter.sh"])
         # Not in tools, as Bonanza wants these to be executable.
         add_to(lines, begin, end, "srcs", ["@ubuntu_rootfs//:rootfs"])
+
+
+# Crates that only help build scripts to ask or run the compiler.
+COMPILER_CRATES = re.compile(r"(autocfg|cc|cfg_aliases|find_msvc_tools|rustc_version|rustversion|semver|shlex|version_check|vcpkg)([-_.].*)?")
+
+
+def use_sandbox(lines, repository):
+    """Runs programs that generate code in the sandbox of the element."""
+    enter, files = "@%s//:enter.sh" % repository, "@%s//:files" % repository
+    begin = 0
+    for i, line in enumerate(lines):
+        if re.match(r"\w+\(\n", line):
+            begin = i
+        elif line != ")\n":
+            continue
+        elif lines[begin] == "genrule(\n":
+            command = next(j for j in range(begin, i) if lines[j].startswith("    cmd = "))
+            text = re.fullmatch(r'    cmd = "((?:[^"\\]|\\.)*)",\n', lines[command])
+            if not text:
+                raise ValueError("Unexpected format of a command: " + lines[command])
+            program = re.match(r"[\w.+-]+(?= )", text[1])
+            if program and program[0] in BASIC_COMMANDS - {"env", "sh", "bash"} and not re.search(r"[;&|`]|\$\$\(", text[1]):
+                continue
+            lines[command] = "    cmd = \"$(execpath %s) /bin/sh -e -c '%s'\",\n" % (enter, text[1].replace("'", "'\\\\''"))
+            add_to(lines, begin, i, "tools", [enter])
+            # Not in tools, as Bonanza wants these to be executable.
+            add_to(lines, begin, i, "srcs", [files])
+        elif lines[begin] == "cargo_build_script(\n":
+            rule = "".join(lines[begin:i])
+            deps = re.search(r"^    deps = \[(.*?)\]", rule, re.M | re.S)
+            names = re.findall(r'[/:]([^/:"]+)"', deps[1]) if deps else []
+            if all(COMPILER_CRATES.fullmatch(name) for name in names):
+                continue
+            set_variable(lines, begin, i, "build_script_env", "CARGO_BUILD_SCRIPT_WRAPPER", "$(execpath %s)" % enter)
+            add_to(lines, begin, i, "tools", [enter, files])
+
+
+def set_variable(lines, begin, end, attribute, name, value):
+    """Extends an attribute, that a dictionary is the value of."""
+    entry = '        "%s": "%s",\n' % (name, value)
+    for i in range(begin, end):
+        single = re.fullmatch(r"    %s = \{(.+)\},\n" % attribute, lines[i])
+        if single:
+            lines[i] = "    %s = {\n        %s,\n%s    },\n" % (attribute, single[1], entry)
+            return
+        if lines[i] == "    %s = {\n" % attribute:
+            lines[i] += entry
+            return
+    lines[end - 1] += "    %s = {\n%s    },\n" % (attribute, entry)

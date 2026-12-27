@@ -501,6 +501,22 @@ func TestClassify_Buckets(t *testing.T) {
 			bucket: BucketProbe,
 		},
 		{
+			name: "nasm -v with OUTPUT_VARIABLE → probe",
+			call: shadow.ExecuteProcessCall{
+				Commands:       [][]string{{"/usr/bin/nasm", "-v"}},
+				OutputVariable: "NASM_VERSION",
+			},
+			bucket: BucketProbe,
+		},
+		{
+			name: "tool that find_program() didn't find → probe",
+			call: shadow.ExecuteProcessCall{
+				Commands:       [][]string{{"GIT_EXECUTABLE-NOTFOUND", "rev-parse", "HEAD"}},
+				OutputVariable: "REV",
+			},
+			bucket: BucketProbe,
+		},
+		{
 			name: "cc -Wl,--version with OUTPUT_VARIABLE → probe (linker capability)",
 			call: shadow.ExecuteProcessCall{
 				Commands:       [][]string{{"cc", "-Wl,--version", "-o", "/dev/null"}},

@@ -22,6 +22,7 @@ def _freedesktop_sdk_impl(mctx):
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
     selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])
     selected_files(name = "converter_meson", files = ["@converter_tools//:bin/convert-element-meson"])
+    selected_files(name = "sandbox", files = ["//:build_element.py", "//:in_sandbox.py", "//:namespaces.py"])
     project_repo(name = "project", commit = lock["commit"])
     elements_repo(
         name = "freedesktop_sdk",
