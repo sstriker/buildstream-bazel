@@ -276,6 +276,12 @@ func (p *driverParser) modeOrIgnored(a string) bool {
 		p.next()
 	case strings.HasPrefix(a, "-M"), strings.HasPrefix(a, "-Wp,-M"):
 		// Writes dependencies to a file.
+	case strings.HasPrefix(a, "--sysroot="), a == "--sysroot":
+		// The toolchain has its own. Building GCC sets it for libraries,
+		// which its new compiler builds.
+		if a == "--sysroot" {
+			p.next()
+		}
 	case a == "-x" || a == "--param" || a == "-target":
 		p.copts = append(p.copts, a, p.next())
 	default:

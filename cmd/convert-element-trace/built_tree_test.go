@@ -106,6 +106,15 @@ func TestBuiltTree_MissingIncludeDirectories(t *testing.T) {
 	expectList(t, "copts", f.convert(f.tree())["x"].Copts, "-Werror=format=2")
 }
 
+func TestBuiltTree_Sysroot(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "x", "y.c", "y")
+	f.run("", "gcc --sysroot=/cross-installation -mshstk x.c -o x")
+	f.run("", "gcc --sysroot /cross-installation y.c -o y")
+	targets := f.convert(f.tree())
+	expectList(t, "copts of x", targets["x"].Copts, "-mshstk")
+	expectList(t, "copts of y", targets["y"].Copts)
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")
