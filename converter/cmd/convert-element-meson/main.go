@@ -127,6 +127,16 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	// records absolute source paths in intro-targets.json's
 	// `sources` field, and Lower() refuses absolute paths without
 	// a source-root to project against.
+	if command := fs.Args(); len(command) > 0 {
+		directory, err := os.Getwd()
+		if err == nil {
+			err = applyMesonCommand(&a, command, directory)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "convert-element-meson: %v\n", err)
+			return a, exitUsage
+		}
+	}
 	if a.sourceRoot == "" {
 		fmt.Fprintln(stderr, "convert-element-meson: --source-root is required (also in --info-dir mode; introspection sources are absolute paths)")
 		fs.Usage()
@@ -148,7 +158,7 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 		a.sourceRoot = abs
 	}
 	if mesonArgs != "" {
-		a.mesonExtraArgs = strings.Fields(mesonArgs)
+		a.mesonExtraArgs = append(a.mesonExtraArgs, strings.Fields(mesonArgs)...)
 	}
 	return a, exitSuccess
 }

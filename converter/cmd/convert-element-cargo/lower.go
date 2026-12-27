@@ -1,9 +1,11 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -29,7 +31,7 @@ type lowerOptions struct {
 // run in the directory of their BUILD file, and macros look for files there.
 // The second result has the labels of what is not just a dependency.
 func lower(graph *unitGraph, meta *metadata, opts lowerOptions) (map[string]*ir.Package, []string, error) {
-	l := &lowerer{graph: graph, opts: opts, packages: map[string]*cargoPackage{}}
+	l := &lowerer{graph: graph, opts: opts, packages: map[string]*cargoPackage{}, shared: map[string]sharedFiles{}}
 	for i := range meta.Packages {
 		l.packages[meta.Packages[i].ID] = &meta.Packages[i]
 	}
@@ -38,16 +40,26 @@ func lower(graph *unitGraph, meta *metadata, opts lowerOptions) (map[string]*ir.
 	}
 	l.assignNames()
 	result, public := map[string]*ir.Package{}, []string{}
-	for _, r := range l.rules {
-		pkg := result[r.dir]
-		if pkg == nil {
-			pkg = &ir.Package{}
-			result[r.dir] = pkg
+	at := func(dir string) *ir.Package {
+		if result[dir] == nil {
+			result[dir] = &ir.Package{}
 		}
-		pkg.Targets = append(pkg.Targets, l.target(r))
+		return result[dir]
+	}
+	for _, r := range l.rules {
+		at(r.dir).Targets = append(at(r.dir).Targets, l.target(r))
 		if r.public {
 			public = append(public, l.absoluteLabel(r))
 		}
+	}
+	for _, label := range slices.Sorted(maps.Keys(l.shared)) {
+		s := l.shared[label]
+		at(s.dir).Targets = append(at(s.dir).Targets, ir.Target{Name: s.name, Kind: ir.KindNativeRule, NativeRule: &ir.NativeRuleSpec{
+			Kind: "filegroup",
+			Attrs: []ir.NativeAttr{
+				{Name: "srcs", Glob: &ir.NativeGlob{Include: s.include, Exclude: []string{"**/* *", "**/BUILD.bazel"}, AllowEmpty: true}},
+			},
+		}})
 	}
 	slices.Sort(public)
 	return result, public, nil
@@ -62,6 +74,13 @@ type lowerer struct {
 	// for libraries that have other types as well.
 	rules  []*rule
 	byUnit map[int]*rule
+	// shared has files that crates use from directories of others, by label.
+	shared map[string]sharedFiles
+}
+
+type sharedFiles struct {
+	dir, name string
+	include   []string
 }
 
 // rule is a target of Bazel.
@@ -375,13 +394,13 @@ func (l *lowerer) target(r *rule) ir.Target {
 		spec.LoadFrom = cargoRules
 		// These may read any file of the package, including its code.
 		files.Exclude = append([]string{"**/* *", "BUILD.bazel", "target/**"}, nested...)
-		spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "data", Glob: files})
+		spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "data", Glob: files, List: l.filesElsewhere(r)})
 		str("links", r.pkg.Links)
 		str("pkg_name", r.pkg.Name)
 		list("deps", deps)
 		list("link_deps", l.linkDeps(r))
 	} else {
-		spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "compile_data", Glob: files})
+		spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "compile_data", Glob: files, List: l.filesElsewhere(r)})
 		for _, script := range r.scripts {
 			deps = append(deps, l.label(r, l.byUnit[script]))
 		}
@@ -463,6 +482,68 @@ func (l *lowerer) mentions(r *rule, variable string) bool {
 		return nil
 	})
 	return found
+}
+
+var parentPath = regexp.MustCompile(`"((?:\.\./)+[^"*{}$\n]*)"`)
+
+// filesElsewhere returns labels for files that the code of a crate refers to,
+// but which are not in the crate's own directory. These are relative to either
+// that directory, for build scripts, or the file that includes them. Only
+// crates of the project itself have these, as others get packaged separately.
+func (l *lowerer) filesElsewhere(r *rule) []string {
+	if r.pkg.Source != "" || r.dir == "." {
+		return nil
+	}
+	source := r.unit
+	if r.compiles != nil {
+		source = r.compiles
+	}
+	labels := map[string]bool{}
+	_ = filepath.WalkDir(filepath.Dir(source.Target.SrcPath), func(p string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(p) != ".rs" {
+			return nil
+		}
+		body, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		for _, match := range parentPath.FindAllSubmatch(body, -1) {
+			base := filepath.Dir(p)
+			if r.compiles != nil {
+				base = filepath.Dir(r.pkg.ManifestPath)
+			}
+			rel, err := filepath.Rel(l.opts.SourceRoot, filepath.Join(base, string(match[1])))
+			if err != nil || rel == "." || strings.HasPrefix(rel, "..") || strings.HasPrefix(rel+"/", r.dir+"/") {
+				continue
+			}
+			if info, err := os.Stat(filepath.Join(l.opts.SourceRoot, rel)); err == nil {
+				labels[l.share(filepath.ToSlash(rel), info.IsDir())] = true
+			}
+		}
+		return nil
+	})
+	return slices.Sorted(maps.Keys(labels))
+}
+
+// share provides a file, or everything in a directory, to other packages.
+func (l *lowerer) share(name string, directory bool) string {
+	owner := "."
+	for _, r := range l.rules {
+		if r.dir != "." && strings.HasPrefix(name+"/", r.dir+"/") && len(r.dir) > len(owner) {
+			owner = r.dir
+		}
+	}
+	rel := strings.TrimPrefix(name, owner+"/")
+	files := sharedFiles{dir: owner, name: strings.ReplaceAll(rel, "/", "_") + "_files", include: []string{rel}}
+	if directory {
+		files.include = []string{rel + "/**"}
+		if rel == owner {
+			files.include = []string{"**"}
+		}
+	}
+	label := l.absoluteLabel(&rule{dir: owner, name: files.name})
+	l.shared[label] = files
+	return label
 }
 
 // nestedPackages returns patterns for the directories below a package that

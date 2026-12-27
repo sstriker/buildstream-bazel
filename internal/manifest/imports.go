@@ -97,6 +97,15 @@ type Element struct {
 	// the build-lens .conf umbrella synthesis reads it from here).
 	// Informational for lower; consumed by workspace-synthesis tooling.
 	UmbrellaDeps []string `json:"umbrella_deps,omitempty"`
+
+	// PkgConfig lists the modules that the element has .pc files for, in
+	// environments in which pkg-config can be used during conversion.
+	PkgConfig []string `json:"pkg_config,omitempty"`
+
+	// InstalledRoot is where the files of UmbrellaLabel are, relative to the
+	// execution root: a header that got installed as /usr/include/a.h is at
+	// usr/include/a.h below this directory.
+	InstalledRoot string `json:"installed_root,omitempty"`
 }
 
 // PrefixAnchor is the canonical virtual token that anchors cross-element
@@ -285,6 +294,7 @@ func LoadMerged(paths ...string) (*Resolver, error) {
 	r := &Resolver{
 		byCMakeTarget:   map[string]*Export{},
 		byElement:       map[string]*Element{},
+		byPkgConfig:     map[string]*Element{},
 		byLinkPath:      map[string]*Export{},
 		byLinkLib:       map[string]*Export{},
 		byLinkLibCanon:  map[string]*Export{},
@@ -309,6 +319,9 @@ func LoadMerged(paths ...string) (*Resolver, error) {
 				continue
 			}
 			r.byElement[el.Name] = el
+			for _, module := range el.PkgConfig {
+				r.byPkgConfig[module] = el
+			}
 			if el.UmbrellaLabel != "" {
 				for _, root := range el.UmbrellaIncludeRoots {
 					if root != "" {
@@ -343,6 +356,15 @@ func LoadMerged(paths ...string) (*Resolver, error) {
 	return r, nil
 }
 
+// LookupPkgConfig returns the element that provides a module of pkg-config, or
+// nil if there is none.
+func (r *Resolver) LookupPkgConfig(module string) *Element {
+	if r == nil {
+		return nil
+	}
+	return r.byPkgConfig[module]
+}
+
 // Index validates the manifest and returns a Resolver.
 //
 // Validation:
@@ -357,6 +379,7 @@ func Index(im *Imports) (*Resolver, error) {
 	r := &Resolver{
 		byCMakeTarget:   map[string]*Export{},
 		byElement:       map[string]*Element{},
+		byPkgConfig:     map[string]*Element{},
 		byLinkPath:      map[string]*Export{},
 		byLinkLib:       map[string]*Export{},
 		byLinkLibCanon:  map[string]*Export{},
@@ -373,6 +396,9 @@ func Index(im *Imports) (*Resolver, error) {
 			return nil, fmt.Errorf("manifest: duplicate element %q", el.Name)
 		}
 		r.byElement[el.Name] = el
+		for _, module := range el.PkgConfig {
+			r.byPkgConfig[module] = el
+		}
 		if el.UmbrellaLabel != "" {
 			for _, root := range el.UmbrellaIncludeRoots {
 				if root != "" {
@@ -425,6 +451,7 @@ func findElementForExport(im *Imports, ex *Export) string {
 type Resolver struct {
 	byCMakeTarget   map[string]*Export
 	byElement       map[string]*Element
+	byPkgConfig     map[string]*Element
 	byLinkPath      map[string]*Export
 	byLinkLib       map[string]*Export
 	byLinkLibCanon  map[string]*Export // canonical (case + hyphen/underscore folded) lib name → export; also fed by LinkPaths basenames
@@ -500,6 +527,7 @@ func NewResolver() *Resolver {
 	return &Resolver{
 		byCMakeTarget:   map[string]*Export{},
 		byElement:       map[string]*Element{},
+		byPkgConfig:     map[string]*Element{},
 		byLinkPath:      map[string]*Export{},
 		byLinkLib:       map[string]*Export{},
 		byLinkLibCanon:  map[string]*Export{},

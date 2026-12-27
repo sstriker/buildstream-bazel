@@ -2,10 +2,11 @@
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "rust_layout", "stage_of")
-load(":bst_element.bzl", "SCRIPTS", "bst_element", "repository_name", "scripts_repo")
+load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":introspected_element.bzl", "introspected_element", "introspected_name", "source_converter")
+load(":names.bzl", "repository_name")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
@@ -132,6 +133,7 @@ def _elements_impl(module_ctx):
                 },
                 element = json.encode(element),
                 modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
+                repository = repository_name(name),
                 script = base + "introspection//:introspect.py",
                 **attributes
             )

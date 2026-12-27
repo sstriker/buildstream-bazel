@@ -209,6 +209,17 @@ func TestReanchorLinkOptToken(t *testing.T) {
 			wantOk:  true,
 		},
 		{
+			name:   "rpath with only the build dir, and padding",
+			in:     "-Wl,-rpath,/tmp/proj/build:/tmp/proj/build/lib:::",
+			wantOk: false,
+		},
+		{
+			name:    "rpath with the build dir and another",
+			in:      "-Wl,-rpath,/tmp/proj/build:/opt/lib::",
+			wantTok: "-Wl,-rpath,/opt/lib",
+			wantOk:  true,
+		},
+		{
 			name:    "passthrough — non-absolute embedded path",
 			in:      `-Wl,--version-script,version.map`,
 			wantTok: `-Wl,--version-script,version.map`,

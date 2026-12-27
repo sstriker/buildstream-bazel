@@ -279,11 +279,49 @@ def convert(options, artifact, recording):
     ])
 
 
-def use_introspection(directory):
+def use_introspection(directory, repository, repositories):
     """Adds the BUILD files that a converter for a build system wrote."""
     for path, content in load(directory + "/build_files.json").items():
         write(path + "/BUILD.bazel", content)
-    return load(directory + "/report.json")["targets"]
+    report = load(directory + "/report.json")
+    deps = ["@%s//:installed_headers" % repositories[name] for name in report["headers"]]
+    for path, _, names in os.walk("."):
+        if "BUILD.bazel" in names:
+            with open(path + "/BUILD.bazel", encoding="utf-8") as f:
+                lines = f.readlines()
+            add_headers(lines, deps)
+            write(path + "/BUILD.bazel", "".join(lines))
+    targets = report["targets"] or compiled_targets()
+    libraries = [e for e in report["exports"] if e.get("kind") != "executable"]
+    for export in libraries:
+        export["bazel_label"] = "@%s%s" % (repository, export["bazel_label"])
+    return targets, libraries
+
+
+def compiled_targets():
+    """Labels of all libraries and programs, except for tests."""
+    result = []
+    for path, _, names in os.walk("."):
+        if "BUILD.bazel" in names:
+            with open(path + "/BUILD.bazel", encoding="utf-8") as f:
+                for rule in re.split(r"^\)\n", f.read(), flags=re.M):
+                    match = re.search(r'^cc_(?:binary|library|shared_library)\(\n    name = "([^"]+)"', rule, re.M)
+                    if match and '"manual"' not in rule:
+                        result.append("//%s:%s" % (os.path.relpath(path, ".").removeprefix("."), match[1]))
+    return sorted(result)
+
+
+def add_headers(lines, deps):
+    """Provides the headers that elements install, which CMake finds in /usr/include."""
+    begin = None
+    for i, line in enumerate(lines):
+        if re.match(r"cc_(binary|library|test)\(\n", line):
+            begin = i
+        elif line == ")\n" and begin is not None:
+            missing = [d for d in deps if not any('"%s"' % d in l for l in lines[begin:i])]
+            if missing:
+                adjust.add_to(lines, begin, i, "deps", missing)
+            begin = None
 
 
 def exported_names(exports):
@@ -373,6 +411,23 @@ installed_library(
         })
 
 
+def add_names(options, artifact, exports, rules):
+    """Has each library that got installed, however it is provided, under a fixed name."""
+    prefix = "@%s//" % options["repository"]
+    labels = {}
+    for export in exports:
+        for name in export["link_libraries"]:
+            labels.setdefault(name, export["bazel_label"].replace(prefix, "//"))
+    for name in sorted({library_name(path) for path in artifact.libraries()} & labels.keys()):
+        rules.append("""\
+alias(
+    name = "library_%s",
+    actual = "%s",
+    visibility = ["//visibility:public"],
+)
+""" % (name, labels[name]))
+
+
 def finish_build_file(options, report, rules):
     lines = []
     if os.path.exists("BUILD.bazel"):
@@ -418,9 +473,9 @@ def main():
         stage_sources(options, sys.argv[2])
         adjust.delete_build_files(".")
         delete_absolute_links()
-        report["converted"] = use_introspection(options["introspection"])
+        report["converted"], exports = use_introspection(
+            options["introspection"], options["repository"], options["repositories"])
         report["status"], report["converter"] = "converted", options["converter"]
-        exports = []
     elif recording:
         report["converter"] = "trace"
         if options["refusal"]:
@@ -443,6 +498,7 @@ def main():
     else:
         exports = inherited_exports(options, {library_name(p) for p in artifact.libraries()})
     add_installed(options, artifact, exports, rules)
+    add_names(options, artifact, exports, rules)
     finish_build_file(options, report, rules)
     write(EXPORTS, {"version": 1, "elements": [{"name": options["repository"], "exports": exports}]})
     write(REPORT, report)

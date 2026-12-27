@@ -18,13 +18,7 @@ sandbox. Only those have to be converted first.
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
 load(":introspected_element.bzl", "introspected_name")
-
-def repository_name(element):
-    """Returns the name of the repository of an element."""
-    name = element.removesuffix(".bst")
-    for character in ["/", ":", "+", "."]:
-        name = name.replace(character, "_")
-    return "bst_" + name
+load(":names.bzl", "repository_name")
 
 SCRIPTS = "conversion_scripts"
 
@@ -112,6 +106,7 @@ def _bst_element_impl(rctx):
         "project": _directory(rctx, rctx.attr.project) + "/project" if rctx.attr.project else "",
         "recording": recording,
         "refusal": refusal,
+        "repositories": {name: repository_name(name) for _, names in element["layout"] for name in names},
         "repository": repository,
         "sources": _directory(rctx, rctx.attr.sources) + "/sources" if rctx.attr.sources else "",
         "stage": stage_of(element) or "",

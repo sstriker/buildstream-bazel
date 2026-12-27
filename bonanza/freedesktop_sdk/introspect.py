@@ -1,6 +1,6 @@
 """Converts an element by asking its build system what it would build.
 
-    introspect.py <converter> <element.json> <sources> <project> <rootfs> <output> [<name>=<artifact>...]
+    introspect.py <converter> <options.json> <sources> <project> <rootfs> <output> [<name>=<artifact>...]
 
 This runs the commands of the element in the sandbox that build_element.py
 describes, but with the converter in place of the build system. That thereby
@@ -10,12 +10,19 @@ done, so nothing gets compiled.
 The output is a directory that contains:
 
     build_files.json    contents of BUILD files, by their directory
-    report.json         what the converter reports, such as the main targets
+    report.json         "targets" that the build system would build, "exports" in the
+                        format of an imports manifest, and the "headers" that get used:
+                        names of the elements that these are from
     failure.json        why the element can't be converted, instead of the others
+
+Labels refer to dependencies by names that all converted elements provide, so
+none of these need to be converted first: library_<name>, and installed_headers.
 """
 
+import collections
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -45,13 +52,156 @@ done
 exec {1} "$@"
 """
 
-WRAPPERS = {"convert-element-cargo": ("cargo", CARGO)}
+CMAKE = """\
+#!/bin/sh
+for argument; do
+    case "$argument" in
+    --build|--install|--version|--help*|--find-package|-E|-N|-P) exec {1} "$@" ;;
+    esac
+done
+[ -e {0}/status ] && exit 113
+# The converter runs CMake itself.
+PATH="${{PATH#{0}/bin:}}"
+{0}/convert-element-cmake --element-source-root={2} --bazel-package-path={3} --imports-manifest={0}/imports.json \\
+    --allow-cmake-version-mismatch --cmake-script-bake --detect-fused-sources --split-packages \\
+    --out-build={0}/files/BUILD.bazel --out-config-settings={0}/files/config/BUILD.bazel \\
+    --out-exports={0}/exports.json --out-failure={0}/failure.json -- "$@"
+echo $? > {0}/status
+exit 113
+"""
+
+MESON = """\
+#!/bin/sh
+for argument; do
+    case "$argument" in
+    setup)
+        [ -e {0}/status ] && exit 113
+        # The converter runs Meson itself.
+        PATH="${{PATH#{0}/bin:}}"
+        {0}/convert-element-meson --bazel-package-path={3} --imports-manifest={0}/imports.json \\
+            --out-build={0}/files/BUILD.bazel --out-failure={0}/failure.json -- "$@"
+        echo $? > {0}/status
+        exit 113
+        ;;
+    -*) ;;
+    *) break ;;
+    esac
+done
+exec {1} "$@"
+"""
+
+WRAPPERS = {
+    "convert-element-cargo": ("cargo", CARGO),
+    "convert-element-cmake": ("cmake", CMAKE),
+    "convert-element-meson": ("meson", MESON),
+}
+
+LIBRARY = re.compile(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)")
+INCLUDE = re.compile(rb"^[ \t]*#[ \t]*(?:include|include_next|import)[ \t]*[<\"]([^>\"\n]+)[>\"]", re.M)
+CODE = re.compile(r".*\.([chS]|cc|cpp|cxx|c\+\+|C|H|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|in|cmake|m|mm)")
+
+
+class Dependencies:
+    """What the elements in the sandbox provide."""
+
+    def __init__(self, build, repositories):
+        self.stage = build.stage
+        self.repositories = repositories
+        self.libraries = collections.defaultdict(lambda: collections.defaultdict(list))
+        self.headers = {}
+        self.roots = collections.defaultdict(set)
+        self.modules = collections.defaultdict(set)
+        for location, names in build.spec["layout"]:
+            for name in names:
+                if name in repositories:
+                    self.add(name, location.rstrip("/") + "/", build.artifacts[name])
+
+    def add(self, name, prefix, artifact):
+        files = list(artifact.files())
+        # Links may refer to files of other elements, which provide these.
+        targets = set(files) | set(artifact.links)
+        for path in files + list(artifact.links):
+            library = LIBRARY.fullmatch(path)
+            if library and not re.search(r"/(debug|gconv)/", path):
+                self.libraries[name][library[1]].append(prefix + path)
+            elif re.match(r"usr/(lib/.*/)?include/", path) or re.match(r"usr/lib/.*\.h$", path):
+                self.headers[prefix + path] = name
+        for path in targets:
+            if re.search(r"/pkgconfig/[^/]+\.pc$", path):
+                self.modules[name].add(os.path.basename(path).removesuffix(".pc"))
+                full = self.stage.locate(prefix + path)
+                if os.path.isfile(full):
+                    with open(full, encoding="utf-8", errors="replace") as f:
+                        self.roots[name].update(include_directories(f.read()))
+
+    def label(self, name, target):
+        return "@%s//:%s" % (self.repositories[name], target)
+
+    def manifest(self):
+        elements = []
+        for name in sorted(self.libraries.keys() | self.modules.keys()):
+            elements.append({
+                "name": self.repositories[name],
+                "umbrella_label": self.label(name, "installed_headers"),
+                "umbrella_include_roots": sorted(self.roots[name]),
+                "pkg_config": sorted(self.modules[name]),
+                "exports": [{
+                    "bazel_label": self.label(name, "library_" + library),
+                    "cmake_target": "%s::%s" % (self.repositories[name], library),
+                    "link_libraries": [library],
+                    "link_paths": sorted(paths),
+                } for library, paths in sorted(self.libraries[name].items())],
+            })
+        return {"version": 1, "elements": elements}
+
+    def used(self, root):
+        """Returns the elements with headers that code includes, also by way of other headers.
+
+        The converter provides the ones in directories that commands list. This is
+        about those that compilers find by themselves.
+        """
+        default = {"/usr/include", "/usr/include/x86_64-linux-gnu"}
+        result, queue, seen = set(), set(), set()
+        for directory, _, names in os.walk(root):
+            for name in filter(CODE.fullmatch, names):
+                queue |= {("", include) for include in includes("%s/%s" % (directory, name))}
+        while queue:
+            directory, include = queue.pop()
+            for parent in default | ({directory} if directory else set()):
+                path = os.path.normpath("%s/%s" % (parent, include))
+                if path in seen or path not in self.headers:
+                    continue
+                seen.add(path)
+                result.add(self.headers[path])
+                queue |= {(os.path.dirname(path), other) for other in includes(self.stage.locate(path))}
+        return sorted(result)
+
+
+def includes(path):
+    if not os.path.isfile(path):
+        return set()
+    with open(path, "rb") as f:
+        return {match.decode(errors="replace") for match in INCLUDE.findall(f.read())}
+
+
+def include_directories(contents):
+    """The directories that a file of pkg-config tells to search."""
+    variables = dict(re.findall(r"^[ \t]*([\w.]+)[ \t]*=[ \t]*(.*?)[ \t]*$", contents, re.M))
+    for flags in re.findall(r"^[ \t]*Cflags[ \t]*:(.*)$", contents, re.M | re.I):
+        for _ in range(10):
+            flags = re.sub(r"\$\{([\w.]+)\}", lambda m: variables.get(m[1], ""), flags)
+        for directory in re.findall(r"(?:^|\s)-I\s*(\S+)", flags):
+            directory = os.path.normpath(directory.strip("\"'"))
+            if directory != "/usr/include":
+                yield directory
 
 
 class Introspection(build_element.Build):
-    def __init__(self, converter, *arguments):
-        super().__init__(*arguments)
+    def __init__(self, converter, options, *arguments):
+        super().__init__(options["element"], *arguments)
         self.converter = converter
+        self.options = options
+        self.dependencies = None
 
     def run(self, command, environment, directory, wrapper=()):
         try:
@@ -76,8 +226,11 @@ class Introspection(build_element.Build):
         shutil.copy(self.converter, directory)
         tool, script = WRAPPERS[os.path.basename(self.converter)]
         with open("%s/bin/%s" % (directory, tool), "w", encoding="utf-8") as f:
-            f.write(script.format(DIRECTORY, "/usr/bin/" + tool, shlex.quote(spec["build-root"])))
+            f.write(script.format(
+                DIRECTORY, "/usr/bin/" + tool, shlex.quote(spec["build-root"]), shlex.quote(self.options["package_path"])))
         os.chmod(f.name, 0o755)
+        self.dependencies = Dependencies(self, self.options["repositories"])
+        build_element.write(directory + "/imports.json", json.dumps(self.dependencies.manifest()))
         environment = dict(spec["public"]["environment"])
         environment["PATH"] = "%s/bin:%s" % (DIRECTORY, environment.get("PATH", "/usr/bin:/usr/sbin"))
         for command in spec["commands"]:
@@ -96,24 +249,36 @@ class Introspection(build_element.Build):
         with open(directory + "/status", encoding="utf-8") as f:
             if f.read().strip() != "0":
                 sys.exit("The converter failed")
-        shutil.copy(directory + "/report.json", self.output)
-        files = {}
+        files, report = {}, {"exports": [], "headers": [], "targets": []}
+        for name in ("report", "exports"):
+            if os.path.exists("%s/%s.json" % (directory, name)):
+                with open("%s/%s.json" % (directory, name), encoding="utf-8") as f:
+                    report |= json.load(f)
+        # Labels are for the repository of the element, not for the main one.
+        prefix = re.compile(r'"//%s(?:/|(?=[:"]))' % re.escape(self.options["package_path"]))
         for path, _, names in os.walk(directory + "/files"):
             if "BUILD.bazel" in names:
                 with open(path + "/BUILD.bazel", encoding="utf-8") as f:
-                    files[os.path.relpath(path, directory + "/files")] = f.read()
+                    files[os.path.relpath(path, directory + "/files")] = prefix.sub('"//', f.read())
+        for element in report.pop("elements", ()):
+            report["exports"] += element.get("exports") or ()
+        if not self.converter.endswith("/convert-element-cargo"):
+            report["headers"] = self.dependencies.used("%s/%s" % (
+                self.stage.root, self.stage.directory(self.spec["build-root"])))
+        report = json.loads(prefix.sub('"//', json.dumps(report)))
+        build_element.write(self.output + "/report.json", json.dumps(report, indent=1, sort_keys=True))
         build_element.write(self.output + "/build_files.json", json.dumps(files, indent=0, sort_keys=True))
 
 
 def main():
-    converter, element, sources, project, rootfs, output, *artifacts = sys.argv[1:]
-    with open(element, encoding="utf-8") as f:
-        spec = json.load(f)
+    converter, options, sources, project, rootfs, output, *artifacts = sys.argv[1:]
+    with open(options, encoding="utf-8") as f:
+        options = json.load(f)
     os.umask(0o022)
     os.makedirs(output)
     with build_element.limited_output():
         introspection = Introspection(
-            converter, spec, *map(os.path.abspath, (sources, project, rootfs, output)),
+            converter, options, *map(os.path.abspath, (sources, project, rootfs, output)),
             {name: build_element.Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)})
         introspection.execute()
         shutil.rmtree(introspection.tmp, ignore_errors=True)

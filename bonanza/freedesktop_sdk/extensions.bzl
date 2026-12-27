@@ -16,9 +16,12 @@ def _freedesktop_sdk_impl(mctx):
     # What assembles compilers in bonanza_rules.
     selected_files(name = "toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:toolchain.py"])
     selected_files(name = "rust_toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:rust_toolchain.py"])
+
     # What converts elements in bonanza_rules without building them.
     selected_files(name = "introspection", files = ["//:build_element.py", "//:introspect.py", "//:namespaces.py"])
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
+    selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])
+    selected_files(name = "converter_meson", files = ["@converter_tools//:bin/convert-element-meson"])
     project_repo(name = "project", commit = lock["commit"])
     elements_repo(
         name = "freedesktop_sdk",

@@ -141,7 +141,12 @@ func isCompileOnlyLinkFlag(tok string) bool {
 // executables that link only part of zlib). Dropped for collapsed shared
 // targets in the linkopt assembly. Matches both the comma and `=` separator
 // forms cmake emits.
+//
+// `-shared` itself is in there as well, as of the File API of cmake 4.3.
 func isSharedOnlyLinkFlag(tok string) bool {
+	if tok == "-shared" {
+		return true
+	}
 	for _, p := range []string{
 		"-Wl,--version-script,", "-Wl,--version-script=",
 		"-Wl,--retain-symbols-file,", "-Wl,--retain-symbols-file=",

@@ -3519,7 +3519,7 @@ func appendLinkFlagTokens(irt *ir.Target, t *fileapi.Target, fragment, cmakeSrc,
 			// wrapper's user_link_flags is NOT shell-tokenised, so the
 			// literal quotes would reach ld ("cannot find version script").
 			// Strip them — these -Wl flags carry no meaningful quotes.
-			if irt.SharedLibName != "" {
+			if irt.SharedLibName != "" && rewritten != "-shared" {
 				wrapperFlag := strings.ReplaceAll(rewritten, `"`, "")
 				if !stringSliceContains(irt.SharedLibUserLinkFlags, wrapperFlag) {
 					irt.SharedLibUserLinkFlags = append(irt.SharedLibUserLinkFlags, wrapperFlag)
@@ -9338,12 +9338,23 @@ func reanchorLinkOptTokenWithInput(tok, cmakeSrc, buildDir string) (string, bool
 	} {
 		if strings.HasPrefix(tok, prefix) {
 			payload := tok[len(prefix):]
-			if buildDir != "" && filepath.IsAbs(payload) {
-				if _, ok := relativeIfInside(buildDir, payload); ok {
-					return "", false, ""
-				}
+			if buildDir == "" {
+				return tok, true, ""
 			}
-			return tok, true, ""
+			// cmake pads the rpath with colons if installing the project
+			// replaces it by a longer one.
+			entries := strings.Split(payload, ":")
+			kept := slices.DeleteFunc(slices.Clone(entries), func(entry string) bool {
+				_, inBuildDir := relativeIfInside(buildDir, entry)
+				return filepath.IsAbs(entry) && inBuildDir
+			})
+			if len(kept) == len(entries) {
+				return tok, true, ""
+			}
+			if payload = strings.Trim(strings.Join(kept, ":"), ":"); payload == "" {
+				return "", false, ""
+			}
+			return prefix + payload, true, ""
 		}
 	}
 	// version-script / retain-symbols-file embed a single path in

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sstriker/buildstream-bazel/converter/emit/bazel"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
 
 func TestLower_StaticLibAndExecutable(t *testing.T) {
@@ -434,4 +436,46 @@ func contains(xs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestLower_PkgConfigDependencies(t *testing.T) {
+	imports, err := manifest.Index(&manifest.Imports{Version: 1, Elements: []*manifest.Element{{
+		Name:                 "gui",
+		UmbrellaLabel:        "@gui//:installed_headers",
+		UmbrellaIncludeRoots: []string{"/usr/include/gui-4"},
+		PkgConfig:            []string{"gui", "gui-protocol"},
+		Exports: []*manifest.Export{{
+			CMakeTarget: "toolkit::gui", BazelLabel: "@gui//:library_gui", LinkLibraries: []string{"gui"}, LinkPaths: []string{"/usr/lib/libgui.so"},
+		}},
+	}, {
+		Name:                 "text",
+		UmbrellaLabel:        "@text//:installed_headers",
+		UmbrellaIncludeRoots: []string{"/usr/include/text-1"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := Lower(&Introspect{
+		Targets: []Target{{
+			Name: "app", ID: "app@exe", Type: "executable", Dependencies: []string{"gui", "gui-protocol"},
+			TargetSources: []TargetSource{{
+				Language: "c", Compiler: []string{"cc"}, Sources: []string{"/src/app.c"},
+				Parameters: []string{"-I/usr/include/gui-4", "-I/usr/include/text-1"},
+			}},
+		}},
+		Dependencies: []Dependency{
+			{Name: "gui", CompileArgs: []string{"-I/usr/include/gui-4", "-I/usr/include/text-1"}, LinkArgs: []string{"/usr/lib/libgui.so", "-lm"}},
+			{Name: "gui-protocol"},
+		},
+	}, LowerOptions{SourceRoot: "/src", BuildDir: "/build", Imports: imports})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := pkg.Targets[0]
+	if want := []string{"@gui//:installed_headers", "@gui//:library_gui", "@text//:installed_headers"}; !slices.Equal(target.Deps, want) {
+		t.Errorf("deps are %q, want %q", target.Deps, want)
+	}
+	if !slices.Equal(target.LinkOpts, []string{"-lm"}) || len(target.Copts) != 0 {
+		t.Errorf("linkopts are %q and copts %q", target.LinkOpts, target.Copts)
+	}
 }

@@ -47,7 +47,7 @@ func TestIsSharedOnlyLinkFlag(t *testing.T) {
 	shared := []string{
 		"-Wl,--version-script,foo.map", "-Wl,--version-script=foo.map",
 		"-Wl,-soname,libfoo.so.1", "-Wl,--soname=libfoo",
-		"-Wl,--retain-symbols-file=syms.txt",
+		"-Wl,--retain-symbols-file=syms.txt", "-shared",
 	}
 	for _, tok := range shared {
 		if !isSharedOnlyLinkFlag(tok) {

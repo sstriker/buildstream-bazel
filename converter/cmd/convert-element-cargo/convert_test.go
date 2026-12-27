@@ -28,6 +28,8 @@ shared = { path = "vendor/shared", features = ["tool"] }
 [profile.release]
 panic = "abort"
 [workspace]
+members = ["cli"]
+default-members = [".", "cli"]
 resolver = "2"
 `,
 	"build.rs":                         "fn main() {}",
@@ -42,6 +44,11 @@ resolver = "2"
 	"vendor/derive/src/lib.rs":         "",
 	"vendor/unused/Cargo.toml":         "[package]\nname = \"unused\"\nversion = \"0.4.0\"\nedition = \"2021\"\n",
 	"vendor/unused/src/lib.rs":         "",
+	"cli/Cargo.toml":                   "[package]\nname = \"cli\"\nversion = \"0.5.0\"\nedition = \"2021\"\n",
+	"cli/build.rs":                     "fn main() { std::fs::read(\"../data/list\").unwrap(); }",
+	"cli/src/main.rs":                  "const TEXT: &str = include_str!(\"../../README.md\"); fn main() { println!(\"{TEXT}\") }",
+	"README.md":                        "",
+	"data/list":                        "",
 }
 
 func writeFiles(t *testing.T, root string, files map[string]string) {
@@ -110,8 +117,13 @@ func checkProject(t *testing.T, files map[string]string, report string) {
 			"deps = [\"//vendor/shared:shared_lib\"]",
 			"rustc_flags = [\"-Cpanic=abort\"]",
 			"\"CARGO_BIN_NAME\": \"hello\"",
+			"filegroup(\n    name = \"data_list_files\"",
 			"\"CARGO_PKG_AUTHORS\": \"Somebody\"",
 			"\"vendor/**\"",
+		},
+		"cli": {
+			"+ [\"//:data_list_files\"]",
+			"+ [\"//:README.md_files\"]",
 		},
 		"vendor/derive":    {"rust_proc_macro(\n    name = \"derive\""},
 		"vendor/real-name": {"rust_library(\n    name = \"real-name\""},
@@ -146,7 +158,7 @@ func TestConvert_Cargo(t *testing.T) {
 	if _, err := exec.LookPath("cargo"); err != nil {
 		t.Skip("cargo is not available")
 	}
-	files, report := convert(t, true, "install", "--path", ".", "--root", "/usr", "--jobs", "4")
+	files, report := convert(t, true, "build", "--release", "--jobs", "4")
 	checkProject(t, files, report)
 }
 

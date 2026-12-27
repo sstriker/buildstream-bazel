@@ -573,6 +573,10 @@ func applyCompileParameters(out *ir.Target, params []string, opts LowerOptions) 
 			}
 			rel := projectInclude(path, opts.SourceRoot)
 			if rel == "" {
+				if label := opts.Imports.UmbrellaForIncludeDir(path); label != "" {
+					out.Deps = appendUnique(out.Deps, label)
+					continue
+				}
 				// External include (system / sysroot). Keep
 				// as a Copt so the toolchain picks it up;
 				// `includes` only accepts package-relative
@@ -758,10 +762,11 @@ func fillDeps(out *ir.Target, t Target, byID, byName map[string]string, deps map
 	//   3. imports manifest, by the libraries that the dependency
 	//      adds to the link, or by its name for the result of
 	//      find_library(), which isn't in the list of dependencies.
-	//   4. external dep is internally resolved by meson without
+	//   4. imports manifest, by the module of pkg-config that it is.
+	//   5. external dep is internally resolved by meson without
 	//      a Bazel binding (e.g., `threads` -> `-pthread`); fold
 	//      its compile_args / link_args into Copts / LinkOpts.
-	//   5. otherwise refuse with unresolved-meson-dependency.
+	//   6. otherwise refuse with unresolved-meson-dependency.
 	for _, name := range t.Dependencies {
 		if opts.Imports != nil {
 			if ex := opts.Imports.LookupCMakeTarget(name); ex != nil {
@@ -775,14 +780,7 @@ func fillDeps(out *ir.Target, t Target, byID, byName map[string]string, deps map
 		}
 		d, known := deps[name]
 		if known {
-			if labels, ok := lookupLinkArgs(opts.Imports, d.LinkArgs); ok {
-				for _, label := range labels {
-					out.Deps = appendUnique(out.Deps, label)
-				}
-				// Bazel passes the include directories of deps.
-				out.Copts = slices.DeleteFunc(out.Copts, func(flag string) bool {
-					return strings.HasPrefix(flag, "-I") && slices.Contains(d.CompileArgs, flag)
-				})
+			if addImportedDependency(out, d, opts.Imports) {
 				continue
 			}
 		} else if ex := opts.Imports.LookupLinkLibrary(name); ex != nil {
@@ -805,6 +803,40 @@ func fillDeps(out *ir.Target, t Target, byID, byName map[string]string, deps map
 	}
 	sort.Strings(out.Deps)
 	return nil
+}
+
+// addImportedDependency has a target depend on the elements that provide an
+// external dependency, or returns false if other elements don't.
+func addImportedDependency(out *ir.Target, d *Dependency, imports *manifest.Resolver) bool {
+	labels, ok := lookupLinkArgs(imports, d.LinkArgs)
+	element := imports.LookupPkgConfig(d.Name)
+	known := element != nil && element.UmbrellaLabel != ""
+	if !ok && !known {
+		return false
+	}
+	if known {
+		// This may only have headers. Flags to compile with are among
+		// those of the target.
+		out.Deps = appendUnique(out.Deps, element.UmbrellaLabel)
+	}
+	if !ok {
+		// It needs libraries of the toolchain in addition.
+		for _, arg := range d.LinkArgs {
+			if ex := lookupLinkArg(imports, arg); ex != nil {
+				labels = append(labels, ex.BazelLabel)
+			} else if !strings.HasPrefix(arg, "-L") {
+				out.LinkOpts = appendUnique(out.LinkOpts, arg)
+			}
+		}
+	}
+	for _, label := range labels {
+		out.Deps = appendUnique(out.Deps, label)
+	}
+	// Bazel passes the include directories of deps.
+	out.Copts = slices.DeleteFunc(out.Copts, func(flag string) bool {
+		return strings.HasPrefix(flag, "-I") && slices.Contains(d.CompileArgs, flag)
+	})
+	return true
 }
 
 // projectInclude maps an absolute include path to a source-root-relative

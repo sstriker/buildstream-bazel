@@ -870,6 +870,16 @@ func Parse(argv []string, stderr io.Writer) (Args, int) {
 	if err := fs.Parse(argv); err != nil {
 		return a, ExitUsage
 	}
+	if command := fs.Args(); len(command) > 0 {
+		directory, err := os.Getwd()
+		if err == nil {
+			err = applyCMakeCommand(&a, command, directory)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "convert-element-cmake: %v\n", err)
+			return a, ExitUsage
+		}
+	}
 	return parseValidate(a, fs, stderr)
 }
 

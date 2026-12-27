@@ -1123,7 +1123,8 @@ type NativeGlob struct {
 // NativeAttr is one attribute of a NativeRuleSpec. Exactly one of List / Dict /
 // Glob / Str is meaningful: when List is non-nil the attribute renders as a
 // string list, when Dict is non-nil as a dict of strings, when Glob is non-nil
-// as a call of glob(), else as the scalar string Str.
+// as a call of glob(), else as the scalar string Str. The exception is that List
+// can have labels to add to the files of Glob.
 type NativeAttr struct {
 	Name string
 	Str  string

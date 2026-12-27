@@ -135,6 +135,8 @@ func nativeRuleExpr(t ir.Target) (*build.CallExpr, error) {
 	r.SetAttr("name", strExpr(t.Name))
 	for _, a := range s.Attrs {
 		switch {
+		case a.Glob != nil && len(a.List) > 0:
+			r.SetAttr(a.Name, &build.BinaryExpr{X: nativeGlobExpr(a.Glob), Op: "+", Y: strListExpr(a.List)})
 		case a.List != nil:
 			r.SetAttr(a.Name, strListExpr(a.List))
 		case a.Dict != nil:

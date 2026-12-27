@@ -1,6 +1,61 @@
 {
  "packages": [
   {
+   "name": "cli",
+   "version": "0.5.0",
+   "id": "path+file://@ROOT@/cli#0.5.0",
+   "license": null,
+   "license_file": null,
+   "description": null,
+   "source": null,
+   "dependencies": [],
+   "targets": [
+    {
+     "kind": [
+      "bin"
+     ],
+     "crate_types": [
+      "bin"
+     ],
+     "name": "cli",
+     "src_path": "@ROOT@/cli/src/main.rs",
+     "edition": "2021",
+     "doc": true,
+     "doctest": false,
+     "test": true
+    },
+    {
+     "kind": [
+      "custom-build"
+     ],
+     "crate_types": [
+      "bin"
+     ],
+     "name": "build-script-build",
+     "src_path": "@ROOT@/cli/build.rs",
+     "edition": "2021",
+     "doc": false,
+     "doctest": false,
+     "test": false
+    }
+   ],
+   "features": {},
+   "manifest_path": "@ROOT@/cli/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  },
+  {
    "name": "derive",
    "version": "0.3.0",
    "id": "path+file://@ROOT@/vendor/derive#0.3.0",
@@ -161,7 +216,7 @@
    ],
    "categories": [],
    "keywords": [],
-   "readme": null,
+   "readme": "README.md",
    "repository": null,
    "homepage": null,
    "documentation": null,
@@ -325,6 +380,7 @@
   }
  ],
  "workspace_members": [
+  "path+file://@ROOT@/cli#0.5.0",
   "path+file://@ROOT@#hello@1.2.3",
   "path+file://@ROOT@/vendor/derive#0.3.0",
   "path+file://@ROOT@/vendor/real-name#0.2.0",
@@ -332,10 +388,17 @@
   "path+file://@ROOT@/vendor/unused#0.4.0"
  ],
  "workspace_default_members": [
-  "path+file://@ROOT@#hello@1.2.3"
+  "path+file://@ROOT@#hello@1.2.3",
+  "path+file://@ROOT@/cli#0.5.0"
  ],
  "resolve": {
   "nodes": [
+   {
+    "id": "path+file://@ROOT@/cli#0.5.0",
+    "dependencies": [],
+    "deps": [],
+    "features": []
+   },
    {
     "id": "path+file://@ROOT@/vendor/derive#0.3.0",
     "dependencies": [],
