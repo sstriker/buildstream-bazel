@@ -134,6 +134,18 @@ func TestBuiltTree_CompiledAsCxx(t *testing.T) {
 	expectList(t, "copts of y", targets["y"].Copts)
 }
 
+func TestBuiltTree_ModulesOfGlibc(t *testing.T) {
+	// The library itself can't be converted, as it has code that make
+	// generates and passes to the compiler directly.
+	f := newBuiltTreeFixture(t, "x.c", "x.so", "libc.so", "elf/ld.so")
+	f.run("", "gcc -c -x assembler-with-cpp -o kill.o -")
+	f.run("", "gcc -shared -o libc.so kill.o")
+	f.run("", "gcc -shared -nostdlib -o x.so x.c libc.so elf/ld.so")
+	targets := f.convert(f.tree())
+	expectList(t, "srcs", targets["x_objects_0"].Srcs, "x.c")
+	expectList(t, "deps", targets["x"].Deps, ":x_objects_0")
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

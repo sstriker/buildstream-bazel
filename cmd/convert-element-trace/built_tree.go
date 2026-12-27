@@ -137,8 +137,9 @@ var linkFlags = map[string]bool{
 var systemLibraries = map[string]bool{
 	"atomic": true, "dl": true, "m": true, "pthread": true, "resolv": true,
 	"rt": true, "stdc++": true, "util": true,
-	// Every link has these.
-	"c": false, "gcc": false, "gcc_s": false,
+	// Every link has these, including those of glibc and GCC themselves. The
+	// last one is the dynamic loader, which glibc links against explicitly.
+	"c": false, "gcc": false, "gcc_s": false, "ld": false,
 }
 
 func isCompilerDriver(bin string) bool {
@@ -821,35 +822,19 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 		}
 	}
 
-	addLibrary := func(name string, fromTree bool, export *manifest.Export) error {
-		needed, system := systemLibraries[name]
-		switch {
-		case local[name] != "" && (fromTree || export == nil):
-			if local[name] != m.name {
-				m.deps = append(m.deps, ":"+local[name])
-			}
-		case export != nil:
-			m.deps = append(m.deps, export.BazelLabel)
-		case needed || !system && slices.Contains(t.environment.SystemLibraries, name):
-			m.options = append(m.options, "-l"+name)
-		case !system:
-			// Don't let the linker pick whatever the system has.
-			return fmt.Errorf("the imports manifest has no library %q", name)
-		}
-		return nil
-	}
 	for _, name := range dependencies.libNames {
-		if err := addLibrary(name, false, t.imports.LookupLinkLibrary(name)); err != nil {
+		if err := t.addLibrary(m, name, local[name], false, t.imports.LookupLinkLibrary(name)); err != nil {
 			return err
 		}
 	}
 	for _, p := range dependencies.libFiles {
 		_, inside := t.relative(p)
 		name := libraryName(p)
-		if target, ok := t.targets[p]; ok {
-			name = target
+		target, ok := t.targets[p]
+		if !ok {
+			target = local[name]
 		}
-		if err := addLibrary(name, inside, t.imports.LookupArchiveBasename(p)); err != nil {
+		if err := t.addLibrary(m, name, target, inside, t.imports.LookupArchiveBasename(p)); err != nil {
 			return err
 		}
 	}
@@ -860,6 +845,27 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 	}
 	m.deps = sliceutil.SortedUnique(m.deps)
 	m.options = sliceutil.SortedUnique(m.options)
+	return nil
+}
+
+// addLibrary adds a library that a link refers to. Target is that of the tree
+// with the same name, if any.
+func (t *builtTree) addLibrary(m *module, name, target string, fromTree bool, export *manifest.Export) error {
+	needed, system := systemLibraries[name]
+	switch {
+	case system && !needed:
+	case target != "" && (fromTree || export == nil):
+		if target != m.name {
+			m.deps = append(m.deps, ":"+target)
+		}
+	case export != nil:
+		m.deps = append(m.deps, export.BazelLabel)
+	case needed || !system && slices.Contains(t.environment.SystemLibraries, name):
+		m.options = append(m.options, "-l"+name)
+	case !system:
+		// Don't let the linker pick whatever the system has.
+		return fmt.Errorf("the imports manifest has no library %q", name)
+	}
 	return nil
 }
 
