@@ -91,7 +91,7 @@ func TestBuiltTree_FlagsPerFile(t *testing.T) {
 	a, b := targets["x_objects_0"], targets["x_objects_1"]
 	expectList(t, "srcs of a", a.Srcs, "a.c")
 	expectList(t, "copts of a", a.Copts, "-Ielements/x", "-Ielements/x/build", "-std=c11")
-	expectList(t, "defines of a", a.LocalDefines, "X=1")
+	expectList(t, "defines of a", a.LocalDefines, "NDEBUG", "X=1")
 	expectList(t, "srcs of b", b.Srcs, "arch/b.c")
 	expectList(t, "copts of b", b.Copts, "-Ielements/x", "-mavx2")
 	expectList(t, "objects", targets["x"].Srcs, ":x_objects_0_files", ":x_objects_1_files")
@@ -187,6 +187,18 @@ func TestBuiltTree_ReplacedPlaceholder(t *testing.T) {
 		t.Errorf("got refusals %v", tree.refused)
 	}
 	expectList(t, "srcs", targets["y_objects_0"].Srcs, "y.c")
+}
+
+func TestBuiltTree_LinkerOptions(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "x", "y.c", "liby.so")
+	f.run("", "gcc x.c -o x -Wl,--as-needed -Wl,--wrap=malloc -Wl,-z,now,-wrap,free,-E -Wl,--defsym=a=b")
+	f.run("", "gcc -shared y.c -o liby.so -Wl,--wrap=malloc")
+	targets := f.convert(f.tree())
+	expectList(t, "linkopts of x", targets["x"].LinkOpts,
+		"-Wl,--defsym=a=b", "-Wl,--wrap=free", "-Wl,--wrap=malloc", "-rdynamic")
+	expectList(t, "copts of x", targets["x"].Copts)
+	// Would apply to everything that uses it.
+	expectList(t, "linkopts of y", targets["y"].LinkOpts)
 }
 
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {

@@ -129,6 +129,33 @@ var flagsWithArgument = map[string]bool{
 	"-z": true, "-aux-info": true, "-dumpbase": true, "-dumpdir": true,
 }
 
+// symbolFlags returns the options for the linker that affect which symbols a
+// program has, given an argument that starts with -Wl. The tests of audit wrap
+// malloc().
+func symbolFlags(a string) []string {
+	var result []string
+	args := strings.Split(a, ",")[1:]
+	for i, arg := range args {
+		arg = strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+		name, value, hasValue := strings.Cut(arg, "=")
+		switch {
+		case arg == "export-dynamic" || args[i] == "-E":
+			result = append(result, "-rdynamic")
+		case name != "wrap" && name != "defsym":
+		case hasValue:
+			result = append(result, "-Wl,--"+name+"="+value)
+		case i+1 < len(args):
+			result = append(result, "-Wl,--"+name+"="+args[i+1])
+		}
+	}
+	return result
+}
+
+// isLinkFlag reports whether an option affects how programs are linked.
+func isLinkFlag(flag string) bool {
+	return linkFlags[flag] || strings.HasPrefix(flag, "-Wl,")
+}
+
 // linkFlags are options that affect how programs are linked.
 var linkFlags = map[string]bool{
 	"-fopenmp": true, "-no-pie": true, "-nodefaultlibs": true, "-nostartfiles": true,
@@ -334,10 +361,9 @@ func (p *driverParser) withArgument(a string) bool {
 		case "-o":
 			p.out = absolute(p.cwd, value)
 		case "-D":
-			// Part of what Bazel considers a compilation mode.
-			if value != "NDEBUG" {
-				p.defines = append(p.defines, value)
-			}
+			// This includes NDEBUG, like when converting CMake projects:
+			// the assertions of xfsprogs no longer compile.
+			p.defines = append(p.defines, value)
 		case "-l":
 			p.libNames = append(p.libNames, value)
 		case "-L":
@@ -355,6 +381,7 @@ func (p *driverParser) other(a string) {
 	case strings.HasPrefix(a, "-Wl,"):
 		// Mostly properties of shared libraries, which are up to
 		// Bazel.
+		p.copts = append(p.copts, symbolFlags(a)...)
 	case strings.HasPrefix(a, "-"):
 		p.copts = append(p.copts, a)
 	case isSourceFile(a):
@@ -865,7 +892,7 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 		}
 	}
 	for _, flag := range dependencies.copts {
-		if flag == "-pthread" || flag == "-fopenmp" || linkFlags[flag] && !m.link.shared && !m.link.archive {
+		if flag == "-pthread" || flag == "-fopenmp" || isLinkFlag(flag) && !m.link.shared && !m.link.archive {
 			m.options = append(m.options, flag)
 		}
 	}
@@ -973,7 +1000,7 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 		case cclang.WarnsOfMissingIncludeDirs(flag):
 		case strings.EqualFold(flag, "-fpic") || strings.EqualFold(flag, "-fpie"):
 			// Depends on what Bazel links the object into.
-		case linkFlags[flag] && flag != "-pthread" && flag != "-fopenmp":
+		case isLinkFlag(flag) && flag != "-pthread" && flag != "-fopenmp":
 		case len(provided) == 0 && isDefaultToolchainFlag(flag):
 			// Depends on Bazel's compilation mode.
 		case !slices.Contains(flags, flag):
