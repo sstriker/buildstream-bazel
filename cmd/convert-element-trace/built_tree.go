@@ -193,6 +193,10 @@ func isAnyObjectFile(p string) bool {
 	switch filepath.Ext(p) {
 	case ".o", ".lo", ".os":
 		return true
+	case ".obj", ".rlib":
+		// Created by other compilers, such as nasm for dav1d. Not converting
+		// what uses these is better than leaving out code.
+		return true
 	}
 	return false
 }

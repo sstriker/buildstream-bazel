@@ -208,6 +208,19 @@ func TestBuiltTree_ForcedHeaderOfCompiler(t *testing.T) {
 	expectList(t, "copts of x", targets["x"].Copts, "-include", "cet.h", "-include", "elements/x/math/own.h")
 }
 
+func TestBuiltTree_ObjectsOfOtherCompilers(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "y.asm", "y.obj", "libx.so")
+	f.run("", "nasm -f elf64 y.asm -o y.obj")
+	f.run("", "gcc -shared -o libx.so x.c y.obj")
+	tree := f.tree()
+	if targets := f.convert(tree); len(targets) != 0 {
+		t.Errorf("got targets %v", targets)
+	}
+	if len(tree.refused) != 1 || !strings.Contains(tree.refused[0].Reason, "y.obj") {
+		t.Errorf("got refusals %v", tree.refused)
+	}
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")
