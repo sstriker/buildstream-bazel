@@ -904,6 +904,9 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 			flags = append(flags, flag, copts[i])
 		case flag == "-pipe" || flag == "-fpch-preprocess" || flag == "-static-libgcc" || strings.HasPrefix(flag, "-flto"):
 			// Up to the toolchain.
+		case flag == "-Wmissing-include-dirs" || flag == "-Werror=missing-include-dirs":
+			// Bazel also passes the directories that generated headers
+			// would be in, even if there are none.
 		case strings.EqualFold(flag, "-fpic") || strings.EqualFold(flag, "-fpie"):
 			// Depends on what Bazel links the object into.
 		case linkFlags[flag] && flag != "-pthread" && flag != "-fopenmp":

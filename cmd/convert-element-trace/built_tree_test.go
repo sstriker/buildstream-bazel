@@ -100,6 +100,12 @@ func TestBuiltTree_FlagsPerFile(t *testing.T) {
 	}
 }
 
+func TestBuiltTree_MissingIncludeDirectories(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "x")
+	f.run("", "gcc -Werror=missing-include-dirs -Wmissing-include-dirs -Werror=format=2 x.c -o x")
+	expectList(t, "copts", f.convert(f.tree())["x"].Copts, "-Werror=format=2")
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")
