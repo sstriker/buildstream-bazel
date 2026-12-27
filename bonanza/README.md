@@ -110,6 +110,41 @@ Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
 them to dependents, so one element that can't be converted does not affect others.
 
+### Results
+
+All 991 elements that freedesktop-sdk's `make build` needs were attempted, on a
+cluster:
+
+| Conversion | Elements |
+| --- | --- |
+| Everything that the element links | 525 |
+| Some of it | 40 |
+| Nothing | 8 |
+| There is nothing to compile, for example as it only has Python code or data | 417 |
+| Not possible, as the sources of `components/libabigail` can't be downloaded | 1 |
+
+What got converted compiles for all of these but `components/networkmanager`, for
+the reason given [below](#differences-with-what-buildstream-builds). That does not
+mean that it works: nothing runs tests, or compares it to what BuildStream
+builds. Conversions and compilations took place in groups, while the converter
+was still being improved. There hasn't been a build of everything with its final
+version.
+
+What doesn't get converted:
+
+| What | Outputs | Elements |
+| --- | --- | --- |
+| Rust, including what links it, such as Mesa's `rusticl` and `nvk` | 904 | 22, such as `rust`, `librsvg` and `glycin` |
+| glibc: mostly shared objects that link `ld.so`, and code that the compiler gets by way of standard input | 343 | `bootstrap/glibc`, and that of i686 |
+| Libraries of GCC, and programs that use these. `xgcc` compiles them, the compiler that just got built | 259 | 5 |
+| Static libraries that consist of others, or of combined objects | 184 | `linux`, `u-boot-qemu`, `perf` and `bpf` |
+| Assembly for NASM and the like | 50 | 10, such as `ffmpeg`, `libvpx` and `jpeg` |
+| Libraries and programs that depend on others that don't convert | 49 | 10, mostly the same as the previous ones |
+| Anything else, such as C++ modules in `openal` | 28 | 8 |
+
+An output can be a program that only the element itself uses, such as a build
+script of a crate.
+
 ### Compilers
 
 freedesktop-sdk builds its compiler in stages, starting from a binary seed. An
@@ -123,6 +158,7 @@ same one, as built by `freedesktop_sdk`. `freedesktop_sdk/stages.bzl` lists them
 | `stage2` | `bootstrap/build/gcc-stage2.bst` |
 | `bootstrap` | `bootstrap/gcc.bst` |
 | `sdk` | `components/gcc.bst` |
+| `i686_seed`, `i686_stage1` | Same as `seed` and `stage1`, of the junction that builds for i686 |
 
 Each stage has a toolchain in `rules/toolchains` and an execution platform in
 `stages`. Targets have the constraint of their stage in `exec_compatible_with`, so
