@@ -578,7 +578,7 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 	return pkg
 }
 
-var invalidInNames = regexp.MustCompile(`[^\w.+-]`)
+var invalidInNames = regexp.MustCompile(`[^\w.+-]|^[.+-]`)
 
 // uniqueName returns the name of a target for the output of a link. If others
 // have it already, such as programs of tests that are all called "main", it
@@ -595,7 +595,8 @@ func (t *builtTree) uniqueName(name string, c *command, taken map[string]*comman
 		if other, ok := taken[name]; !ok || other.out == c.out {
 			break
 		}
-		name = d + "_" + name
+		// Ruby has a directory called "-test-".
+		name = invalidInNames.ReplaceAllString(d, "_") + "_" + name
 	}
 	return name
 }

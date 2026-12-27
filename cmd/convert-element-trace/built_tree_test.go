@@ -351,6 +351,16 @@ func TestBuiltTree_ProgramsWithEqualNames(t *testing.T) {
 	expectList(t, "srcs", targets["b_main"].Srcs, "b/main.c")
 }
 
+func TestBuiltTree_NamesOfDirectoriesWithDashes(t *testing.T) {
+	// Ruby has such a directory. Names of targets can't start that way.
+	f := newBuiltTreeFixture(t, "a/x.c", "a/x", "-test-/x.c", "-test-/x")
+	f.run("a", "gcc x.c -o x")
+	f.run("-test-", "gcc x.c -o x")
+	targets := f.convert(f.tree())
+	expectList(t, "srcs", targets["x"].Srcs, "a/x.c")
+	expectList(t, "srcs", targets["_test-_x"].Srcs, "-test-/x.c")
+}
+
 func TestBuiltTree_RefusesWhatItCannotConvert(t *testing.T) {
 	for reason, commands := range map[string][]string{
 		"no command in the trace compiles": {"ar rcs libx.a a.o"},
