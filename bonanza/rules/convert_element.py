@@ -121,6 +121,10 @@ class Artifact:
 
 
 def is_header(path):
+    # Debug information comes with copies of sources, including headers. Nothing
+    # compiles against those, and there are too many to list them in a BUILD file.
+    if re.match(r"/?usr/(lib|src)/debug/", path):
+        return False
     # Perl installs headers for its extensions in another directory.
     return "/include/" in path or re.match(r"/?usr/lib/.*\.h$", path)
 
