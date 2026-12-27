@@ -366,7 +366,7 @@ def main():
         delete_leftovers(placeholders, changes, recording)
         with open("BUILD.bazel", encoding="utf-8") as f:
             report["converted"] = re.findall(
-                r'^cc_\w+\(\n    name = "((?!internal_headers")(?!\w*_objects_\d+")[^"]+)"', f.read(), re.M)
+                r'^cc_\w+\(\n    name = "((?!internal_headers")(?![^"]*_objects_\d+")[^"]+)"', f.read(), re.M)
         report["refused"] = load("conversion/refused.json")
         if report["converted"]:
             report["status"] = "partially converted" if report["refused"] else "converted"
