@@ -165,6 +165,15 @@ func TestBuiltTree_LinkedDirectories(t *testing.T) {
 	expectList(t, "headers", f.convert(f.tree())["internal_headers"].Hdrs, "include/alsa/x.h", "include/x.h")
 }
 
+func TestBuiltTree_WithoutDefaultLibraries(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "x", "y.c", "y")
+	f.run("", "gcc -nostdlib x.c -o x -lgcc")
+	f.run("", "gcc y.c -o y -lgcc")
+	targets := f.convert(f.tree())
+	expectList(t, "linkopts of x", targets["x"].LinkOpts, "-lgcc", "-nostdlib")
+	expectList(t, "linkopts of y", targets["y"].LinkOpts)
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

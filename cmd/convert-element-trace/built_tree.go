@@ -857,6 +857,11 @@ func (t *builtTree) addLibrary(m *module, name, target string, fromTree bool, ex
 	needed, system := systemLibraries[name]
 	switch {
 	case system && !needed:
+		// Except for these, which tend to need parts of it. Valgrind does.
+		freestanding := slices.Contains(m.link.copts, "-nostdlib") || slices.Contains(m.link.copts, "-nodefaultlibs")
+		if freestanding && !m.link.shared && !m.link.archive && name != "ld" {
+			m.options = append(m.options, "-l"+name)
+		}
 	case target != "" && (fromTree || export == nil):
 		if target != m.name {
 			m.deps = append(m.deps, ":"+target)
