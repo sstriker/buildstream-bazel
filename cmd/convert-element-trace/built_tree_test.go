@@ -366,14 +366,32 @@ func TestBuiltTree_ProgramsWithEqualNames(t *testing.T) {
 	expectList(t, "srcs", targets["b_main"].Srcs, "b/main.c")
 }
 
+func TestBuiltTree_LibrariesWithEqualNames(t *testing.T) {
+	// Gettext has two copies of libxml. The order of a parallel build differs.
+	for _, dirs := range [][]string{{"a", "b"}, {"b", "a"}} {
+		f := newBuiltTreeFixture(t, "a/x.c", "a/libx.a", "b/x.c", "b/libx.a", "main.c", "main")
+		for _, dir := range dirs {
+			f.run(dir, "gcc -c x.c -o x.o")
+			f.run(dir, "ar cr libx.a x.o")
+		}
+		f.run("", "gcc main.c -o main b/libx.a")
+		targets := f.convert(f.tree())
+		expectList(t, "srcs", targets["x_objects_0"].Srcs, "a/x.c")
+		expectList(t, "srcs", targets["b_x_objects_0"].Srcs, "b/x.c")
+		if deps := targets["main"].Deps; !slices.Contains(deps, ":b_x") || slices.Contains(deps, ":x") {
+			t.Errorf("deps = %q", deps)
+		}
+	}
+}
+
 func TestBuiltTree_NamesOfDirectoriesWithDashes(t *testing.T) {
 	// Ruby has such a directory. Names of targets can't start that way.
-	f := newBuiltTreeFixture(t, "a/x.c", "a/x", "-test-/x.c", "-test-/x")
+	f := newBuiltTreeFixture(t, "a/x.c", "a/x", "b/-test-/x.c", "b/-test-/x")
 	f.run("a", "gcc x.c -o x")
-	f.run("-test-", "gcc x.c -o x")
+	f.run("b/-test-", "gcc x.c -o x")
 	targets := f.convert(f.tree())
 	expectList(t, "srcs", targets["x"].Srcs, "a/x.c")
-	expectList(t, "srcs", targets["_test-_x"].Srcs, "-test-/x.c")
+	expectList(t, "srcs", targets["_test-_x"].Srcs, "b/-test-/x.c")
 }
 
 func TestBuiltTree_RefusesWhatItCannotConvert(t *testing.T) {

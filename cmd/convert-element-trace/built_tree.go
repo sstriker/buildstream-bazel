@@ -38,6 +38,8 @@ type builtTree struct {
 	environment buildEnvironment
 	// refused has the reasons for not converting things that the build linked.
 	refused []refusal
+	// targets has the names of the targets of libraries, by absolute path.
+	targets map[string]string
 }
 
 // buildEnvironment is what --build-environment provides: properties of the
@@ -613,6 +615,10 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 	// only the shared one knows its dependencies.
 	static, shared := map[string]*command{}, map[string]*command{}
 	binaries := map[string]*command{}
+	// Which ones of equal names get another one should not depend on the
+	// order of a parallel build.
+	links = slices.Clone(links)
+	slices.SortStableFunc(links, func(a, b *command) int { return strings.Compare(a.out, b.out) })
 	for _, c := range links {
 		byName, name := binaries, filepath.Base(c.out)
 		if c.archive || c.shared {
@@ -628,9 +634,11 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command) (lib
 	}
 
 	local := map[string]bool{}
+	t.targets = map[string]string{}
 	for _, byName := range []map[string]*command{static, shared} {
-		for name := range byName {
+		for name, c := range byName {
 			local[name] = true
+			t.targets[c.out] = name
 		}
 	}
 	aliases := t.linkedNames(shared, local)
@@ -826,7 +834,11 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 	}
 	for _, p := range dependencies.libFiles {
 		_, inside := t.relative(p)
-		if err := addLibrary(libraryName(p), inside, t.imports.LookupArchiveBasename(p)); err != nil {
+		name := libraryName(p)
+		if target, ok := t.targets[p]; ok {
+			name = target
+		}
+		if err := addLibrary(name, inside, t.imports.LookupArchiveBasename(p)); err != nil {
 			return err
 		}
 	}
