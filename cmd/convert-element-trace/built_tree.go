@@ -216,10 +216,14 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 		}
 	}
 	c := &p.command
+	// Bazel uses the same driver for all languages.
+	cxx := strings.HasSuffix(strings.TrimRight(bin, "-.0123456789"), "++")
+	if cxx && !slices.Contains(c.copts, "-x") && slices.ContainsFunc(c.srcs, func(p string) bool { return filepath.Ext(p) == ".c" }) {
+		c.copts = append([]string{"-x", "c++"}, c.copts...)
+	}
 	if !c.compile {
 		c.dropStartupObjects()
-		// Bazel uses the same driver for all languages.
-		if strings.HasSuffix(strings.TrimRight(bin, "-.0123456789"), "++") && !slices.Contains(c.libNames, "stdc++") {
+		if cxx && !slices.Contains(c.libNames, "stdc++") {
 			c.libNames = append(c.libNames, "stdc++")
 		}
 	}
@@ -284,6 +288,9 @@ func (p *driverParser) modeOrIgnored(a string) bool {
 		if a == "--sysroot" {
 			p.next()
 		}
+	case a == "-nostdinc":
+		// Glibc then adds the directory with the headers of the compiler,
+		// whose location is up to the toolchain.
 	case a == "-x" || a == "--param" || a == "-target":
 		p.copts = append(p.copts, a, p.next())
 	default:
@@ -559,10 +566,14 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 
 	compiled := map[string]bool{}
 	directories := map[string]bool{}
+	forced := map[string]bool{}
 	for _, m := range slices.Concat(libraries, programs) {
 		for _, u := range m.units {
 			compiled[u.src] = true
-			for _, flag := range u.copts {
+			for i, flag := range u.copts {
+				if i > 0 && (u.copts[i-1] == "-include" || u.copts[i-1] == "-imacros") {
+					forced[strings.TrimPrefix(flag, t.packagePath+"/")] = true
+				}
 				if d, ok := strings.CutPrefix(flag, "-I"+t.packagePath+"/"); ok {
 					directories[d] = true
 				}
@@ -573,7 +584,7 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 	for _, group := range t.environment.Headers {
 		deps = append(deps, group.Label)
 	}
-	if headers := t.internalHeaders(commands.reads, compiled, sortedNames(directories)); headers != nil {
+	if headers := t.internalHeaders(commands.reads, compiled, forced, sortedNames(directories)); headers != nil {
 		pkg.Targets = append(pkg.Targets, *headers)
 		deps = append(deps, ":"+headers.Name)
 	}
@@ -963,13 +974,13 @@ func subset(a, b []string) bool {
 }
 
 // internalHeaders returns a library with all headers that the build read.
-func (t *builtTree) internalHeaders(reads []string, compiled map[string]bool, directories []string) *ir.Target {
+func (t *builtTree) internalHeaders(reads []string, compiled, forced map[string]bool, directories []string) *ir.Target {
 	target := &ir.Target{
 		Name:       "internal_headers",
 		Kind:       ir.KindCCLibrary,
 		Visibility: []string{"//visibility:private"},
 	}
-	reads = slices.DeleteFunc(sliceutil.SortedUnique(reads), func(p string) bool {
+	reads = slices.DeleteFunc(sliceutil.SortedUnique(slices.Concat(reads, sortedNames(forced))), func(p string) bool {
 		info, err := os.Stat(filepath.Join(t.root, p))
 		return err != nil || !info.Mode().IsRegular()
 	})
@@ -978,7 +989,7 @@ func (t *builtTree) internalHeaders(reads []string, compiled map[string]bool, di
 		switch {
 		case isHeaderFile(p):
 			target.Hdrs = append(target.Hdrs, p)
-		case included[filepath.Base(p)] && !t.isEmpty(p), !compiled[p] && isTextualHeader(p):
+		case included[filepath.Base(p)] && !t.isEmpty(p), !compiled[p] && isTextualHeader(p), forced[p]:
 			// This may include files that are also compiled by
 			// themselves, and ones with any other extension.
 			target.TextualHdrs = append(target.TextualHdrs, p)

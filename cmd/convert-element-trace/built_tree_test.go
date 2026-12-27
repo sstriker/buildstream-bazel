@@ -115,6 +115,25 @@ func TestBuiltTree_Sysroot(t *testing.T) {
 	expectList(t, "copts of y", targets["y"].Copts)
 }
 
+func TestBuiltTree_ForcedFiles(t *testing.T) {
+	// Libgcc passes generated files with declarations.
+	f := newBuiltTreeFixture(t, "x.c", "x.vis", "x")
+	f.run("", "gcc -nostdinc -include x.vis x.c -o x")
+	targets := f.convert(f.tree())
+	expectList(t, "copts", targets["x"].Copts, "-include", "elements/x/x.vis")
+	expectList(t, "headers", targets["internal_headers"].TextualHdrs, "x.vis")
+}
+
+func TestBuiltTree_CompiledAsCxx(t *testing.T) {
+	// GCC does this for one of the files of libgcc that gcov-tool uses.
+	f := newBuiltTreeFixture(t, "x.c", "y.cc", "x", "y")
+	f.run("", "g++ x.c -o x")
+	f.run("", "g++ y.cc -o y")
+	targets := f.convert(f.tree())
+	expectList(t, "copts of x", targets["x"].Copts, "-x", "c++")
+	expectList(t, "copts of y", targets["y"].Copts)
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")
