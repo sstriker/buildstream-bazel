@@ -385,7 +385,7 @@ func (l *lowerer) index(t namedTarget) {
 	outs, err := relativizeOutputs(t.Filename, l.opts.BuildDir)
 	for i, fn := range t.Filename {
 		l.byArchive[filepath.Base(fn)] = label
-		if l.build == nil || err != nil || t.Type == "custom" {
+		if l.build == nil || err != nil || t.Type == "custom" || t.Type == "compile" {
 			continue
 		}
 		if t.Type == "executable" {
@@ -452,6 +452,10 @@ func (l *lowerer) lower(t Target) ([]ir.Target, error) {
 		if l.build == nil && t.BuildByDefault != nil && !*t.BuildByDefault && !t.Installed && !neededTargets(l.intro.Targets)[t.ID] {
 			// Only built on request, such as documentation.
 			return nil, nil
+		}
+		if copied := l.build.copyOf(l.opts.customOutputs[t.ID]); copied != "" {
+			// Bazel has one tree where Meson has two, so it's already there.
+			return []ir.Target{{Name: t.Name, Kind: ir.KindFilegroup, Srcs: []string{copied}, Visibility: []string{"//visibility:public"}}}, nil
 		}
 		tgt, err := l.lowerCustom(t)
 		return []ir.Target{tgt}, err
@@ -999,7 +1003,7 @@ func fillSourcesAndFlags(out *ir.Target, t Target, byArchive map[string]string, 
 			out.Srcs = append(out.Srcs, rel[0])
 		}
 		applyCompileParameters(out, src.Parameters, opts)
-		if out.LinkLanguage == "" {
+		if out.LinkLanguage == "" || src.Language == "cpp" {
 			out.LinkLanguage = src.Language
 		}
 	}

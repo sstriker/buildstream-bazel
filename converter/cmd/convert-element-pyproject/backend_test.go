@@ -38,7 +38,7 @@ func TestLowerReport(t *testing.T) {
 		Extensions: []extension{{
 			Name: "sample._fast", File: "_fast.so",
 			Sources: []string{"src/sample/_fast.c"}, Headers: []string{"src/sample/fast.h"}, IncludedSources: []string{"src/sample/part.c"},
-			IncludeDirs: []string{"src/sample", "/usr/include/python3.15"},
+			IncludeDirs: []string{"/usr/include/python3.15"},
 			Defines:     [][]any{{"NAME", `"a b"`}, {"EMPTY", nil}, {"N", 1}},
 			Libraries:   []string{"m"},
 			CompileArgs: []string{"-O3", "-flto"},
@@ -76,6 +76,7 @@ func TestLowerReport(t *testing.T) {
 		{"extension", got["src/sample/_fast.so"].Srcs, []string{"src/sample/_fast.c", "src/sample/fast.h"}},
 		{"extension's deps", got["src/sample/_fast.so"].Deps, []string{":included_by_sample._fast", "@rules_python//python/cc:current_py_cc_headers"}},
 		{"defines", got["src/sample/_fast.so"].Extension.LocalDefines, []string{`NAME=\"a\ b\"`, "EMPTY", "N=1"}},
+		{"includes", got["src/sample/_fast.so"].Extension.Includes, []string{"src/sample"}},
 		{"copts", got["src/sample/_fast.so"].Extension.Copts, []string{"-O3"}},
 		{"linkopts", got["src/sample/_fast.so"].Extension.Linkopts, []string{"-lm"}},
 	} {

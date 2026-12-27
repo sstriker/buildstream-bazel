@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1551,6 +1552,10 @@ func anchorGenruleOutputDirFlags(cmd string, outs []string) string {
 			parameters, value = value[:i+1], value[i+1:]
 		}
 		repl, ok := dirRepl[value]
+		if clean := path.Clean(value); !ok && value != "" && strings.HasSuffix(g[2], "_out") && slices.ContainsFunc(outs, func(o string) bool { return strings.HasPrefix(o, clean+"/") }) {
+			// protoc creates the directories of packages below it.
+			repl, ok = "$(RULEDIR)/"+clean, true
+		}
 		if !ok || !isOutputDirFlag(g[2]) {
 			return m
 		}

@@ -1,5 +1,6 @@
 """Adjusts projects and the BUILD files that converters write to Bonanza."""
 
+import ast
 import os
 import re
 
@@ -57,6 +58,33 @@ def use_rootfs(lines):
 
 # Crates that only help build scripts to ask or run the compiler.
 COMPILER_CRATES = re.compile(r"(autocfg|cc|cfg_aliases|find_msvc_tools|rustc_version|rustversion|semver|shlex|version_check|vcpkg)([-_.].*)?")
+
+
+def write_headers(lines, directory):
+    """Creates headers that rules only write the content of.
+
+    Code can include these relative to its own directory, which doesn't exist
+    among the outputs of actions."""
+    begin = 0
+    for i, line in enumerate(lines):
+        if re.match(r"\w+\(\n", line):
+            begin = i
+        elif line.startswith(")") and lines[begin] == "write_file(\n":
+            try:
+                call = ast.parse("".join(lines[begin:i + 1])).body[0].value
+                rule = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+            except ValueError:
+                continue  # it depends on the configuration
+            path = os.path.join(directory, rule["out"])
+            if not path.endswith((".h", ".hh", ".hpp")) or rule.get("is_executable") or os.path.exists(path):
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(rule["content"]))
+            text = "exports_files([\"%s\"])\n" % rule["out"]
+            if rule["name"] != rule["out"]:
+                text += "\nfilegroup(\n    name = \"%s\",\n    srcs = [\"%s\"],\n    visibility = [\"//visibility:public\"],\n)\n" % (rule["name"], rule["out"])
+            lines[begin:i + 1] = [text] + [""] * (i - begin)
 
 
 def use_sandbox(lines, repository):

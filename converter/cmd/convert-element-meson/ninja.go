@@ -357,6 +357,29 @@ func (b *buildFile) parameters(out string) []string {
 	return words
 }
 
+// copyOf returns the path of a file if a command only copies it from the source
+// to the build directory, at the same place. Projects do that for scripts.
+func (b *buildFile) copyOf(outs []string) string {
+	if b == nil || len(outs) != 1 {
+		return ""
+	}
+	words := b.parameters(outs[0])
+	i := slices.IndexFunc(words, func(word string) bool {
+		return filepath.Base(word) == "cp" || word == "copy" || word == "copyfile"
+	})
+	if i < 0 || len(words) != i+3 {
+		return ""
+	}
+	source, out := words[i+1], words[i+2]
+	if !filepath.IsAbs(source) {
+		source = filepath.Join(b.opts.BuildDir, source)
+	}
+	if projectInclude(filepath.Clean(source), b.opts.SourceRoot) != outs[0] || filepath.Clean(out) != outs[0] {
+		return ""
+	}
+	return outs[0]
+}
+
 // buildDirectory is where commands run, relative to the source tree.
 const buildDirectory = "_build"
 

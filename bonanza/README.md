@@ -116,6 +116,15 @@ Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
 them to dependents, so one element that can't be converted does not affect others.
 
+**Edits are not incremental yet, unlike [the design](../docs/architecture.md#edit-scenarios)
+promises.** That has an edit of a `.c` file only compile that file. Here it
+repeats the build of the entire element, as conversions use what that installs,
+and the builds and conversions of all elements that have it in their sandbox. An
+edit of one line in `libdrm` made building `libva` take 70 seconds instead of 10.
+These rules lack what the design has for this: conversions that don't depend on
+the contents of such files, and dependencies that consist of headers,
+configuration and placeholders for libraries, which don't need to be built.
+
 ### Results
 
 All 991 elements that freedesktop-sdk's `make build` needs were attempted, on a

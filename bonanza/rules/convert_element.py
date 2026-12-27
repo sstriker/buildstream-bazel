@@ -290,6 +290,7 @@ def use_introspection(directory, repository, repositories):
             with open(path + "/BUILD.bazel", encoding="utf-8") as f:
                 lines = f.readlines()
             add_headers(lines, deps)
+            adjust.write_headers(lines, path)
             adjust.use_sandbox(lines, "sandbox_" + repository.removeprefix("bst_"))
             write(path + "/BUILD.bazel", "".join(lines))
     targets = report["targets"] or compiled_targets()

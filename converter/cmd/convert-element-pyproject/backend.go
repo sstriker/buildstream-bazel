@@ -316,6 +316,14 @@ func (l *wheelLayout) lowerExtensions(imports *manifest.Resolver) ([]Target, err
 			result = append(result, included)
 		}
 		target.Extension = lowerFlags(e, l.report.PythonInclude, &target.Deps, imports)
+		// Sources that get generated aren't in the same directory as headers
+		// that are part of the project.
+		for _, source := range e.Sources {
+			dir := path.Dir(source)
+			if slices.Contains(l.report.Generated, source) && slices.ContainsFunc(e.Headers, func(h string) bool { return path.Dir(h) == dir }) {
+				target.Extension.Includes = unique(append(target.Extension.Includes, dir))
+			}
+		}
 		result = append(result, target)
 		l.add(installed, output)
 	}

@@ -49,6 +49,13 @@ func TestAddProtoImports(t *testing.T) {
 	}
 }
 
+func TestAnchorGenruleOutputDirFlags_Ancestor(t *testing.T) {
+	got := anchorGenruleOutputDirFlags("protoc --cpp_out=protos/ protos/x/a.proto", []string{"protos/x/a.pb.h"})
+	if want := "protoc --cpp_out=$(RULEDIR)/protos protos/x/a.proto"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestAnchorGenruleOutputDirFlags_Parameters(t *testing.T) {
 	got := anchorGenruleOutputDirFlags("protoc --grpc_out=generate_mock_code=true:protos protos/a.proto", []string{"protos/a.grpc.pb.h"})
 	if want := "protoc --grpc_out=generate_mock_code=true:$(RULEDIR)/protos protos/a.proto"; got != want {

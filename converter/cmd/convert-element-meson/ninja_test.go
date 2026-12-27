@@ -229,3 +229,19 @@ func TestLower_GeneratedObject(t *testing.T) {
 		t.Errorf("Srcs of the generator = %v, want %v", got, want)
 	}
 }
+
+func TestLower_CopyToSamePlace(t *testing.T) {
+	opts := project(t, map[string]string{
+		"gen/tool.py": "",
+		"b/build.ninja": customRule + "build gen/tool.py: CUSTOM_COMMAND ../gen/tool.py\n" +
+			" COMMAND = /usr/bin/meson --internal copy ../gen/tool.py gen/tool.py\n",
+	})
+	target := custom("tool.py", opts, []string{"meson", "--internal", "copy", "@INPUT@", "@OUTPUT@"}, "gen/tool.py")
+	pkg, err := Lower(&Introspect{Targets: []Target{target}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool := rules(pkg)["tool.py"]; tool.Kind != ir.KindFilegroup || !slices.Equal(tool.Srcs, []string{"gen/tool.py"}) {
+		t.Errorf("rule = %+v", tool)
+	}
+}

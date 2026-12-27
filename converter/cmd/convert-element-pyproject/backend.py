@@ -220,8 +220,8 @@ def main():
     entry_points.read_string(metadata["entry_points.txt"])
     generated = sorted({s for e in recorder.extensions for s in e["sources"]} - before.keys())
     for extension in recorder.extensions:
-        included = included_files(extension["sources"], extension["include_dirs"]) | {
-            d for d in extension["depends"] if os.path.isfile(d)}
+        included = {f for f in included_files(extension["sources"], extension["include_dirs"]) | set(extension["depends"])
+                    if os.path.isfile(f) and not os.path.isabs(f)}
         extension["headers"] = sorted(f for f in included if HEADER.fullmatch(f))
         extension["included_sources"] = sorted(f for f in included if not HEADER.fullmatch(f) and not f.endswith(".py"))
     result = {
