@@ -221,6 +221,14 @@ func TestBuiltTree_ObjectsOfOtherCompilers(t *testing.T) {
 	}
 }
 
+func TestBuiltTree_SpecFile(t *testing.T) {
+	f := newBuiltTreeFixture(t, "x.c", "src/gcc.specs", "x")
+	f.run("", "gcc -specs="+f.root+"/src/gcc.specs -specs=nano.specs x.c -o x")
+	targets := f.convert(f.tree())
+	expectList(t, "copts", targets["x"].Copts, "-specs=elements/x/src/gcc.specs", "-specs=nano.specs")
+	expectList(t, "files", targets["internal_headers"].TextualHdrs, "src/gcc.specs")
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

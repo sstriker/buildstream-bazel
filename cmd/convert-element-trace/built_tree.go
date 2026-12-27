@@ -98,7 +98,7 @@ type command struct {
 	// the build.
 	libContents map[string][]string
 	archive     bool
-	forcedHdrs  []string // -include and -imacros, as pairs of the flag and file
+	forcedHdrs  []string // -include, -imacros and -specs=, as pairs of the flag and file
 	forcedNames []string // the files of forcedHdrs, as they were specified
 	// precompiles is the header that this command precompiles, if any.
 	precompiles string
@@ -347,9 +347,23 @@ func (p *driverParser) next() string {
 
 // withArgument handles flags whose argument is either part of them, or the
 // next one.
+// specFile handles spec files of the project itself, like that of efivar.
+func (p *driverParser) specFile(a string) bool {
+	value, ok := strings.CutPrefix(a, "-specs=")
+	if !ok || !strings.Contains(value, "/") {
+		return false
+	}
+	p.forcedHdrs = append(p.forcedHdrs, "-specs=", absolute(p.cwd, value))
+	p.forcedNames = append(p.forcedNames, value)
+	return true
+}
+
 func (p *driverParser) withArgument(a string) bool {
 	if value, ok := strings.CutPrefix(a, "--include="); ok {
 		a = "-include" + value
+	}
+	if p.specFile(a) {
+		return true
 	}
 	// Those that start with another one come first.
 	for _, flag := range []string{"-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-I", "-o", "-D", "-l", "-L"} {
@@ -631,8 +645,9 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 		for _, u := range m.units {
 			compiled[u.src] = true
 			for i, flag := range u.copts {
-				if i > 0 && (u.copts[i-1] == "-include" || u.copts[i-1] == "-imacros") {
-					forced[strings.TrimPrefix(flag, t.packagePath+"/")] = true
+				file, specs := strings.CutPrefix(flag, "-specs=")
+				if specs || i > 0 && (u.copts[i-1] == "-include" || u.copts[i-1] == "-imacros") {
+					forced[strings.TrimPrefix(file, t.packagePath+"/")] = true
 				}
 				if d, ok := strings.CutPrefix(flag, "-I"+t.packagePath+"/"); ok {
 					directories[d] = true
@@ -961,18 +976,8 @@ func (t *builtTree) includeDirectories(p string) []string {
 	return directories
 }
 
-// compilerFlags returns the flags to compile a file with, and the features of
-// the toolchain that complete these.
-func (t *builtTree) compilerFlags(c *command) (flags, features []string, err error) {
-	for i := 0; i < len(c.includes); i += 2 {
-		for _, directory := range t.includeDirectories(c.includes[i+1]) {
-			if flag := c.includes[i]; flag == "-I" {
-				flags = append(flags, flag+directory)
-			} else {
-				flags = append(flags, flag, directory)
-			}
-		}
-	}
+// forcedHeaders returns the flags for files that aren't included by the code.
+func (t *builtTree) forcedHeaders(c *command) (flags []string, err error) {
 	for i := 0; i < len(c.forcedHdrs); i += 2 {
 		header := c.forcedHdrs[i+1]
 		// Compilers look for these like for any other header.
@@ -989,10 +994,35 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 		}
 		rel, ok := t.relative(header)
 		if !ok {
-			return nil, nil, fmt.Errorf("header %s is not part of the tree", header)
+			return nil, fmt.Errorf("header %s is not part of the tree", header)
 		}
-		flags = append(flags, c.forcedHdrs[i], filepath.ToSlash(filepath.Join(t.packagePath, rel)))
+		file := filepath.ToSlash(filepath.Join(t.packagePath, rel))
+		if flag := c.forcedHdrs[i]; strings.HasSuffix(flag, "=") {
+			flags = append(flags, flag+file)
+		} else {
+			flags = append(flags, flag, file)
+		}
 	}
+	return flags, nil
+}
+
+// compilerFlags returns the flags to compile a file with, and the features of
+// the toolchain that complete these.
+func (t *builtTree) compilerFlags(c *command) (flags, features []string, err error) {
+	for i := 0; i < len(c.includes); i += 2 {
+		for _, directory := range t.includeDirectories(c.includes[i+1]) {
+			if flag := c.includes[i]; flag == "-I" {
+				flags = append(flags, flag+directory)
+			} else {
+				flags = append(flags, flag, directory)
+			}
+		}
+	}
+	forced, err := t.forcedHeaders(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	flags = append(flags, forced...)
 	copts, provided := c.copts, t.environment.ToolchainCopts
 	if len(provided) > 0 {
 		if subset(provided, copts) {
