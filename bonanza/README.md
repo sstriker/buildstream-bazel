@@ -137,6 +137,10 @@ outside of its sandbox. Only the compilers that a build needs get assembled.
   compiling creates. `--features=-no_debug_info` enables it.
 - Elements get built twice: once to find out how, and then by the converted
   targets. Changing any source of an element repeats the recording.
+- Targets search the header directories that the libraries of all their
+  dependencies have according to pkg-config, even if the original command did
+  not. A program of NetworkManager doesn't compile because of that: it finds
+  `nss.h` of NSS instead of glibc's.
 - Dependents use the headers that an element installs, but programs that run
   during the build of another element are those of `freedesktop_sdk`.
 
@@ -164,10 +168,10 @@ Missing features and bugs:
 
 | Finding | State |
 | --- | --- |
-| `exec_compatible_with` of targets is ignored | Bonanza branch |
-| Errors don't show what a failed action printed | Bonanza branch |
-| Actions of a worker that disappears aren't retried | Bonanza branch |
-| Modification times of files that actions create get lost | Bonanza branch |
+| `exec_compatible_with` of targets is ignored | Bonanza branch. Deployed |
+| Errors don't show what a failed action printed | Bonanza branch. Deployed |
+| Actions of a worker that disappears aren't retried | Bonanza branch. Deployed |
+| Modification times of files that actions create get lost | Bonanza branch. Deployed |
 | Builds fail if storage drops objects that they still need. Errors differ: "expected to exist", or "expired before renewing leases completed" | Open |
 | With `--keep_going`, only a single error is reported | Open |
 | If the package of a single target fails to load, nothing gets compiled, even with `--keep_going`. The build file of GCC exceeding 1 MiB kept all 991 elements from being compiled | Open. Building in groups of 50 elements, leaving out those that fail, avoids it |
@@ -180,6 +184,9 @@ Missing features and bugs:
 | Storage loses track of objects although it has space for them, which repeats the actions that created them. Of the 16 places at which it looks for an entry of its index, all may be taken if just 23% of the index is used, as these are not spread well | `maximumGetAttempts: 64` prevents this in a simulation. Deployed. Bonanza's hash function could be improved |
 | Commands that exceed their timeout may leave processes behind on the worker | Fixed in the deployment |
 | There is no way to list the failures of a build with `--keep_going` before it ends | Open |
+| Converting `oci/layers/debug` or `sdk-image` crashes `bonanza_builder` every time. Unlike `oci/layers/sdk`, which has the same inputs, these contain debug information. They did convert with the previously deployed version | Open, cause unknown |
+| If a task crashes its worker ten times, the error neither has the name of what it was for, nor why the worker crashed | Open. Building the elements one at a time finds it |
+| The progress of builds shows "Executing action", without what the action is for. A build of 50 elements seemed to be stuck, whereas it was building Linux again | Open |
 | `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
 | Repositories with a symbolic link to `/dev/null` can't be used | Open, the conversion drops these |
 | File systems of workers have a block size of zero | Open, in Buildbarn |
@@ -222,6 +229,10 @@ with 4 processors:
   these look for a file that does not exist, 179 for one that does, and 575 read.
   Reading takes 107 µs per request, and 67% of the time of all requests. It would
   help if the kernel could keep what it knows about a toolchain between actions.
+- **Results that got overwritten.** The storage of the cluster, which is about 200 GB,
+  replaces the oldest data. Linux had to be built again, most likely because of
+  that, which takes more than an hour on its own. Results that are expensive to
+  create are treated like any others.
 - **Processor time.** Bonanza takes 0.37 seconds per action: 41% for the worker,
   37% for storage, 20% for the builder, and the rest for the fetcher.
 - **Changes to files that nothing reads.** A change to a toolchain compiles

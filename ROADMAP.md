@@ -38,6 +38,9 @@ transition cleanly.
   - Go through all elements, and count what converts and builds. A build of all
     of them on a cluster ran for hours, but got stopped before it reported this.
   - Convert shared libraries as such, with their version scripts.
+  - Only provide the header directories that pkg-config lists to code outside of
+    freedesktop-sdk. Elements have flags for the ones that they need, and
+    NetworkManager finds the wrong `nss.h` in these.
   - Record elements without repeating their builds for each change to their
     sources, for example by only doing so if files get added or removed.
   - Assemble the artifacts of elements from what the converted targets build,
