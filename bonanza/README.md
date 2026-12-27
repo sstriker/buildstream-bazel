@@ -152,7 +152,7 @@ Bonanza differs:
 - Converted projects are external repositories. Commands that refer to files by
   their path in the main repository need the path of the external one.
 - `BUILD.bazel` files can be 1 MiB at most. Lists move to `.bzl` files if one is
-  larger, as is the case for VTK.
+  larger, as is the case for VTK. If that doesn't suffice, targets do as well.
 - `$(GENDIR)` does not exist. `$(BINDIR)` has the same value.
 - `tools` of a `genrule()` have to be executable.
 - Workers have few programs, so commands run in the rootfs if they need others.
@@ -184,7 +184,7 @@ Missing features and bugs:
 | Storage loses track of objects although it has space for them, which repeats the actions that created them. Of the 16 places at which it looks for an entry of its index, all may be taken if just 23% of the index is used, as these are not spread well | `maximumGetAttempts: 64` prevents this in a simulation. Deployed. Bonanza's hash function could be improved |
 | Commands that exceed their timeout may leave processes behind on the worker | Fixed in the deployment |
 | There is no way to list the failures of a build with `--keep_going` before it ends | Open |
-| `bonanza_builder` crashes if the value of a key is larger than 2 MiB, instead of failing the build with an error that names the key. This happened for `oci/layers/debug` and `sdk-image`. Most likely that's because `glob()` stores all paths in a single list, and debug information has copies of sources | Open. `installed_headers` no longer has the headers that come with debug information |
+| `bonanza_builder` crashes if the value of a key is larger than 2 MiB, instead of failing the build with an error that names the key. This happened for `oci/layers/debug` and `sdk-image`: `glob()` stores all paths in a single list, and debug information has copies of sources. That made 33,000 headers, whose paths take 2.9 MB | Open. `installed_headers` no longer has the headers that come with debug information, after which both build |
 | If a task crashes its worker ten times, the error neither has the name of what it was for, nor why the worker crashed | Open. Building the elements one at a time finds it |
 | The progress of builds shows "Executing action", without what the action is for. A build of 50 elements seemed to be stuck, whereas it was building Linux again | Open |
 | `bonanza_bazel` may keep waiting after it lost its connection to the cluster | Open, seen once |
