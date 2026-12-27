@@ -74,14 +74,13 @@ def compact(directory):
 
 
 def outline(directory, source):
-    """Moves all long lists to .bzl files, none of which are too large."""
+    """Moves long and repeated lists to .bzl files, none of which are too large."""
+    lists = [(n, tuple(_strings(n) or ())) for call in source.calls for n in ast.walk(call)]
+    # GCC has over a thousand targets that repeat short lists, such as flags.
+    count = collections.Counter(values for _, values in lists)
     names, files = {}, []
-    for call in source.calls:
-        for node in ast.walk(call):
-            values = _strings(node)
-            if not values or len(values) < 10:
-                continue
-            values = tuple(values)
+    for node, values in lists:
+        if len(values) >= 10 or len(values) > 1 and count[values] > 1:
             if values not in names:
                 names[values] = "LIST_%d" % len(names)
                 definition = "%s = %s\n" % (names[values], _list(values))
