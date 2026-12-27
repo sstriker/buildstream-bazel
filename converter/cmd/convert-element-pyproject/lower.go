@@ -30,6 +30,7 @@ type Target struct {
 	// docs/architecture.md's "What's NOT
 	// covered" section for the rationale.)
 	Srcs       []string
+	Data       []string
 	Imports    []string
 	Deps       []string
 	Visibility []string
@@ -73,6 +74,19 @@ type Target struct {
 	// Empty Main leaves emit.go on the shim path, byte-stable
 	// with pre-Phase-5 output.
 	Main string
+
+	// Text is the content for KindFile, and the command for KindGenrule.
+	// Outs are its outputs.
+	Text string
+	Outs []string
+
+	// Extension has what a KindExtension needs on top of Srcs and Deps.
+	Extension *extensionFlags
+}
+
+// extensionFlags are the attributes of cc_binary().
+type extensionFlags struct {
+	Copts, Includes, LocalDefines, Linkopts []string
 }
 
 // Kind discriminates Target shapes.
@@ -89,6 +103,14 @@ const (
 	// package's library as its primary dep plus any sibling
 	// conftest target.
 	KindPyTest
+
+	// KindExtension is a shared library that Python loads.
+	KindExtension
+	// KindIncluded is a library of sources that others include.
+	KindIncluded
+	// KindGenrule runs a command, and KindFile has its content in the rule.
+	KindGenrule
+	KindFile
 )
 
 // LowerOptions tunes the lowering pass.
@@ -135,19 +157,25 @@ type LowerOptions struct {
 	// or 0)` shape avoids. Default false matches the
 	// conventions doc's strict-by-default shape.
 	AlwaysEmitEntryShim bool
+
+	// Backend, when non-nil, has what the project's build backend told.
+	// This replaces anything that the project doesn't declare statically.
+	Backend *backendReport
 }
 
 // Lower turns the parsed Pyproject + discovered Package list
 // into a slice of Targets, or returns a typed Tier-1 failure.
 func Lower(p *Pyproject, pkgs []Package, opts LowerOptions) ([]Target, error) {
-	if err := refuseDynamicMetadata(p); err != nil {
-		return nil, err
-	}
-	if err := refuseCExtensions(opts.SourceFiles); err != nil {
-		return nil, err
+	if opts.Backend == nil {
+		if err := refuseDynamicMetadata(p); err != nil {
+			return nil, err
+		}
+		if err := refuseCExtensions(opts.SourceFiles); err != nil {
+			return nil, err
+		}
 	}
 
-	depLabels, err := resolveDeps(p, pkgs, opts.Imports)
+	depLabels, err := resolveDeps(p, pkgs, opts.Imports, opts.Backend)
 	if err != nil {
 		return nil, err
 	}
@@ -207,6 +235,7 @@ func Lower(p *Pyproject, pkgs []Package, opts LowerOptions) ([]Target, error) {
 			Kind:       KindPyLibrary,
 			Srcs:       append([]string(nil), pk.Sources...),
 			PyiSrcs:    append([]string(nil), pk.PyiSources...),
+			Data:       append([]string(nil), pk.Data...),
 			Imports:    []string{pk.ImportRoot},
 			Deps:       deps,
 			Visibility: []string{"//visibility:public"},
@@ -464,7 +493,7 @@ func refuseCExtensions(srcs []string) error {
 // markers, extras) is intentional: v1 resolves on the
 // distribution NAME only. The version-pinning and markers
 // belong in the imports manifest's authoring layer.
-func resolveDeps(p *Pyproject, pkgs []Package, imports *manifest.Resolver) ([]string, error) {
+func resolveDeps(p *Pyproject, pkgs []Package, imports *manifest.Resolver, backend *backendReport) ([]string, error) {
 	if len(p.Project.Dependencies) == 0 {
 		return nil, nil
 	}
@@ -521,6 +550,12 @@ func resolveDeps(p *Pyproject, pkgs []Package, imports *manifest.Resolver) ([]st
 				out = append(out, ex.BazelLabel)
 				seen[ex.BazelLabel] = true
 			}
+			continue
+		}
+		if backend != nil {
+			// Building doesn't need these, so neither may the element
+			// mention them, nor does anything fail without them.
+			backend.Unresolved = append(backend.Unresolved, norm)
 			continue
 		}
 		if imports == nil {

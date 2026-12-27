@@ -3357,7 +3357,7 @@ func ToIR(r *fileapi.Reply, g *ninja.Graph, opts Options) (*ir.Package, error) {
 	if err := emitToIRDiagnostics(pkg, r, g, opts, tf, ti, cc, cmakeSrc, cmakeBuild, hostSrc, hostSrcOnDisk); err != nil {
 		return nil, err
 	}
-	cleanSourcePaths(pkg)
+	finishGeneratorSources(pkg, cmakeSrc)
 	return pkg, nil
 }
 

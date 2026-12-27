@@ -50,6 +50,14 @@ func Emit(targets []Target) []byte {
 		}
 		b.WriteString(")\n\n")
 	}
+	if anyKind(targets, KindIncluded) {
+		b.WriteString("load(\"@rules_cc//cc:defs.bzl\", \"cc_binary\", \"cc_library\")\n\n")
+	} else if anyKind(targets, KindExtension) {
+		b.WriteString("load(\"@rules_cc//cc:defs.bzl\", \"cc_binary\")\n\n")
+	}
+	if anyKind(targets, KindFile) {
+		b.WriteString("load(\"@bazel_skylib//rules:write_file.bzl\", \"write_file\")\n\n")
+	}
 	for i, t := range targets {
 		if i > 0 {
 			b.WriteString("\n")
@@ -61,6 +69,14 @@ func Emit(targets []Target) []byte {
 			emitPyBinary(&b, t)
 		case KindPyTest:
 			emitPyTest(&b, t)
+		case KindExtension:
+			emitExtension(&b, t)
+		case KindIncluded:
+			emitIncluded(&b, t)
+		case KindGenrule:
+			emitGenrule(&b, t)
+		case KindFile:
+			emitFile(&b, t)
 		default:
 			// Fail fast on an unknown Kind rather than silently
 			// dropping the target — a partially-rendered BUILD
@@ -200,6 +216,7 @@ func emitPyLibrary(b *bytes.Buffer, t Target) {
 	if len(t.PyiSrcs) > 0 {
 		writeList(b, "pyi_srcs", sortedCopy(t.PyiSrcs))
 	}
+	writeList(b, "data", sortedCopy(t.Data))
 	if len(t.Imports) > 0 {
 		writeList(b, "imports", sortedCopy(t.Imports))
 	}

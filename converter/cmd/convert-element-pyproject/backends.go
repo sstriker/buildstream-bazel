@@ -31,6 +31,10 @@ import (
 
 // Package is one importable Python package directory.
 type Package struct {
+	// Data are files other than Python code that get installed in the
+	// package, among which its extensions. Only known from the backend.
+	Data []string
+
 	// Name is the dotted import path: "foo" for top-level,
 	// "foo.bar" for sub-packages. Used as the py_library's
 	// `name` (with dots → underscores for Bazel-label safety).

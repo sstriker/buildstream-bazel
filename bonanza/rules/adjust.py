@@ -66,7 +66,7 @@ def use_sandbox(lines, repository):
     for i, line in enumerate(lines):
         if re.match(r"\w+\(\n", line):
             begin = i
-        elif line != ")\n":
+        elif not line.startswith(")"):
             continue
         elif lines[begin] == "genrule(\n":
             command = next(j for j in range(begin, i) if lines[j].startswith("    cmd = "))
@@ -76,7 +76,13 @@ def use_sandbox(lines, repository):
             program = re.match(r"[\w.+-]+(?= )", text[1])
             if program and program[0] in BASIC_COMMANDS - {"env", "sh", "bash"} and not re.search(r"[;&|`]|\$\$\(", text[1]):
                 continue
-            lines[command] = "    cmd = \"$(execpath %s) /bin/sh -e -c '%s'\",\n" % (enter, text[1].replace("'", "'\\\\''"))
+            # What gets added to srcs isn't for the command.
+            cmd = text[1]
+            if re.search(r"\$(<|\(SRCS\)|\(<\))", cmd):
+                srcs = re.search(r"^    srcs = \[(.*?)\]", "".join(lines[begin:i]), re.M | re.S)
+                names = re.findall(r'"([^"]+)"', srcs[1]) if srcs else []
+                cmd = re.sub(r"\$(<|\(SRCS\)|\(<\))", lambda _: " ".join("$(execpaths %s)" % name for name in names), cmd)
+            lines[command] = "    cmd = \"$(execpath %s) /bin/sh -e -c '%s'\",\n" % (enter, cmd.replace("'", "'\\\\''"))
             add_to(lines, begin, i, "tools", [enter])
             # Not in tools, as Bonanza wants these to be executable.
             add_to(lines, begin, i, "srcs", [files])

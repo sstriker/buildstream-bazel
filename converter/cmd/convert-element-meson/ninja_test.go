@@ -74,8 +74,11 @@ func TestLower_CommandOfNinja(t *testing.T) {
 		t.Errorf("report = %+v", report)
 	}
 	names := rules(pkg)["names"]
-	if want := []string{"data/a.txt", "tools/lib.py", "tools/names.py"}; !slices.Equal(names.Srcs, want) {
+	if want := []string{":scripts_tools", "data/a.txt"}; !slices.Equal(names.Srcs, want) {
 		t.Errorf("Srcs = %v, want %v", names.Srcs, want)
+	}
+	if got, want := rules(pkg)["scripts_tools"].Srcs, []string{"tools/lib.py", "tools/names.py"}; !slices.Equal(got, want) {
+		t.Errorf("scripts = %v, want %v", got, want)
 	}
 	want := `cd "$$src/_build" && /usr/bin/python3 "$$src"/tools/names.py ../data/a.txt '--price=$$5 x' > names.h && cp `
 	if !strings.Contains(names.GenruleCmd, want) {
@@ -121,13 +124,13 @@ func TestLower_Generator(t *testing.T) {
 
 func sorted(items []string) []string { return slices.Sorted(slices.Values(items)) }
 
-// A command that runs a library can't be converted. It depends on who uses its
+// A command with a pipe can't be converted. It depends on who uses its
 // output whether that matters.
 func TestLower_RefusedCustomTargets(t *testing.T) {
 	for source, needed := range map[string]bool{"": false, "#include \"derived.h\"\n": true} {
 		opts := project(t, map[string]string{
 			"main.c": source,
-			"b/build.ninja": customRule + "build symbols: CUSTOM_COMMAND liba.so\n COMMAND = nm liba.so\n" +
+			"b/build.ninja": customRule + "build symbols: CUSTOM_COMMAND liba.so\n COMMAND = nm liba.so | sort\n" +
 				"build derived.h: CUSTOM_COMMAND symbols\n COMMAND = sort ./symbols -o derived.h\n",
 		})
 		_, report, err := LowerWithReport(&Introspect{Targets: []Target{
@@ -188,5 +191,41 @@ func TestSplitWords(t *testing.T) {
 		if got, err := splitWords(command); err == nil {
 			t.Errorf("splitWords(%q) = %q, want an error", command, got)
 		}
+	}
+}
+
+func TestLower_ForcedInclude(t *testing.T) {
+	opts := project(t, map[string]string{"main.c": "", "b/config.h": "#define X\n", "b/build.ninja": customRule})
+	library := compiled("a", "shared library", opts)
+	library.TargetSources[0].Parameters = []string{"-include", opts.BuildDir + "/config.h"}
+	pkg, err := Lower(&Introspect{Targets: []Target{library}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := rules(pkg)["a"]
+	if !slices.Equal(a.Copts, []string{"-include", "config.h"}) || !slices.Equal(a.Includes, []string{"."}) || !slices.Equal(a.Hdrs, []string{"config.h"}) {
+		t.Errorf("Copts = %v, Includes = %v, Hdrs = %v", a.Copts, a.Includes, a.Hdrs)
+	}
+}
+
+func TestLower_GeneratedObject(t *testing.T) {
+	opts := project(t, map[string]string{
+		"main.c":         "",
+		"fast.asm":       "%include \"common.asm\"\n%include \"config.asm\"\n",
+		"inc/common.asm": "",
+		"b/config.asm":   "",
+		"b/build.ninja": customRule + "build liba.so.p/fast.obj: CUSTOM_COMMAND ../fast.asm\n" +
+			" COMMAND = /usr/bin/nasm -f elf64 -I ../inc/ -I./ ../fast.asm -o liba.so.p/fast.obj\n\n" +
+			"build liba.so: LINK liba.so.p/main.c.o liba.so.p/fast.obj\n",
+	})
+	pkg, err := Lower(&Introspect{Targets: []Target{compiled("a", "shared library", opts)}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, got := []string{"liba.so.p/fast.obj", "main.c"}, sorted(rules(pkg)["a"].Srcs); !slices.Equal(got, want) {
+		t.Errorf("Srcs = %v, want %v", got, want)
+	}
+	if want, got := []string{":files_inc", "config.asm", "fast.asm", "inc/common.asm"}, sorted(rules(pkg)["generate_liba.so.p_fast.obj"].Srcs); !slices.Equal(got, want) {
+		t.Errorf("Srcs of the generator = %v, want %v", got, want)
 	}
 }

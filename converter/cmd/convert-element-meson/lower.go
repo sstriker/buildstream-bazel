@@ -44,6 +44,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/converter/ir"
 	"github.com/sstriker/buildstream-bazel/internal/cclang"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
+	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
 
 // LowerOptions tunes the lowering pass.
@@ -108,6 +109,9 @@ type lowerer struct {
 	// manifest, but are known to the build (e.g., `threads`/`pthread`).
 	dependencies map[string]*Dependency
 	installed    []string
+
+	// Names of rules, and files that custom targets write.
+	taken, files map[string]bool
 }
 
 // Report is what consumers of the package may want to know about it.
@@ -128,7 +132,7 @@ func LowerWithReport(intro *Introspect, opts LowerOptions) (*ir.Package, *Report
 	}
 	opts.customOutputs = map[string][]string{}
 	for _, t := range intro.Targets {
-		if t.Type == "custom" {
+		if t.Type == "custom" || t.Type == "compile" {
 			// Files that custom targets write, by path relative to the
 			// build directory. Bazel refers to these by name, like to any
 			// other file.
@@ -138,8 +142,9 @@ func LowerWithReport(intro *Introspect, opts LowerOptions) (*ir.Package, *Report
 			}
 		}
 	}
-	targets := nameTargets(intro.Targets, opts)
 	l := &lowerer{
+		taken: map[string]bool{},
+		files: sliceSet(slices.Concat(slices.Collect(maps.Values(opts.customOutputs))...)),
 		intro: intro, opts: opts,
 		byID: map[string]string{}, byName: map[string]string{}, byArchive: map[string]string{},
 		dependencies: map[string]*Dependency{},
@@ -161,6 +166,7 @@ func LowerWithReport(intro *Introspect, opts LowerOptions) (*ir.Package, *Report
 	if l.build != nil {
 		l.build.finder = l.finder
 	}
+	targets := l.nameTargets(intro.Targets)
 	for _, t := range targets {
 		l.index(t)
 	}
@@ -172,7 +178,7 @@ func LowerWithReport(intro *Introspect, opts LowerOptions) (*ir.Package, *Report
 		}
 		lowered, err := l.lower(t.Target)
 		var refusal *failure.Error
-		if errors.As(err, &refusal) && t.Type == "custom" && l.build != nil {
+		if errors.As(err, &refusal) && l.build != nil && (t.Type == "custom" || isRust(t.Target)) {
 			refused.add(t.Name, refusal, opts.customOutputs[t.ID])
 			continue
 		}
@@ -186,6 +192,16 @@ func LowerWithReport(intro *Introspect, opts LowerOptions) (*ir.Package, *Report
 	}
 	for _, rel := range slices.Sorted(maps.Keys(l.finder.configured)) {
 		pkg.Targets = append(pkg.Targets, l.finder.configured[rel])
+	}
+	if l.build != nil {
+		for _, name := range slices.Sorted(maps.Keys(l.build.groups)) {
+			pkg.Targets = append(pkg.Targets, ir.Target{
+				Name:       name,
+				Kind:       ir.KindFilegroup,
+				Srcs:       l.build.groups[name],
+				Visibility: []string{"//visibility:private"},
+			})
+		}
 	}
 	return pkg, &Report{Refused: refused.list, libraries: installedLibraries(targets)}, nil
 }
@@ -205,31 +221,34 @@ func installedLibraries(targets []namedTarget) map[string]string {
 
 var libraryFile = regexp.MustCompile(`^lib(.+?)\.(?:a|so(?:\.[0-9.]+)?)$`)
 
-// refusedTargets are custom targets that can't be converted.
+// refusedTargets are custom targets that can't be converted, and those in Rust.
 type refusedTargets struct {
 	list     []Refusal
 	byOutput map[string]*failure.Error
+	byLabel  map[string]*failure.Error
 }
 
 func (r *refusedTargets) add(name string, reason *failure.Error, outputs []string) {
 	r.list = append(r.list, Refusal{Target: name, Code: string(reason.Code), Message: reason.Message})
 	if r.byOutput == nil {
 		r.byOutput = map[string]*failure.Error{}
+		r.byLabel = map[string]*failure.Error{}
 	}
+	r.byLabel[":"+name] = reason
 	for _, out := range outputs {
 		r.byOutput[out] = reason
 	}
 }
 
 // leaveOut removes the commands that read what refused targets would write, as
-// these can't run either. It returns the reason of the refusal if a library or
-// program needs any of these files.
+// these can't run either, and what links with refused libraries. It returns the
+// reason of the refusal if a library or program needs any of the files.
 func (r *refusedTargets) leaveOut(targets []ir.Target) ([]ir.Target, error) {
 	for {
 		var kept []ir.Target
 		for _, t := range targets {
 			reason := r.reasonFor(t)
-			if reason != nil && t.Kind != ir.KindGenrule {
+			if reason != nil && t.Kind != ir.KindGenrule && !r.usesLabel(t) {
 				return nil, reason
 			}
 			if reason != nil {
@@ -251,7 +270,31 @@ func (r *refusedTargets) reasonFor(t ir.Target) *failure.Error {
 			return reason
 		}
 	}
+	for _, label := range slices.Concat(t.Deps, t.GenruleTools) {
+		if reason, ok := r.byLabel[label]; ok {
+			return reason
+		}
+	}
 	return nil
+}
+
+func (r *refusedTargets) usesLabel(t ir.Target) bool {
+	return slices.ContainsFunc(t.Deps, func(label string) bool { return r.byLabel[label] != nil })
+}
+
+// packagePath returns the path in the package of a file in either tree, given
+// its absolute path.
+func packagePath(path string, opts LowerOptions) string {
+	if opts.BuildDir != "" && filepath.IsAbs(path) && isUnderDir(path, opts.BuildDir) {
+		if rel, err := filepath.Rel(opts.BuildDir, path); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return projectInclude(path, opts.SourceRoot)
+}
+
+func isRust(t Target) bool {
+	return slices.ContainsFunc(t.TargetSources, func(src TargetSource) bool { return src.Language == "rust" })
 }
 
 // namedTarget is a target, whose name is unique.
@@ -264,17 +307,39 @@ type namedTarget struct {
 	duplicate bool
 }
 
+// uniqueName returns the name of the rule for a target, which is the target's
+// if possible.
+func (l *lowerer) uniqueName(t Target) string {
+	candidates := []string{t.Name}
+	if len(t.Filename) > 0 {
+		candidates = append(candidates, filepath.Base(t.Filename[0]))
+		if outs, err := relativizeOutputs(t.Filename[:1], l.opts.BuildDir); err == nil {
+			candidates = append(candidates, outs[0], "generate_"+outs[0])
+		}
+	}
+	candidates = append(candidates, t.ID)
+	for _, name := range candidates {
+		name = ruleName(name)
+		// Rules and files share a namespace. Bazel only warns about
+		// commands that have the name of their single output.
+		own := l.build == nil && t.Type == "custom" && slices.Equal(l.opts.customOutputs[t.ID], []string{name})
+		if !l.taken[name] && (own || !l.files[name]) {
+			l.taken[name] = true
+			return name
+		}
+	}
+	return ruleName(t.ID)
+}
+
 // nameTargets gives targets the names that they have in the package. Names in
 // Meson are unique per directory and type only.
-func nameTargets(targets []Target, opts LowerOptions) []namedTarget {
+func (l *lowerer) nameTargets(targets []Target) []namedTarget {
 	shared := map[string]bool{}
 	for _, t := range targets {
 		if t.Type == "shared library" {
 			shared[t.DefinedIn+"\x00"+t.Name] = true
 		}
 	}
-	files := sliceSet(slices.Concat(slices.Collect(maps.Values(opts.customOutputs))...))
-	taken := map[string]bool{}
 	// The project itself takes precedence over its subprojects.
 	targets = slices.Clone(targets)
 	slices.SortStableFunc(targets, func(a, b Target) int {
@@ -287,23 +352,8 @@ func nameTargets(targets []Target, opts LowerOptions) []namedTarget {
 		}
 		named := namedTarget{Target: t, original: t.Name}
 		named.duplicate = t.Type == "static library" && shared[t.DefinedIn+"\x00"+t.Name]
-		if !named.duplicate && t.Type != "custom" && t.Type != "run" && t.Type != "alias" {
-			candidates := []string{t.Name}
-			if len(t.Filename) > 0 {
-				candidates = append(candidates, filepath.Base(t.Filename[0]))
-				if outs, err := relativizeOutputs(t.Filename[:1], opts.BuildDir); err == nil {
-					candidates = append(candidates, outs[0])
-				}
-			}
-			candidates = append(candidates, t.ID)
-			for _, name := range candidates {
-				name = ruleName(name)
-				if !taken[name] && !files[name] {
-					named.Name = name
-					break
-				}
-			}
-			taken[named.Name] = true
+		if !named.duplicate && t.Type != "run" && t.Type != "alias" {
+			named.Name = l.uniqueName(t)
 		}
 		result = append(result, named)
 	}
@@ -341,7 +391,7 @@ func (l *lowerer) index(t namedTarget) {
 		if t.Type == "executable" {
 			l.build.programs[outs[i]] = label
 		} else {
-			l.build.libraries[outs[i]] = true
+			l.build.libraries[outs[i]] = label
 		}
 	}
 }
@@ -405,6 +455,8 @@ func (l *lowerer) lower(t Target) ([]ir.Target, error) {
 		}
 		tgt, err := l.lowerCustom(t)
 		return []ir.Target{tgt}, err
+	case "compile":
+		return l.lowerPreprocessed(t)
 	case "run", "alias":
 		// `run_target` is a developer convenience (meson's
 		// version of `add_custom_target(... CONFIGURE_OUTPUT)`), and
@@ -426,6 +478,9 @@ type lowerFunc func(Target, map[string]string, map[string]string, map[string]str
 // lowerCompiled returns the rule for a library or program, preceded by those
 // for sources that a generator() writes for it.
 func (l *lowerer) lowerCompiled(t Target, lower lowerFunc, installed []string) ([]ir.Target, error) {
+	if isRust(t) {
+		return nil, newFailure(unsupportedMesonTargetType, "target %q is written in Rust", t.Name)
+	}
 	result, generated, err := l.lowerGenerators(&t)
 	if err != nil {
 		return nil, err
@@ -439,6 +494,10 @@ func (l *lowerer) lowerCompiled(t Target, lower lowerFunc, installed []string) (
 	}
 	l.finder.addHeaders(&tgt, t, installed)
 	l.finder.addHeadersOfInputs(&tgt, t, generated)
+	if tgt.Kind == ir.KindCCBinary && len(tgt.TextualHdrs) > 0 {
+		name := t.Name + "_included_sources"
+		result = append(result, includedSources(&tgt, l.uniqueName(Target{Name: name, ID: name})))
+	}
 	return append(result, tgt), nil
 }
 
@@ -467,7 +526,7 @@ func (l *lowerer) lowerGenerators(t *Target) (rules []ir.Target, generated []*ni
 		return nil, nil, nil
 	}
 	seen := map[*ninja.Build]bool{}
-	for _, src := range t.TargetSources {
+	for _, src := range slices.Concat(t.TargetSources, l.generatedObjects(t)) {
 		for _, path := range src.GeneratedSources {
 			outs, err := relativizeOutputs([]string{path}, l.opts.BuildDir)
 			if err != nil {
@@ -487,9 +546,14 @@ func (l *lowerer) lowerGenerators(t *Target) (rules []ir.Target, generated []*ni
 				outs[i] = filepath.ToSlash(filepath.Clean(outs[i]))
 				l.finder.generated[outs[i]] = true
 			}
-			rule, err := l.build.lowerCommand(ruleName("generate_"+outs[0]), outs)
+			rule, err := l.build.lowerCommand(l.uniqueName(Target{Name: "generate_" + outs[0], ID: "generate_" + outs[0]}), outs)
 			if err != nil {
 				return nil, nil, newFailure(unsupportedMesonGeneratedSources, "target %q uses %s: %v", t.Name, outs[0], err)
+			}
+			assembly := slices.DeleteFunc(slices.Clone(rule.Srcs), func(src string) bool { return filepath.Ext(src) != ".asm" })
+			if len(assembly) > 0 {
+				found := l.finder.find(assembly, l.build.parameters(outs[0]))
+				rule.Srcs = sliceutil.SortedUnique(slices.Concat(rule.Srcs, found.headers, found.textual))
 			}
 			rules = append(rules, rule)
 			l.opts.customOutputs[rule.Name] = outs
@@ -497,6 +561,54 @@ func (l *lowerer) lowerGenerators(t *Target) (rules []ir.Target, generated []*ni
 		}
 	}
 	return rules, generated, nil
+}
+
+// generatedObjects returns the objects that a generator() writes, such as those
+// of NASM. Introspection doesn't have these.
+func (l *lowerer) generatedObjects(t *Target) []TargetSource {
+	outs, err := relativizeOutputs(t.Filename, l.opts.BuildDir)
+	if err != nil || t.Type == "custom" {
+		return nil
+	}
+	var result TargetSource
+	for _, out := range outs {
+		link := l.build.byOutput[out]
+		if link == nil {
+			continue
+		}
+		for _, input := range link.Inputs {
+			build := l.build.byOutput[filepath.Clean(input)]
+			if build == nil || !strings.HasPrefix(build.Rule, "CUSTOM_COMMAND") || !slices.Contains([]string{".o", ".obj"}, filepath.Ext(input)) {
+				continue
+			}
+			result.GeneratedSources = append(result.GeneratedSources, filepath.Join(l.opts.BuildDir, input))
+		}
+	}
+	if len(result.GeneratedSources) == 0 {
+		return nil
+	}
+	t.objects = result.GeneratedSources
+	return []TargetSource{result}
+}
+
+// lowerPreprocessed returns a rule for each file that `compiler.preprocess()`
+// writes.
+func (l *lowerer) lowerPreprocessed(t Target) ([]ir.Target, error) {
+	if l.build == nil {
+		return nil, newFailure(unsupportedMesonTargetType, "target %q has type %q, which needs build.ninja", t.Name, t.Type)
+	}
+	var result []ir.Target
+	for _, out := range l.opts.customOutputs[t.ID] {
+		name := "generate_" + out
+		tgt, err := l.build.lowerCommand(l.uniqueName(Target{Name: name, ID: name}), []string{out})
+		if err != nil {
+			return nil, newFailure(unsupportedMesonCustomTarget, "preprocessor output %q: %v", out, err)
+		}
+		found := l.finder.find(tgt.Srcs, l.build.parameters(out))
+		tgt.Srcs = sliceutil.SortedUnique(slices.Concat(tgt.Srcs, found.headers, found.textual))
+		result = append(result, tgt)
+	}
+	return result, nil
 }
 
 // lowerCustom prefers a plain command. If the target needs more, such as
@@ -511,11 +623,7 @@ func (l *lowerer) lowerCustom(t Target) (ir.Target, error) {
 	if len(outs) == 0 {
 		return tgt, err
 	}
-	name := t.Name
-	if slices.Contains(outs, name) || l.byName[t.Name] != ":"+t.Name || l.finder.generated[name] {
-		name = ruleName("generate_" + outs[0])
-	}
-	tgt, err = l.build.lowerCommand(name, outs)
+	tgt, err = l.build.lowerCommand(t.Name, outs)
 	if err != nil {
 		return tgt, newFailure(unsupportedMesonCustomTarget, "custom target %q: %v", t.Name, err)
 	}
@@ -843,6 +951,11 @@ func isShellSafeRune(r rune) bool {
 // Defines / Copts. Linker entries are forwarded to fillLinkInfo
 // where they're decomposed into LinkOpts + in-project Deps.
 func fillSourcesAndFlags(out *ir.Target, t Target, byArchive map[string]string, opts LowerOptions) error {
+	objects, err := relativizeOutputs(t.objects, opts.BuildDir)
+	if err != nil {
+		return err
+	}
+	out.Srcs = append(out.Srcs, objects...)
 	for _, src := range t.TargetSources {
 		if src.IsLinker() {
 			// `ar` / `gcc-ar` linker entries belong to static-
@@ -898,7 +1011,15 @@ func fillSourcesAndFlags(out *ir.Target, t Target, byArchive map[string]string, 
 // dir-rooted includes (`-I<bd>/<name>.<sfx>.p`) that are useless to
 // Bazel; those get filtered when opts.BuildDir is set.
 func applyCompileParameters(out *ir.Target, params []string, opts LowerOptions) {
-	for _, p := range params {
+	for i, p := range params {
+		if i > 0 && params[i-1] == "-include" {
+			// The compiler searches it like any other header.
+			if rel := packagePath(p, opts); rel != "" {
+				out.Copts = append(out.Copts, rel)
+				out.Includes = appendUnique(out.Includes, ".")
+				continue
+			}
+		}
 		switch {
 		case strings.HasPrefix(p, "-I"):
 			path := strings.TrimPrefix(p, "-I")
@@ -1122,11 +1243,6 @@ func fillDeps(out *ir.Target, t Target, byID, byName map[string]string, deps map
 		} else if ex := opts.Imports.LookupLinkLibrary(name); ex != nil {
 			out.Deps = appendUnique(out.Deps, ex.BazelLabel)
 			continue
-		} else if hasLinker(t) {
-			// Not something that dependency() found: the result of
-			// find_library() or declare_dependency(). The arguments
-			// that these add are among those of the target.
-			continue
 		}
 		if known && (len(d.CompileArgs) > 0 || len(d.LinkArgs) > 0) {
 			// "Built-in" dep we can fold inline. Most of these
@@ -1138,16 +1254,18 @@ func fillDeps(out *ir.Target, t Target, byID, byName map[string]string, deps map
 			out.LinkOpts = append(out.LinkOpts, d.LinkArgs...)
 			continue
 		}
+		if opts.BuildDir != "" {
+			// Meson found it or can do without. It isn't of another
+			// element, but something like find_library('m'). The
+			// arguments that it adds are among those of the target.
+			continue
+		}
 		return newFailure(unresolvedMesonDependency,
 			"target %q: dependency %q not bound by imports manifest and not folded by meson",
 			t.Name, name)
 	}
 	sort.Strings(out.Deps)
 	return nil
-}
-
-func hasLinker(t Target) bool {
-	return slices.ContainsFunc(t.TargetSources, TargetSource.IsLinker)
 }
 
 // addImportedDependency has a target depend on the elements that provide an
@@ -1278,6 +1396,7 @@ func relativizeSources(srcs []string, sourceRoot string) ([]string, error) {
 		if sourceRoot == "" {
 			return nil, fmt.Errorf("absolute source path %q with no --source-root", p)
 		}
+		p = filepath.Clean(p)
 		if p == sourceRoot {
 			return nil, fmt.Errorf("source path equals source root: %q", p)
 		}

@@ -36,6 +36,9 @@ type Target struct {
 	Depends         []string       `json:"depends"`
 	ExtraFiles      []string       `json:"extra_files"`
 	TargetSources   []TargetSource `json:"target_sources"`
+
+	// objects are the ones in the link command that generators write.
+	objects []string
 }
 
 // TargetSource is one entry in target_sources. cc-shaped vs linker

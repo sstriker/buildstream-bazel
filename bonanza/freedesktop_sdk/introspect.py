@@ -94,13 +94,39 @@ done
 exec {1} "$@"
 """
 
+PYPROJECT = """\
+#!/bin/sh
+for argument; do
+    case "$argument" in
+    -mbuild|build)
+        [ -e {0}/status ] && exit 113
+        # The project is the last argument.
+        for directory; do :; done
+        directory="$(cd "$directory" && pwd)"
+        relative="${{directory#{2}}}"
+        {0}/convert-element-pyproject --python={1} --source-root="$directory" --imports-manifest={0}/imports.json \\
+            --out-build="{0}/files$relative/BUILD.bazel" --out-report={0}/report.json \\
+            --out-failure={0}/failure.json 2> {0}/log
+        echo $? > {0}/status
+        cat {0}/log >&2
+        exit 113
+        ;;
+    -*) ;;
+    *) break ;;
+    esac
+done
+exec {1} "$@"
+"""
+
 WRAPPERS = {
     "convert-element-cargo": ("cargo", CARGO),
     "convert-element-cmake": ("cmake", CMAKE),
     "convert-element-meson": ("meson", MESON),
+    "convert-element-pyproject": ("python", PYPROJECT),
 }
 
 LIBRARY = re.compile(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)")
+DISTRIBUTION = re.compile(r"usr/lib/python[^/]+/site-packages/([^/]+)-[^-/]+\.(?:dist|egg)-info(?:/METADATA|/PKG-INFO)?")
 INCLUDE = re.compile(rb"^[ \t]*#[ \t]*(?:include|include_next|import)[ \t]*[<\"]([^>\"\n]+)[>\"]", re.M)
 CODE = re.compile(r".*\.([chS]|cc|cpp|cxx|c\+\+|C|H|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|in|cmake|m|mm)")
 
@@ -115,6 +141,7 @@ class Dependencies:
         self.headers = {}
         self.roots = collections.defaultdict(set)
         self.modules = collections.defaultdict(set)
+        self.distributions = collections.defaultdict(set)
         for location, names in build.spec["layout"]:
             for name in names:
                 if name in repositories:
@@ -130,6 +157,9 @@ class Dependencies:
                 self.libraries[name][library[1]].append(prefix + path)
             elif re.match(r"usr/(lib/.*/)?include/", path) or re.match(r"usr/lib/.*\.h$", path):
                 self.headers[prefix + path] = name
+            distribution = DISTRIBUTION.fullmatch(path)
+            if distribution:
+                self.distributions[name].add(re.sub(r"[-_.]+", "-", distribution[1]).lower())
         for path in targets:
             if re.search(r"/pkgconfig/[^/]+\.pc$", path):
                 self.modules[name].add(os.path.basename(path).removesuffix(".pc"))
@@ -143,7 +173,7 @@ class Dependencies:
 
     def manifest(self):
         elements = []
-        for name in sorted(self.libraries.keys() | self.modules.keys()):
+        for name in sorted(self.libraries.keys() | self.modules.keys() | self.distributions.keys()):
             elements.append({
                 "name": self.repositories[name],
                 "umbrella_label": self.label(name, "installed_headers"),
@@ -154,7 +184,10 @@ class Dependencies:
                     "cmake_target": "%s::%s" % (self.repositories[name], library),
                     "link_libraries": [library],
                     "link_paths": sorted(paths),
-                } for library, paths in sorted(self.libraries[name].items())],
+                } for library, paths in sorted(self.libraries[name].items())] + [{
+                    "bazel_label": self.label(name, "python_" + distribution),
+                    "cmake_target": distribution,
+                } for distribution in sorted(self.distributions[name])],
             })
         return {"version": 1, "elements": elements}
 
@@ -253,7 +286,9 @@ class Introspection(build_element.Build):
         with open(directory + "/status", encoding="utf-8") as f:
             if f.read().strip() != "0":
                 with open(directory + "/log", encoding="utf-8", errors="replace") as log:
-                    message = log.read().strip()[-1000:]
+                    message = log.read().strip()
+                # The build system's messages come first.
+                message = message[max(message.rfind("\nconvert-element-"), len(message) - 4000, 0):].strip()[:1000]
                 build_element.write(self.output + "/failure.json", json.dumps(
                     {"tier": 2, "code": "converter-error", "message": message}, indent=1))
                 return

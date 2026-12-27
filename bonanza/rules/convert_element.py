@@ -306,7 +306,7 @@ def compiled_targets():
         if "BUILD.bazel" in names:
             with open(path + "/BUILD.bazel", encoding="utf-8") as f:
                 for rule in re.split(r"^\)\n", f.read(), flags=re.M):
-                    match = re.search(r'^cc_(?:binary|library|shared_library)\(\n    name = "([^"]+)"', rule, re.M)
+                    match = re.search(r'^(?:cc_(?:binary|library|shared_library)|py_library)\(\n    name = "([^"]+)"', rule, re.M)
                     # What only the package itself can use gets built if it does.
                     if match and '"manual"' not in rule and "//visibility:private" not in rule:
                         result.append("//%s:%s" % (os.path.relpath(path, ".").removeprefix("."), match[1]))
@@ -335,14 +335,8 @@ def converted_exports(options):
     exports = load(EXPORTS)["elements"] if os.path.exists(EXPORTS) else []
     prefix = "//%s:" % options["package_path"]
     for element in exports:
-        targets = set()
         for export in element.get("exports") or ():
-            target = export["bazel_label"].removeprefix(prefix)
-            export["bazel_label"] = "@%s//:%s" % (options["repository"], target)
-            # A project can export the same name for a static and a shared library.
-            if export.get("cmake_target") in targets:
-                export["cmake_target"] = "%s::%s" % (options["repository"], target)
-            targets.add(export.get("cmake_target"))
+            export["bazel_label"] = "@%s//:%s" % (options["repository"], export["bazel_label"].removeprefix(prefix))
     return exports
 
 
@@ -418,6 +412,15 @@ installed_library(
         })
 
 
+def make_unique(exports):
+    """Projects can export the same name for a static and a shared library."""
+    targets = set()
+    for export in exports:
+        if export.get("cmake_target") in targets:
+            export["cmake_target"] = export["bazel_label"].removeprefix("@")
+        targets.add(export.get("cmake_target"))
+
+
 def add_names(options, artifact, exports, rules):
     """Has each library that got installed, however it is provided, under a fixed name."""
     prefix = "@%s//" % options["repository"]
@@ -435,6 +438,39 @@ alias(
 """ % (name, labels[name]))
 
 
+def add_distributions(artifact, rules):
+    """Provides Python packages as they were installed, unless they got converted."""
+    existing = ""
+    if os.path.exists("BUILD.bazel"):
+        with open("BUILD.bazel", encoding="utf-8") as f:
+            existing = f.read()
+    # As names of dependencies in introspect.py.
+    distributions = {
+        "python_" + re.sub(r"[-_.]+", "-", match[2]).lower(): match[1] for match in (
+            re.match(r"(usr/lib/python[^/]+/site-packages)/([^/]+)-[^-/]+\.(?:dist|egg)-info(?:/|$)", path)
+            for path in artifact.files) if match}
+    missing = {name: path for name, path in distributions.items() if '"%s"' % name not in existing}
+    if not missing:
+        return
+    for path in set(missing.values()):
+        for file in artifact.files:
+            if file.startswith(path + "/") and "/__pycache__/" not in file:
+                destination = "%s/%s" % (INSTALLED, file)
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                shutil.copyfile("%s/%s" % (artifact.root, file), destination)
+    for name, path in sorted(missing.items()):
+        root = "%s/%s" % (INSTALLED, path)
+        rules.append("""\
+py_library(
+    name = "%s",
+    srcs = glob(["%s/**/*.py"], allow_empty = True),
+    data = glob(["%s/**"], exclude = ["**/*.py"], allow_empty = True),
+    imports = ["%s"],
+    visibility = ["//visibility:public"],
+)
+""" % (name, root, root, root))
+
+
 def finish_build_file(options, report, rules):
     lines = []
     if os.path.exists("BUILD.bazel"):
@@ -443,6 +479,8 @@ def finish_build_file(options, report, rules):
             lines = [l for l in f if not l.startswith("# gazelle:cc_search ")]
     text = "".join(lines)
     loads = ['load("@bonanza_rules//:installed.bzl", "installed_headers", "installed_library")\n']
+    if any(rule.startswith("py_library(") for rule in rules) and '"py_library"' not in text:
+        loads.append('load("@rules_python//python:defs.bzl", "py_library")\n')
     rules.append("""\
 filegroup(
     name = "everything",
@@ -483,6 +521,11 @@ def main():
         report["converted"], exports = use_introspection(
             options["introspection"], options["repository"], options["repositories"])
         report["status"], report["converter"] = "converted", options["converter"]
+        introspected = load(options["introspection"] + "/report.json")
+        report["refused"] = introspected.get("refused") or []
+        report["unresolved"] = introspected.get("unresolved") or []
+        if report["refused"]:
+            report["status"] = "partially converted"
     elif recording:
         report["converter"] = "trace"
         if options["refusal"]:
@@ -505,7 +548,9 @@ def main():
     else:
         exports = inherited_exports(options, {library_name(p) for p in artifact.libraries()})
     add_installed(options, artifact, exports, rules)
+    make_unique(exports)
     add_names(options, artifact, exports, rules)
+    add_distributions(artifact, rules)
     finish_build_file(options, report, rules)
     write(EXPORTS, {"version": 1, "elements": [{"name": options["repository"], "exports": exports}]})
     write(REPORT, report)

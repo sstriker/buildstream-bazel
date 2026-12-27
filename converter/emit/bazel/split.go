@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"runtime"
 	"slices"
 	"sort"
@@ -299,6 +300,12 @@ func renderSplitPackage(pkg *ir.Package, targets []ir.Target, dir string, opts O
 	}
 	// Append any exports_files() this package owes cross-package source
 	// consumers.
+	exportsNeeds = maps.Clone(exportsNeeds)
+	for _, t := range targets {
+		// A file that a program of the same name is, for example, which is
+		// visible by itself.
+		delete(exportsNeeds, t.Name)
+	}
 	if len(exportsNeeds) > 0 {
 		body, err = appendExportsFiles(body, exportsNeeds)
 		if err != nil {

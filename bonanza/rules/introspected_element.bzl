@@ -13,7 +13,7 @@ def source_converter(element):
     if element.get("type") != "build":
         return None
 
-    if element["kind"] in ["cmake", "meson"]:
+    if element["kind"] in ["cmake", "meson", "pyproject"]:
         return element["kind"]
 
     # Those of kind manual and make run Cargo as well, if they have crates.

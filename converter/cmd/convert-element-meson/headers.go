@@ -42,7 +42,7 @@ type foundHeaders struct {
 
 // Computed includes are far less common, so consider any macro that looks like
 // the name of a header to be used by one.
-var includeRE = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(?:include(?:_next)?|define[ \t]+\w+)[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)`)
+var includeRE = regexp.MustCompile(`(?m)^[ \t]*[#%][ \t]*(?:include(?:_next)?|define[ \t]+\w+)[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)`)
 
 func (f *headerFinder) includesOf(path string) []string {
 	if found, ok := f.includes[path]; ok {
@@ -72,8 +72,13 @@ func (f *headerFinder) find(sources, parameters []string) foundHeaders {
 	var directories []string
 	var queue []string
 	seen := map[string]bool{}
-	for _, p := range parameters {
-		if dir, ok := strings.CutPrefix(p, "-I"); ok {
+	for i, p := range parameters {
+		if i > 0 && parameters[i-1] == "-include" {
+			queue = append(queue, "\x00\""+p)
+		} else if dir, ok := strings.CutPrefix(p, "-I"); ok || i > 0 && parameters[i-1] == "-I" {
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(f.opts.BuildDir, dir)
+			}
 			directories = append(directories, filepath.Clean(dir))
 		} else if _, header, ok := strings.Cut(p, "=<"); ok && strings.HasPrefix(p, "-D") {
 			queue = append(queue, "\x00<"+strings.TrimSuffix(header, ">"))
@@ -93,22 +98,26 @@ func (f *headerFinder) find(sources, parameters []string) foundHeaders {
 		if include[0] == '"' && from != "" {
 			search = append([]string{from}, directories...)
 		}
+		if filepath.IsAbs(include[1:]) {
+			search = []string{"/"}
+		}
 		for i, dir := range search {
 			path := filepath.Join(dir, include[1:])
 			rel, ok := f.locate(path)
 			if !ok {
 				continue
 			}
-			if len(search) == len(directories) || i > 0 {
+			if search[0] != "/" && (len(search) == len(directories) || i > 0) {
 				result.directories = append(result.directories, f.packageDirectory(dir))
+			}
+			// Sources can include each other.
+			if isHeaderFile(rel) {
+				result.headers = append(result.headers, rel)
+			} else {
+				result.textual = append(result.textual, rel)
 			}
 			if !seen[path] {
 				seen[path] = true
-				if isHeaderFile(rel) {
-					result.headers = append(result.headers, rel)
-				} else {
-					result.textual = append(result.textual, rel)
-				}
 				for _, include := range f.includesOf(path) {
 					queue = append(queue, filepath.Dir(path)+"\x00"+include)
 				}
@@ -169,7 +178,7 @@ func (f *headerFinder) configure(path, rel string) bool {
 		return false
 	}
 	f.configured[rel] = ir.Target{
-		Name:             "configured_" + rel,
+		Name:             ruleName("configured_" + rel),
 		Kind:             ir.KindWriteFile,
 		WriteFileOut:     rel,
 		WriteFileContent: strings.Split(string(body), "\n"),
@@ -225,10 +234,23 @@ func (f *headerFinder) addHeaders(out *ir.Target, t Target, installed []string) 
 		return
 	}
 	// Programs only have srcs.
-	for _, header := range slices.Concat(headers, out.TextualHdrs) {
+	for _, header := range headers {
 		out.Srcs = appendUnique(out.Srcs, header)
 	}
-	out.TextualHdrs = nil
+}
+
+// includedSources moves the files that sources of a program include, but which
+// aren't headers, to a library. Programs would compile these by themselves.
+func includedSources(program *ir.Target, name string) ir.Target {
+	library := ir.Target{
+		Name:        name,
+		Kind:        ir.KindCCLibrary,
+		TextualHdrs: sliceutil.SortedUnique(program.TextualHdrs),
+		Visibility:  []string{"//visibility:private"},
+	}
+	program.TextualHdrs = nil
+	program.Deps = appendUnique(program.Deps, ":"+name)
+	return library
 }
 
 // addHeadersOfInputs declares what generated sources include, as far as that
@@ -261,9 +283,10 @@ func (f *headerFinder) addHeadersOfInputs(out *ir.Target, t Target, generated []
 			out.Hdrs = sliceutil.SortedUnique(append(out.Hdrs, found.headers...))
 			out.TextualHdrs = sliceutil.SortedUnique(append(out.TextualHdrs, found.textual...))
 		} else {
-			for _, header := range slices.Concat(found.headers, found.textual) {
+			for _, header := range found.headers {
 				out.Srcs = appendUnique(out.Srcs, header)
 			}
+			out.TextualHdrs = append(out.TextualHdrs, found.textual...)
 		}
 		for _, dir := range found.directories {
 			out.Includes = appendUnique(out.Includes, dir)

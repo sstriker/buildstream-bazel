@@ -26,8 +26,9 @@ type buildFile struct {
 	opts      LowerOptions
 	finder    *headerFinder
 	decode    func(path string) (*wrappedCommand, error)
-	libraries map[string]bool
+	libraries map[string]string
 	programs  map[string]string
+	groups    map[string][]string
 }
 
 // wrappedCommand is one that Meson runs itself, as it needs more than ninja can
@@ -56,8 +57,9 @@ func loadBuildFile(opts LowerOptions) (*buildFile, error) {
 		byOutput:  map[string]*ninja.Build{},
 		opts:      opts,
 		decode:    decodeCommand,
-		libraries: map[string]bool{},
+		libraries: map[string]string{},
 		programs:  map[string]string{},
+		groups:    map[string][]string{},
 	}
 	for _, build := range graph.Builds {
 		for _, out := range slices.Concat(build.Outputs, build.ImplicitOuts) {
@@ -134,6 +136,8 @@ func (b *buildFile) unwrap(words []string) (*wrappedCommand, error) {
 type inputs struct {
 	srcs  map[string]bool // paths relative to the package
 	tools map[string]string
+	// libraries are of the project itself, which the command loads or reads.
+	libraries map[string]string
 }
 
 // place adds a file that a command refers to, unless it isn't of the project.
@@ -152,8 +156,9 @@ func (b *buildFile) place(in *inputs, path string) error {
 			in.tools[rel] = label
 			return nil
 		}
-		if b.libraries[rel] {
-			return fmt.Errorf("it uses the library %s", rel)
+		if label, ok := b.libraries[rel]; ok {
+			in.libraries[rel] = label
+			return nil
 		}
 		if b.finder.generated[rel] || b.finder.configure(path, rel) {
 			in.srcs[rel] = true
@@ -162,17 +167,32 @@ func (b *buildFile) place(in *inputs, path string) error {
 	}
 	if rel := projectInclude(path, b.opts.SourceRoot); rel != "" && rel != "." {
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			in.srcs[rel] = true
-			for _, module := range modulesNextTo(path) {
-				in.srcs[projectInclude(module, b.opts.SourceRoot)] = true
+			if modules := modulesNextTo(path); len(modules) > 0 {
+				in.srcs[b.group("scripts_"+filepath.Dir(rel), append(modules, path))] = true
+			} else {
+				in.srcs[rel] = true
 			}
 		} else if err == nil && info.IsDir() {
-			for _, file := range filesIn(path) {
-				in.srcs[projectInclude(file, b.opts.SourceRoot)] = true
+			if files := filesIn(path); len(files) > 0 {
+				in.srcs[b.group("files_"+rel, files)] = true
 			}
 		}
 	}
 	return nil
+}
+
+// group returns the label of a target for files that commands may read. Many
+// commands of a project tend to use the same script.
+func (b *buildFile) group(name string, paths []string) string {
+	name = ruleName(name)
+	if _, ok := b.groups[name]; !ok {
+		var files []string
+		for _, path := range paths {
+			files = append(files, projectInclude(path, b.opts.SourceRoot))
+		}
+		b.groups[name] = sliceutil.SortedUnique(files)
+	}
+	return ":" + name
 }
 
 // maxFiles limits how many files get declared for a directory that a command
@@ -254,7 +274,7 @@ func (b *buildFile) lowerCommand(name string, outs []string) (ir.Target, error) 
 	if err != nil {
 		return ir.Target{}, err
 	}
-	in := inputs{srcs: map[string]bool{}, tools: map[string]string{}}
+	in := inputs{srcs: map[string]bool{}, tools: map[string]string{}, libraries: map[string]string{}}
 	for _, path := range slices.Concat(build.Inputs, build.ImplicitInputs, build.OrderOnly) {
 		if err := b.place(&in, path); err != nil {
 			return ir.Target{}, err
@@ -278,7 +298,7 @@ func (b *buildFile) lowerCommand(name string, outs []string) (ir.Target, error) 
 		Kind:         ir.KindGenrule,
 		Srcs:         slices.Sorted(maps.Keys(in.srcs)),
 		GenruleOuts:  outs,
-		GenruleTools: sliceutil.SortedUnique(slices.Collect(maps.Values(in.tools))),
+		GenruleTools: sliceutil.SortedUnique(slices.Concat(slices.Collect(maps.Values(in.tools)), slices.Collect(maps.Values(in.libraries)))),
 		GenruleCmd:   b.render(wrapped, in, outs),
 		Visibility:   []string{"//visibility:public"},
 		Tags:         []string{"meson-codegen-custom-target"},
@@ -308,18 +328,18 @@ func (b *buildFile) suffices(t Target, rule ir.Target) bool {
 			continue
 		}
 		if filepath.IsAbs(word) && (isUnderDir(word, b.opts.SourceRoot) || isUnderDir(word, b.opts.BuildDir)) {
-			if rel := projectInclude(word, b.opts.SourceRoot); !slices.Contains(rule.Srcs, rel) || len(modulesNextTo(word)) > 0 {
+			if !slices.Contains(rule.Srcs, projectInclude(word, b.opts.SourceRoot)) || len(modulesNextTo(word)) > 0 {
 				return false
 			}
 		}
 	}
-	declared := inputs{srcs: map[string]bool{}, tools: map[string]string{}}
+	declared := inputs{srcs: map[string]bool{}, tools: map[string]string{}, libraries: map[string]string{}}
 	for _, path := range slices.Concat(build.Inputs, build.ImplicitInputs) {
 		if b.place(&declared, path) != nil {
 			return false
 		}
 	}
-	if len(declared.tools) > 0 {
+	if len(declared.tools)+len(declared.libraries) > 0 {
 		return false
 	}
 	for src := range declared.srcs {
@@ -328,6 +348,13 @@ func (b *buildFile) suffices(t Target, rule ir.Target) bool {
 		}
 	}
 	return true
+}
+
+// parameters returns the arguments of the command that writes a file.
+func (b *buildFile) parameters(out string) []string {
+	command, _ := ninja.CommandFor(b.graph, b.byOutput[out])
+	words, _ := splitWords(command)
+	return words
 }
 
 // buildDirectory is where commands run, relative to the source tree.
@@ -354,6 +381,15 @@ func (b *buildFile) render(command *wrappedCommand, in inputs, outs []string) st
 	for _, rel := range slices.Sorted(maps.Keys(in.tools)) {
 		lines = append(lines, fmt.Sprintf(`mkdir -p "$$src/%[1]s/%[2]s" && ln -s "$$root/$(execpath %[3]s)" "$$src/%[1]s/%[4]s"`,
 			buildDirectory, filepath.Dir(rel), in.tools[rel], rel))
+	}
+	for _, rel := range slices.Sorted(maps.Keys(in.libraries)) {
+		// A library has several files, of which one is of the right type.
+		ext := filepath.Ext(rel)
+		if ext != ".a" {
+			ext = ".so"
+		}
+		lines = append(lines, fmt.Sprintf(`mkdir -p "$$src/%[1]s/%[2]s" && for f in $(execpaths %[3]s); do case "$$f" in *%[4]s) cp -L "$$f" "$$src/%[1]s/%[5]s" ;; esac; done`,
+			buildDirectory, filepath.Dir(rel), in.libraries[rel], ext, rel))
 	}
 	directory := buildDirectory
 	if command.Workdir != "" {

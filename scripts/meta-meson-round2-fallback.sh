@@ -182,7 +182,7 @@ done
 
 # Standalone-converter assertion: when meson is on PATH, run
 # convert-element-meson directly against a fixture with a refusal
-# (custom_target with @CURRENT_SOURCE_DIR@ — v1 refuses) and verify
+# (a source outside of the project, which no package can have) and verify
 # the fallback emits the install-plan-driven placeholder shape:
 # cc_import for the static lib, sh_binary for the executable, extract
 # genrule untarring install_tree.tar.
@@ -193,12 +193,8 @@ if command -v meson >/dev/null; then
 project('refuser', 'c')
 inc = include_directories('include')
 libfoo = static_library('foo', 'src/foo.c', include_directories: inc, install: true)
-# @CURRENT_SOURCE_DIR@ in custom_target argv triggers
-# unsupported-meson-custom-target in the v1 lift. Targets that are neither
-# used nor built by default are left out.
-ct = custom_target('gen', output: 'gen.h', build_by_default: true,
-  command: ['cp', '@CURRENT_SOURCE_DIR@/include/foo.h', '@OUTPUT@'])
-executable('foo-bin', 'src/main.c', link_with: libfoo,
+# Triggers unsupported-meson-subproject.
+executable('foo-bin', 'src/main.c', '../outside.c', link_with: libfoo,
   include_directories: inc, install: true)
 install_headers('include/foo.h')
 EOF
@@ -213,18 +209,19 @@ EOF
 #include "foo.h"
 int main(void) { return foo_msg() == 0; }
 EOF
+    echo 'int outside;' > "$work_dir/outside.c"
     out_build="$work_dir/standalone-BUILD.out"
 
     # First: without --unsupported-target-fallback, expect Tier-1.
     if "$bin_dir/convert-element-meson" \
         --source-root="$refusal_fixture" \
         --out-build="$out_build" >"$work_dir/standalone-strict.log" 2>&1; then
-        echo "meta-meson-round2-fallback: standalone converter unexpectedly SUCCEEDED in strict mode (should have refused custom_target)" >&2
+        echo "meta-meson-round2-fallback: standalone converter unexpectedly SUCCEEDED in strict mode (should have refused the source outside of the project)" >&2
         cat "$work_dir/standalone-strict.log" >&2
         exit 1
     fi
-    if ! grep -qF 'unsupported-meson-custom-target' "$work_dir/standalone-strict.log"; then
-        echo "meta-meson-round2-fallback: strict-mode refusal missing typed code 'unsupported-meson-custom-target':" >&2
+    if ! grep -qF 'unsupported-meson-subproject' "$work_dir/standalone-strict.log"; then
+        echo "meta-meson-round2-fallback: strict-mode refusal missing typed code 'unsupported-meson-subproject':" >&2
         cat "$work_dir/standalone-strict.log" >&2
         exit 1
     fi

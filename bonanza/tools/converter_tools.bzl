@@ -12,6 +12,7 @@ _TOOLS = {
     "convert-element-cargo": "./converter/cmd/convert-element-cargo",
     "convert-element-cmake": "./converter/cmd/convert-element-cmake",
     "convert-element-meson": "./converter/cmd/convert-element-meson",
+    "convert-element-pyproject": "./converter/cmd/convert-element-pyproject",
     "convert-element-trace": "./cmd/convert-element-trace",
 }
 

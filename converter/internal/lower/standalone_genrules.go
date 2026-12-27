@@ -1545,11 +1545,16 @@ func anchorGenruleOutputDirFlags(cmd string, outs []string) string {
 	re := regexp.MustCompile(`(^|\s)(-{1,2}[^\s=]*)=([^\s"']*)`)
 	return re.ReplaceAllStringFunc(cmd, func(m string) string {
 		g := re.FindStringSubmatch(m)
-		repl, ok := dirRepl[g[3]]
+		value, parameters := g[3], ""
+		if i := strings.LastIndex(value, ":"); i >= 0 && strings.HasSuffix(g[2], "_out") {
+			// protoc's `--grpc_out=generate_mock_code=true:DIR`
+			parameters, value = value[:i+1], value[i+1:]
+		}
+		repl, ok := dirRepl[value]
 		if !ok || !isOutputDirFlag(g[2]) {
 			return m
 		}
-		return g[1] + g[2] + "=" + repl
+		return g[1] + g[2] + "=" + parameters + repl
 	})
 }
 
