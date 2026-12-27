@@ -126,13 +126,18 @@ def _elements_impl(module_ctx):
             **attributes
         )
     stages = {}
+    without_libc = {}
     for element in elements.values():
         stage = stage_of(element)
         if stage and element["type"] == "build":
             layout = compiler_layout(element)
-            if stage not in stages and has_libc(stage, layout):
-                stages[stage] = layout
-    for stage, layout in stages.items():
+            if has_libc(stage, layout):
+                stages.setdefault(stage, layout)
+            else:
+                # Suffices for libraries. The first compiler for i686 only
+                # builds the C library.
+                without_libc.setdefault(stage, layout)
+    for stage, layout in (without_libc | stages).items():
         sdk_toolchain(
             name = "sdk_toolchain_" + stage,
             elements = {
