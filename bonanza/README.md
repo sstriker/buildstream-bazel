@@ -231,8 +231,9 @@ with 4 processors:
   help if the kernel could keep what it knows about a toolchain between actions.
 - **Results that got overwritten.** The storage of the cluster, which is about 200 GB,
   replaces the oldest data. Linux had to be built again, most likely because of
-  that, which takes more than an hour on its own. Results that are expensive to
-  create are treated like any others.
+  that, which took 57 minutes. Clients that gave up after 50 minutes canceled it
+  each time, so it started over. Results that are expensive to create are
+  treated like any others.
 - **Processor time.** Bonanza takes 0.37 seconds per action: 41% for the worker,
   37% for storage, 20% for the builder, and the rest for the fetcher.
 - **Changes to files that nothing reads.** A change to a toolchain compiles
