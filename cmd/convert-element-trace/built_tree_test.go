@@ -201,6 +201,13 @@ func TestBuiltTree_LinkerOptions(t *testing.T) {
 	expectList(t, "linkopts of y", targets["y"].LinkOpts)
 }
 
+func TestBuiltTree_ForcedHeaderOfCompiler(t *testing.T) {
+	f := newBuiltTreeFixture(t, "math/x.S", "math/own.h", "x")
+	f.run("math", "gcc -include cet.h -include own.h x.S -o ../x")
+	targets := f.convert(f.tree())
+	expectList(t, "copts of x", targets["x"].Copts, "-include", "cet.h", "-include", "elements/x/math/own.h")
+}
+
 func TestBuiltTree_PrecompiledHeaders(t *testing.T) {
 	// Like Meson does it: the precompiled header is found through -I.
 	f := newBuiltTreeFixture(t, "a.c", "tools/precompiled.h", "config.h", "build/tool")

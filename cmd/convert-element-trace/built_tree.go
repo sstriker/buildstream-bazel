@@ -970,10 +970,16 @@ func (t *builtTree) compilerFlags(c *command) (flags, features []string, err err
 	for i := 0; i < len(c.forcedHdrs); i += 2 {
 		header := c.forcedHdrs[i+1]
 		// Compilers look for these like for any other header.
+		name := c.forcedNames[i/2]
 		for j := 1; j < len(c.includes) && !t.exists(header); j += 2 {
-			if p := filepath.Join(c.includes[j], c.forcedNames[i/2]); t.exists(p) {
+			if p := filepath.Join(c.includes[j], name); t.exists(p) {
 				header = p
 			}
+		}
+		if !filepath.IsAbs(name) && !t.exists(header) {
+			// One of the compiler itself, like the cet.h that glibc uses.
+			flags = append(flags, c.forcedHdrs[i], name)
+			continue
 		}
 		rel, ok := t.relative(header)
 		if !ok {
