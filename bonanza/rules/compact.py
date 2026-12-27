@@ -8,8 +8,12 @@ that download sources while being configured.
 import ast
 import collections
 import os
+import re
 
 MAXIMUM_SIZE = 1 << 20
+MAXIMUM_FUNCTION_SIZE = 1 << 18
+# What .bzl files have as well. They have anything else as part of native.
+UNIVERSAL = {"Label", "all", "any", "dict", "len", "list", "range", "select", "sorted", "str", "tuple"}
 HEADER_EXTENSIONS = (".def", ".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp")
 
 
@@ -37,8 +41,9 @@ class Source:
         self.path = path
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        self.calls = [s.value for s in ast.parse(text).body
-                      if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)]
+        statements = ast.parse(text).body
+        self.calls = [s.value for s in statements if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)]
+        self.variables = {t.id for s in statements if isinstance(s, ast.Assign) for t in s.targets}
         # Offsets of the AST are in lines and UTF-8 bytes.
         self.data = text.encode()
         self.line_starts = [0]
@@ -55,6 +60,9 @@ class Source:
     def replace(self, node, replacement):
         self.edits.append((self.begin(node), self.end(node), replacement))
 
+    def text(self, node):
+        return self.data[self.begin(node):self.end(node)].decode()
+
     def write(self):
         out, position = [], 0
         for start, stop, replacement in sorted(self.edits, key=lambda e: e[:2]):
@@ -68,35 +76,21 @@ class Source:
 def compact(directory):
     """Reduces the size of a package's BUILD file if it exceeds the limit."""
     path = os.path.join(directory, "BUILD.bazel")
-    for step in (share, outline, outline_all):
+    for step in (share, outline, move_targets):
         if os.path.getsize(path) > MAXIMUM_SIZE:
             step(directory, Source(path))
 
 
 def outline(directory, source):
     """Moves long and repeated lists to .bzl files, none of which are too large."""
+    lists = [(n, tuple(_strings(n) or ())) for call in source.calls for n in ast.walk(call)]
     # GCC has over a thousand targets that repeat short lists, such as flags.
-    _move_lists(directory, source, "lists", lambda _, values, count: len(values) >= 10 or len(values) > 1 and count > 1)
-
-
-def outline_all(directory, source):
-    """Moves all other lists that are longer than the names that replace them.
-
-    Linux has thousands of targets, with lists that hardly any others have.
-    """
-    _move_lists(directory, source, "short_lists", lambda size, *_: size > 60)
-
-
-def _move_lists(directory, source, file_name, condition):
-    # Arguments of load() have to be literals.
-    lists = [(n, tuple(_strings(n) or ())) for call in source.calls if getattr(call.func, "id", "") != "load"
-             for n in ast.walk(call)]
     count = collections.Counter(values for _, values in lists)
     names, files = {}, []
     for node, values in lists:
-        if values and condition(source.end(node) - source.begin(node), values, count[values]):
+        if len(values) >= 10 or len(values) > 1 and count[values] > 1:
             if values not in names:
-                names[values] = "%s_%d" % (file_name[:-1].upper(), len(names))
+                names[values] = "LIST_%d" % len(names)
                 definition = "%s = %s\n" % (names[values], _list(values))
                 if not files or files[-1][1] + len(definition.encode()) > MAXIMUM_SIZE:
                     files.append([[], 0, []])
@@ -106,7 +100,7 @@ def _move_lists(directory, source, file_name, condition):
             source.replace(node, names[values])
     loads = ""
     for i, (definitions, _, symbols) in enumerate(files):
-        name = "%s_%d.bzl" % (file_name, i)
+        name = "lists_%d.bzl" % i
         with open(os.path.join(directory, name), "x", encoding="utf-8") as f:
             f.writelines(definitions)
         loads += "load(%s)\n" % ", ".join(map(_quote, [":" + name] + symbols))
@@ -166,3 +160,41 @@ def share(directory, source):
         position = source.begin(prologue[0])
         source.edits.append((position, position, load))
     source.write()
+
+
+def move_targets(directory, source):
+    """Moves targets to functions in .bzl files, which may be larger.
+
+    Linux has thousands of targets that don't have much in common.
+    """
+    loads = [c for c in source.calls if getattr(c.func, "id", "") == "load"]
+    loaded = {k.arg or k.value.value for c in loads for k in c.keywords} | {a.value for c in loads for a in c.args[1:]}
+    functions, size = [], MAXIMUM_FUNCTION_SIZE
+    for call in source.calls:
+        if getattr(call.func, "id", "") in ("", "load", "package") or not any(k.arg == "name" for k in call.keywords):
+            continue
+        nodes = list(ast.walk(call))
+        names = [n for n in nodes if isinstance(n, ast.Name) and n.id not in loaded | UNIVERSAL]
+        if any(n.id in source.variables for n in names) or any(isinstance(n, ast.comprehension) for n in nodes):
+            continue
+        text, start = source.text(call).encode(), source.begin(call)
+        for offset in sorted((source.begin(n) - start for n in names), reverse=True):
+            text = text[:offset] + b"native." + text[offset:]
+        if size + len(text) > MAXIMUM_FUNCTION_SIZE:
+            functions.append([])
+            size = 0
+        functions[-1].append("    %s\n" % text.decode())
+        size += len(text)
+        source.replace(call, "")
+    imports = "".join(source.text(c) + "\n" for c in loads)
+    for i, calls in enumerate(functions):
+        with open(os.path.join(directory, "targets_%d.bzl" % i), "x", encoding="utf-8") as f:
+            f.write("%s\ndef targets_%d():\n%s" % (imports, i, "".join(calls)))
+    source.write()
+    path = os.path.join(directory, "BUILD.bazel")
+    with open(path, encoding="utf-8") as f:
+        text = re.sub(r"\n{3,}", "\n\n", f.read())
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines('load(":targets_%d.bzl", "targets_%d")\n' % (i, i) for i in range(len(functions)))
+        f.write(text.rstrip("\n") + "\n\n")
+        f.writelines("targets_%d()\n" % i for i in range(len(functions)))
