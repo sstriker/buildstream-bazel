@@ -103,8 +103,14 @@ which each element goes through these steps:
    requested. As it is not the one that builds the element, changes to the
    converter don't repeat any recordings.
 3. `rules/convert_element.py` applies the recorded changes to the sources, and has
-   `convert-element-trace` create the build file. This does not depend on the
-   build system that the element uses.
+   `convert-element-trace` create the build file.
+
+**This uses recordings for more than it should.** Converters that ask the build
+system what it would do are preferable where they exist: these only need sources,
+and preserve more of the project's structure. Recordings are for the build
+systems that can't tell, such as Make. Yet all elements currently get converted
+based on one, including the 137 that use Meson, the 76 that use CMake and the 124
+that are Python projects.
 
 Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
@@ -113,7 +119,9 @@ them to dependents, so one element that can't be converted does not affect other
 ### Results
 
 All 991 elements that freedesktop-sdk's `make build` needs were attempted, on a
-cluster:
+cluster. As these all used recordings, the results are those of
+`convert-element-trace`. They don't tell how the converters for CMake, Meson and
+Python cope with freedesktop-sdk:
 
 | Conversion | Elements |
 | --- | --- |

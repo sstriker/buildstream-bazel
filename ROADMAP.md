@@ -35,7 +35,16 @@ transition cleanly.
 - **Bonanza: convert the elements of freedesktop-sdk, in one build graph.**
   [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
   how `@converted_sdk` does so. What is left:
-  - Convert Rust, which is most of what is missing, and code for NASM.
+  - Convert elements from their sources where possible. All of them use
+    recordings of their builds now, which are only meant for build systems that
+    can't tell what they would do. Have the kind of an element determine which
+    converter it gets: the ones for CMake (76 elements), Meson (137), Python
+    (124) and Cargo. Only fall back to a recording for what those refuse, and
+    report that they did.
+  - Finish `convert-element-cargo`, and have the converters for Meson and Python
+    use it for the crates that such projects have. Rust is most of what is
+    missing.
+  - Convert code for NASM.
   - Build all elements at once with a single version of the converter, and have
     that report which ones fail. So far, that took groups of 50 elements.
   - Run what gets built, for example the tests that elements have.
