@@ -285,6 +285,8 @@ def convert(options, artifact, recording):
 
 def use_introspection(directory, repository, repositories):
     """Adds the BUILD files that a converter for a build system wrote."""
+    if os.path.exists(directory + "/changed"):
+        shutil.copytree(directory + "/changed", ".", dirs_exist_ok=True)
     for path, content in load(directory + "/build_files.json").items():
         write(path + "/BUILD.bazel", content)
     report = load(directory + "/report.json")

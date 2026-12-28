@@ -64,6 +64,14 @@ type extension struct {
 	Objects         []string `json:"objects"`
 }
 
+// installedPath returns the path of an extension in the wheel.
+func (e extension) installedPath() string {
+	if i := strings.LastIndex(e.Name, "."); i >= 0 {
+		return strings.ReplaceAll(e.Name[:i], ".", "/") + "/" + e.File
+	}
+	return e.File
+}
+
 type cythonModule struct {
 	Source        string         `json:"source"`
 	Output        string         `json:"output"`
@@ -71,6 +79,26 @@ type cythonModule struct {
 	LanguageLevel string         `json:"language_level"`
 	Directives    map[string]any `json:"directives"`
 	IncludePath   []string       `json:"include_path"`
+}
+
+// bundle tells about the wheel, in the format that convert-element-meson has
+// for its bundles.
+type bundle struct {
+	// Placeholders are the empty files, by path in the wheel. Values are "library".
+	Placeholders map[string]string `json:"placeholders"`
+
+	// Needed and Generated are always empty: extensions don't link each other,
+	// and no other element gets compiled with files that the backend generates.
+	Needed    map[string][]string `json:"needed"`
+	Generated map[string]string   `json:"generated"`
+}
+
+func newBundle(report *backendReport) bundle {
+	b := bundle{map[string]string{}, map[string][]string{}, map[string]string{}}
+	for _, e := range report.Extensions {
+		b.Placeholders[e.installedPath()] = "library"
+	}
+	return b
 }
 
 func runBackend(a args) error {
@@ -84,7 +112,7 @@ func runBackend(a args) error {
 			return err
 		}
 	}
-	report, err := askBackend(a.python, a.sourceRoot)
+	report, err := askBackend(a.python, a.sourceRoot, a.outWheelDir)
 	if err != nil {
 		return err
 	}
@@ -97,6 +125,7 @@ func runBackend(a args) error {
 	}
 	if a.outReport != "" {
 		content, err := json.MarshalIndent(map[string]any{
+			"bundle":     newBundle(report),
 			"unresolved": sliceutil.SortedUnique(report.Unresolved),
 		}, "", " ")
 		if err != nil {
@@ -112,7 +141,7 @@ func runBackend(a args) error {
 	return os.WriteFile(a.outBuild, Emit(targets), 0o644)
 }
 
-func askBackend(python, sourceRoot string) (*backendReport, error) {
+func askBackend(python, sourceRoot, wheelDir string) (*backendReport, error) {
 	dir, err := os.MkdirTemp("", "backend-")
 	if err != nil {
 		return nil, err
@@ -124,6 +153,16 @@ func askBackend(python, sourceRoot string) (*backendReport, error) {
 	}
 	// Like for `python -P -m build`, modules of the project aren't found.
 	cmd := exec.Command(python, "-P", "-B", script, output)
+	if wheelDir != "" {
+		wheelDir, err := filepath.Abs(wheelDir)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(wheelDir, 0o755); err != nil {
+			return nil, err
+		}
+		cmd.Args = append(cmd.Args, wheelDir)
+	}
 	cmd.Dir = sourceRoot
 	var log bytes.Buffer
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stderr, &log), io.MultiWriter(os.Stderr, &log)
@@ -210,6 +249,8 @@ func newWheelLayout(report *backendReport, sources map[string]bool) (*wheelLayou
 		source := l.inProject(file.Path)
 		switch {
 		case file.Source != nil && *file.Source == source:
+		case slices.Contains(report.Generated, source):
+			// Extensions need it as well, so lowerCython has the rule.
 		case file.Binary:
 			return nil, newFailure(unsupportedPyprojectCExtension, "the backend %s creates %s itself", report.Backend, file.Path)
 		case file.Source != nil:
@@ -299,10 +340,7 @@ func (l *wheelLayout) lowerExtensions(imports *manifest.Resolver) ([]Target, err
 		if len(e.Objects) > 0 {
 			return nil, newFailure(unsupportedPyprojectCExtension, "extension %s has objects that the backend creates: %s", e.Name, strings.Join(e.Objects, " "))
 		}
-		installed := e.File
-		if i := strings.LastIndex(e.Name, "."); i >= 0 {
-			installed = strings.ReplaceAll(e.Name[:i], ".", "/") + "/" + e.File
-		}
+		installed := e.installedPath()
 		output := l.inProject(installed)
 		target := Target{
 			Name:       output,
@@ -316,18 +354,31 @@ func (l *wheelLayout) lowerExtensions(imports *manifest.Resolver) ([]Target, err
 			result = append(result, included)
 		}
 		target.Extension = lowerFlags(e, l.report.PythonInclude, &target.Deps, imports)
-		// Sources that get generated aren't in the same directory as headers
-		// that are part of the project.
-		for _, source := range e.Sources {
-			dir := path.Dir(source)
-			if slices.Contains(l.report.Generated, source) && slices.ContainsFunc(e.Headers, func(h string) bool { return path.Dir(h) == dir }) {
-				target.Extension.Includes = unique(append(target.Extension.Includes, dir))
-			}
-		}
+		target.Extension.Includes = unique(append(target.Extension.Includes, l.besideGenerated(e)...))
 		result = append(result, target)
 		l.add(installed, output)
 	}
 	return result, nil
+}
+
+// besideGenerated returns the directories to search for headers that sources
+// find by their own directory. Those that get generated end up in another one.
+func (l *wheelLayout) besideGenerated(e extension) []string {
+	var result []string
+	for _, source := range e.Sources {
+		if !slices.Contains(l.report.Generated, source) {
+			continue
+		}
+		dir := path.Dir(source)
+		for _, header := range e.Headers {
+			// Given a sibling of the directory, ../sibling/header.h refers to itself.
+			beside := path.Dir(header)
+			if beside == dir || dir != "." && beside != "." && path.Dir(beside) == path.Dir(dir) {
+				result = append(result, beside)
+			}
+		}
+	}
+	return result
 }
 
 func lowerFlags(e extension, pythonInclude string, deps *[]string, imports *manifest.Resolver) *extensionFlags {

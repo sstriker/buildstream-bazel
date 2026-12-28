@@ -36,18 +36,18 @@ transition cleanly.
   [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
   how `@converted_sdk` does so. What is left:
   - **First:** make edits incremental, as `docs/architecture.md` describes. For
-    CMake and Meson, dependents get configured with an interface of the element,
+    CMake, Meson and Python, dependents get configured with an interface of the element,
     that has placeholders for what needs to be built. What is left:
     - Compare the interfaces of all these elements to what they install. So far
-      only `libdrm` and `libva` have been built this way on a cluster.
-    - Have the converter for Python yield interfaces as well.
+      only `libdrm`, `libva` and 89 Python elements have been built this way on a
+      cluster. The other 35 need more elements to be built as a whole.
     - Best done together, as these repeat the builds of all elements: use
       interfaces for those builds, a way to edit the sources of one element, a
       fixed host name, as `components/cmake` records it, and only building the
       tracer again if its own sources change.
   - Build what the converters for CMake (76 elements), Meson (137), Python (124)
     and Cargo yield for all elements. So far, all have been converted, but only
-    some have been built.
+    some have been built, including 89 of those that use Python.
   - Finish `convert-element-cargo`, and have the converters for Meson and Python
     use it for the crates that such projects have. Rust is most of what is
     missing.
@@ -65,6 +65,20 @@ transition cleanly.
     sources, for example by only doing so if files get added or removed.
   - Assemble the artifacts of elements from what the converted targets build,
     and let dependents use these.
+- **Bonanza: support any BuildStream project.** The goal: take a project, run one
+  tool, invoke Bonanza once, and get a fine-grained build that is cheap to iterate
+  on. Someone else who does so on the same cluster gets cache hits, which still
+  needs to be tried by a second person, from a checkout of their own.
+  The kind of an element determines how it gets converted, but the rules know more
+  about freedesktop-sdk than that. `resolve.py` is what translates a project, so
+  should provide all of it:
+  - The flags of compilers, which are in the environment of each element, but that
+    `SDK_COPTS` in `stages.bzl` repeats.
+  - The elements that provide compilers, and what these need to run. `stages.bzl`
+    has their names. These could be in a file that each project has, with the
+    `PARALLEL_JOBS` and `COMMAND_CHANGES` that are in `resolve.py` itself.
+  - The URL of the project and the names of repositories, which are fixed. So are
+    directories that have the name of the architecture.
 - **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991
   elements that freedesktop-sdk's `make build` needs build with
   `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the

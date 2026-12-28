@@ -1,6 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +39,7 @@ func TestLowerReport(t *testing.T) {
 			{Path: "sample/data.txt", Source: ptr("src/sample/data.txt")},
 			{Path: "sample/_version.py", Text: "version = '1'\n"},
 			{Path: "single.py", Source: ptr("src/single.py")},
+			{Path: "sample/_fast.c", Text: "code"},
 		},
 		Extensions: []extension{{
 			Name: "sample._fast", File: "_fast.so",
@@ -65,7 +71,8 @@ func TestLowerReport(t *testing.T) {
 		got, want []string
 	}{
 		{"srcs", sample.Srcs, []string{"src/sample/__init__.py", "src/sample/_version.py"}},
-		{"data", sample.Data, []string{"src/sample/data.txt", "src/sample/_fast.so"}},
+		{"data", sample.Data, []string{"src/sample/data.txt", "src/sample/_fast.c", "src/sample/_fast.so"}},
+		{"rule for generated code", got["generate_src_sample__fast.c"].Outs, nil},
 		{"imports", sample.Imports, []string{"src"}},
 		{"deps", sample.Deps, []string{"@known//:python_known"}},
 		{"srcs of a module", got["single"].Srcs, []string{"src/single.py"}},
@@ -97,6 +104,73 @@ func TestLowerReport_Refusals(t *testing.T) {
 	} {
 		if _, err := lowerReport(report, nil, nil, args{}); err == nil {
 			t.Errorf("%s: no failure", name)
+		}
+	}
+}
+
+func TestNewBundle(t *testing.T) {
+	got := newBundle(&backendReport{Extensions: []extension{{Name: "a.b._fast", File: "_fast.so"}, {Name: "top", File: "top.so"}}})
+	if want := map[string]string{"a/b/_fast.so": "library", "top.so": "library"}; !maps.Equal(got.Placeholders, want) {
+		t.Errorf("got %v, want %v", got.Placeholders, want)
+	}
+}
+
+const testBackend = `
+import zipfile
+def build_wheel(directory, settings=None, metadata=None):
+    with zipfile.ZipFile(directory + "/sample-1-py3-none-any.whl", "w") as f:
+        f.write("sample.py")
+        f.writestr("sample-1.dist-info/METADATA", "Name: sample\nVersion: 1\n")
+    return "sample-1-py3-none-any.whl"
+`
+
+func TestRunBackend_Wheel(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("there is no python3")
+	}
+	source, out := t.TempDir(), t.TempDir()
+	for name, content := range map[string]string{
+		"pyproject.toml": "[build-system]\nrequires = []\nbuild-backend = 'backend'\nbackend-path = ['.']\n",
+		"backend.py":     testBackend,
+		"sample.py":      "",
+	} {
+		if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := args{
+		python: python, sourceRoot: source, outBuild: filepath.Join(out, "BUILD.bazel"),
+		outReport: filepath.Join(out, "report.json"), outWheelDir: filepath.Join(out, "wheel"),
+	}
+	if err := run(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(a.outWheelDir, "sample-1-py3-none-any.whl")); err != nil {
+		t.Error(err)
+	}
+	content, err := os.ReadFile(a.outReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := map[string]map[string]map[string]string{}
+	if err := json.Unmarshal(content, &report); err == nil && report["bundle"]["placeholders"] == nil {
+		t.Errorf("no bundle in %s", content)
+	}
+}
+
+func TestBesideGenerated(t *testing.T) {
+	l := &wheelLayout{report: &backendReport{Generated: []string{"a/x.c", "top.c"}}}
+	for _, test := range []struct {
+		source        string
+		headers, want []string
+	}{
+		{"a/x.c", []string{"a/x.h", "b/y.h", "a/c/z.h", "top.h"}, []string{"a", "b"}},
+		{"top.c", []string{"top.h", "a/x.h"}, []string{"."}},
+		{"a/y.c", []string{"a/x.h"}, nil},
+	} {
+		if got := l.besideGenerated(extension{Sources: []string{test.source}, Headers: test.headers}); !slices.Equal(got, test.want) {
+			t.Errorf("%s: got %q, want %q", test.source, got, test.want)
 		}
 	}
 }

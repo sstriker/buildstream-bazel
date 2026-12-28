@@ -32,7 +32,7 @@ def interface_name(repository):
 
 def has_interface(element):
     """Whether the converter of an element can tell what it installs."""
-    return source_converter(element) in ["cmake", "meson"]
+    return source_converter(element) in ["cmake", "meson", "pyproject"]
 
 def _element_interface_impl(rctx):
     prefix = rctx.name.removesuffix(interface_name(rctx.attr.repository))

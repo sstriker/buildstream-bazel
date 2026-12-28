@@ -13,6 +13,8 @@ The output is a directory that contains:
     report.json         "targets" that the build system would build, "exports" in the
                         format of an imports manifest, and the "headers" that get used:
                         names of the elements that these are from
+    changed/            files that BUILD files use, of which commands before the build
+                        system created or changed the content
     failure.json        why the element can't be converted, instead of the others
     sandbox.json        the names of dependencies of which an interface suffices for
                         commands that generate code
@@ -37,6 +39,7 @@ none of these need to be converted first: library_<name>, and installed_headers.
 """
 
 import collections
+import filecmp
 import glob
 import json
 import os
@@ -47,6 +50,7 @@ import struct
 import sys
 
 import build_element
+import narrow
 
 # Inside of the sandbox.
 DIRECTORY = "/tmp/introspection"
@@ -163,16 +167,29 @@ PYPROJECT = """\
 for argument; do
     case "$argument" in
     -mbuild|build)
-        [ -e {0}/status ] && exit 113
         # The project is the last argument.
-        for directory; do :; done
+        for directory; do
+            [ "$previous" = --outdir ] && output="$directory"
+            previous="$directory"
+        done
         directory="$(cd "$directory" && pwd)"
         relative="${{directory#{2}}}"
+        files={0}/files report={0}/report.json failure={0}/failure.json status={0}/status
+        if [ -e $status ]; then
+            # Elements may have several projects. Only the first gets converted.
+            [ -e $report ] || exit 113
+            files={0}/more report="$(mktemp {0}/report.XXXXXX)" failure={0}/ignored status=/dev/null
+        fi
+        rm -rf {0}/bundle
         {0}/convert-element-pyproject --python={1} --source-root="$directory" --imports-manifest={0}/imports.json \\
-            --out-build="{0}/files$relative/BUILD.bazel" --out-report={0}/report.json \\
-            --out-failure={0}/failure.json 2> {0}/log
-        echo $? > {0}/status
+            --out-build="$files$relative/BUILD.bazel" --out-report="$report" --out-wheel-dir={0}/bundle \\
+            --out-failure=$failure 2> {0}/log
+        result=$?
+        echo $result > $status
         cat {0}/log >&2
+        [ $result = 0 ] || exit 113
+        output="${{output:-$directory/dist}}"
+        mkdir -p "$output" && mv {0}/bundle/*.whl "$output" && exit
         exit 113
         ;;
     -*) ;;
@@ -263,7 +280,7 @@ class Dependencies:
                 self.headers[prefix + path] = name
             distribution = DISTRIBUTION.fullmatch(path)
             if distribution:
-                self.distributions[name].add(re.sub(r"[-_.]+", "-", distribution[1]).lower())
+                self.distributions[name].add(distribution_name(distribution[1]))
         for path in targets:
             if re.search(r"/pkgconfig/[^/]+\.pc$", path):
                 self.modules[name].add(os.path.basename(path).removesuffix(".pc"))
@@ -289,8 +306,8 @@ class Dependencies:
                     "link_libraries": [library],
                     "link_paths": sorted(paths),
                 } for library, paths in sorted(self.libraries[name].items())] + [{
-                    "bazel_label": self.label(name, "python_" + distribution),
-                    "cmake_target": distribution,
+                    "bazel_label": self.label(name, distribution),
+                    "cmake_target": distribution.removeprefix("python_"),
                 } for distribution in sorted(self.distributions[name])],
             })
         return {"version": 1, "elements": elements}
@@ -323,6 +340,11 @@ def includes(path):
         return set()
     with open(path, "rb") as f:
         return {match.decode(errors="replace") for match in INCLUDE.findall(f.read())}
+
+
+def distribution_name(name):
+    """The name of the target for a Python package."""
+    return "python_" + re.sub(r"[-_.]+", "-", name).lower()
 
 
 def include_directories(contents):
@@ -440,7 +462,7 @@ class Introspection(build_element.Build):
             if kind == "program" or kind == "link" and "/bin/" in path:
                 os.unlink(full)
                 self.wrap(full, PROGRAM.format(DIRECTORY, shlex.quote(name)))
-            elif re.search(r"\.(h|hh|hpp|hxx)$", path):
+            elif re.search(r"\.(h|hh|hpp|hxx)$", path) or narrow.CODE.fullmatch(path):
                 os.unlink(full)
                 build_element.write(full, "#error %s%s\n" % (HEADER, name))
 
@@ -498,8 +520,12 @@ class Introspection(build_element.Build):
             with open(directory + "/bundle.json", encoding="utf-8") as f:
                 bundle = json.load(f)
         else:
-            with open(directory + "/report.json", encoding="utf-8") as f:
-                bundle = json.load(f)["bundle"]
+            bundle = {"placeholders": {}, "generated": {}, "needed": {}}
+            for path in glob.glob(directory + "/report.*"):
+                with open(path, encoding="utf-8") as f:
+                    report = json.load(f)
+                for name, items in bundle.items():
+                    items.update(report["bundle"][name])
         with open(output + "/build_files.json", encoding="utf-8") as f:
             build_files = json.load(f)
         outputs = self.outputs(build_files)
@@ -507,8 +533,14 @@ class Introspection(build_element.Build):
         kinds = {os.path.basename(path): (path, kind) for path, kind in bundle["placeholders"].items()}
         placeholders, generated, moved = {}, {}, {}
         for path in build_element.Artifact(self.output).files():
+            full = "%s/files/%s" % (self.output, path)
+            if narrow.CODE.fullmatch(os.path.basename(path)) and not path.startswith("usr/lib/debug/"):
+                # Only a part of it is left.
+                os.truncate(full, 0)
+                placeholders[path] = "file"
+                continue
             original, kind = kinds.get(os.path.basename(path), (None, None))
-            if kind and not os.path.getsize("%s/files/%s" % (self.output, path)):
+            if kind and not os.path.getsize(full):
                 placeholders[path] = kind
                 moved[original] = path
                 if bundle["generated"].get(original) in outputs:
@@ -522,7 +554,7 @@ class Introspection(build_element.Build):
         repositories = set(re.findall(r"@(bst_\w+)//:library_", "".join(build_files.values())))
         build_element.write(self.output + "/uses.json", json.dumps(sorted(
             name for name, repository in self.options["repositories"].items() if repository in repositories)))
-        if self.is_complete(placeholders, generated):
+        if self.is_complete(placeholders, generated, build_files.get(".", "")):
             build_element.write(self.output + "/complete", "")
         self.output = output
 
@@ -538,11 +570,14 @@ class Introspection(build_element.Build):
                     result[os.path.normpath("%s/%s" % (package or ".", name))] = "//%s:%s" % (package, name)
         return result
 
-    @staticmethod
-    def is_complete(placeholders, generated):
+    def is_complete(self, placeholders, generated, build_file):
         """Whether elements that use this one can be compiled without its artifact."""
+        # These use Python packages as installed, unless there is a target for each.
+        converted = all(
+            '"%s"' % distribution_name(match[1]) in build_file
+            for match in map(DISTRIBUTION.fullmatch, build_element.Artifact(self.output).files()) if match)
         return not any(
-            "/site-packages/" in path or
+            "/site-packages/" in path and not converted or
             re.match(r"usr/(include|lib)/.*\.(h|hh|hpp|hxx|inc)$", path) and path not in generated
             for path in placeholders)
 
@@ -570,6 +605,7 @@ class Introspection(build_element.Build):
             if "BUILD.bazel" in names:
                 with open(path + "/BUILD.bazel", encoding="utf-8") as f:
                     files[os.path.relpath(path, directory + "/files")] = prefix.sub('"//', f.read())
+        self.collect_changed(files)
         report.pop("bundle", None)
         for element in report.pop("elements", ()):
             report["exports"] += element.get("exports") or ()
@@ -580,6 +616,30 @@ class Introspection(build_element.Build):
         build_element.write(self.output + "/report.json", json.dumps(report, indent=1, sort_keys=True))
         build_element.write(self.output + "/build_files.json", json.dumps(files, indent=0, sort_keys=True))
         build_element.write(self.output + "/sandbox.json", json.dumps(self.sufficing("\n".join(files.values()))))
+
+    def collect_changed(self, build_files):
+        """Copies the files that targets use, but that aren't like this in the sources."""
+        root = "%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"]))
+        for package, text in build_files.items():
+            written = set()
+            for attribute in re.findall(r"^    (?:name|out|outs) = (\[.*?\]|.*?),$", text, re.M | re.S):
+                written.update(re.findall(r'"([^"\n]+)"', attribute))
+            for name in set(re.findall(r'"([^"\n]+)"', text)) - written:
+                path = os.path.normpath("%s/%s" % (package, name))
+                full, source = "%s/%s" % (root, path), "%s/tree/%s" % (self.sources, path)
+                if path.startswith("../") or not os.path.isfile(full) or os.path.islink(full) or os.path.islink(source):
+                    continue
+                if os.path.exists(source):
+                    if filecmp.cmp(full, source, False):
+                        continue
+                    # Not all is left of the code in sources, so changes to that can't be
+                    # used, unless all of it got generated again.
+                    with open(full, "rb") as f:
+                        if narrow.CODE.fullmatch(path) and not narrow.GENERATED.match(f.read(1000)):
+                            continue
+                destination = "%s/changed/%s" % (self.output, path)
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                shutil.copy(full, destination)
 
     def sufficing(self, text):
         """Names of elements of which the commands in build files don't need anything that has to be built."""
@@ -598,7 +658,10 @@ class Introspection(build_element.Build):
                 if SCRIPT.fullmatch(name) and os.path.isfile(full) and not os.path.islink(full):
                     with open(full, encoding="utf-8", errors="replace") as f:
                         words.update(WORD.findall(f.read()))
-        needed = {name for name, path, _ in self.placeholders() if os.path.basename(path) in words}
+        # Scripts may import any module, also by way of others.
+        needed = {
+            name for name, path, kind in self.placeholders()
+            if os.path.basename(path) in words or "/site-packages/" in path and kind != "file"}
         # What programs load, including modules of the interpreters.
         libraries = {}
         for name in interfaces:

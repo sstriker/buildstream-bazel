@@ -97,8 +97,8 @@ Elements that use CMake, Meson, Cargo or Python get converted from their sources
    files that the build system compiles or reads by itself. See `narrow.py`.
 2. The repository `introspected_<element>` runs the commands of the element, in the
    sandbox that BuildStream would use, but with a converter in place of the build
-   system. Nothing gets compiled. For CMake and Meson this also yields an *interface*: what
-   the element installs, in which files that need to be built are empty.
+   system. Nothing gets compiled. Except for Cargo, this also yields an *interface*:
+   what the element installs, in which files that need to be built are empty.
 3. Other elements have that interface in their sandbox, by way of the repository
    `interface_<element>`. Few projects need more while they get configured. If one
    does, for example as it runs a program or checks that a library has a certain
@@ -128,20 +128,22 @@ Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
 them to dependents, so one element that can't be converted does not affect others.
 
-**Edits are only incremental for CMake and Meson so far.** [The design](../docs/architecture.md#edit-scenarios)
+**Edits are only incremental for CMake, Meson and Python so far.** [The design](../docs/architecture.md#edit-scenarios)
 has an edit of a `.c` file only compile that file. With interfaces, that is the
 case: an edit of one line in `libdrm` changes neither its conversion nor that of
 `libva`. On a cluster, building both takes 9 to 10 seconds after such an edit, and
-7 if nothing changed. Other elements have yet to be tried.
+7 if nothing changed. For C code of `python3-markupsafe` that is 8 seconds and 6.
+Other elements have yet to be tried.
 
 A new commit has the same effect, as `narrow.py` leaves out the Git repository.
 That's not possible if any of the project's build files or scripts mention Git, as
 the version may depend on it. The conversion of that element then repeats, but
 not those of its dependents, unless what it installs differs.
 
-Interfaces don't exist yet for Python. An edit in one of those, or in
-one that uses a recording, repeats its build, and the conversions and builds of
-all elements that have it in their sandbox.
+This is about code that gets compiled, including that of Cython. An edit of a
+Python file changes what the element installs, so repeats the conversions of all
+elements that have it in their sandbox. An edit in an element that uses a recording
+repeats its build, and the conversions and builds of all of these.
 
 ### Results
 

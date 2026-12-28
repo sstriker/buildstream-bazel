@@ -1,10 +1,11 @@
 """Asks the build backend of a Python project what it installs.
 
-    backend.py <output.json>
+    backend.py <output.json> [<directory for the wheel>]
 
 This runs in the project's directory. The backend creates a wheel, as it does in
 a build, except that extensions do not get compiled: setuptools tells how to do
-so. Code that Cython generates is found by the command that does.
+so. In the wheel these are empty. Code that Cython generates is found by the
+command that does.
 """
 
 import configparser
@@ -101,11 +102,13 @@ class Recorder:
             with open(path, "wb"):
                 pass
 
-        # Projects have commands of their own, which are based on this one.
+        # Projects have commands of their own, which are based on this one. Only the
+        # last class compiles: those of setuptools and Cython first generate code.
         for module in (build_ext, sys.modules.get("distutils.command.build_ext"),
                        sys.modules.get("setuptools._distutils.command.build_ext")):
             if module:
-                module.build_ext.build_extension = build_extension
+                base = [c for c in module.build_ext.__mro__ if "build_extension" in vars(c)][-1]
+                base.build_extension = build_extension
 
     def patch_cython(self):
         try:
@@ -206,14 +209,15 @@ def main():
     name, backend = load_backend()
     # The backend can load these by itself.
     recorder.patch_setuptools()
-    directory = tempfile.mkdtemp()
+    directory = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp()
     stdout = os.dup(1)
     os.dup2(2, 1)
     wheel = backend.build_wheel(directory, {})
     os.dup2(stdout, 1)
     with zipfile.ZipFile(os.path.join(directory, wheel)) as f:
         files, metadata = installed_files(f, project, recorder.extensions)
-    shutil.rmtree(directory)
+    if len(sys.argv) <= 2:
+        shutil.rmtree(directory)
     parsed = email.parser.Parser().parsestr(metadata["METADATA"])
     entry_points = configparser.ConfigParser(delimiters=("=",), interpolation=None)
     entry_points.optionxform = str

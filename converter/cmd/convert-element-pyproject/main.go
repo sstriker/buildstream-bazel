@@ -51,6 +51,7 @@ type args struct {
 	elementName         string
 	python              string
 	outReport           string
+	outWheelDir         string
 	probe               bool
 	alwaysEmitEntryShim bool
 	// fidelity / diagnostics: operator-facing dials threaded from
@@ -85,7 +86,8 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	flags.StringVar(&a.importsManifest, "imports-manifest", "", "path to JSON imports manifest mapping cross-element pyproject distribution names to Bazel labels (optional)")
 	flags.StringVar(&a.elementName, "element-name", "", "the .bst element name (optional). When set, emit a stable `py_library(name = <element-name>)` facade target that aggregates the per-package targets, so downstream consumers can reference the element via the convention bind `//elements/<element-name>:<element-name>` even when the primary py_library is named differently (e.g. setuptools' dist-name → package-name normalization, or script-name collision suffixing _lib).")
 	flags.StringVar(&a.python, "python", "", "the interpreter to run the project's build backend with (optional). The backend tells about packages, metadata and extensions, which many projects don't declare in pyproject.toml. Its requirements have to be installed.")
-	flags.StringVar(&a.outReport, "out-report", "", "write JSON here with the dependencies that the imports manifest lacks, if --python is given (optional)")
+	flags.StringVar(&a.outReport, "out-report", "", "write JSON here with the dependencies that the imports manifest lacks, and the extensions that are empty in the wheel, if --python is given (optional)")
+	flags.StringVar(&a.outWheelDir, "out-wheel-dir", "", "directory to write the project's wheel to, if --python is given (optional). Extensions in it are empty, as nothing gets compiled. The report lists these.")
 	flags.BoolVar(&a.probe, "probe", false, "probe-only mode: parse + discover + lower without emitting output. Exit 0 on would-succeed; non-zero otherwise. Tier-1 refusals (typed pyproject codes, including unresolved-pyproject-dependency when --imports-manifest is omitted on a dep-bearing project) exit 1 with the failure on stderr. Exit 64 = CLI usage error; exit 65 = any other untyped/Tier-2 error (filesystem issues, malformed imports manifest, unhandled converter path — not necessarily a bug). write-a's --pyproject-fallback dispatch treats any non-zero exit as 'would refuse' and falls back to the pipeline shape, so the 0-vs-non-zero contract is what callers should rely on.")
 	flags.BoolVar(&a.alwaysEmitEntryShim, "always-emit-entry-shim", false, "force the legacy entry-shim genrule + py_binary shape for every [project.scripts] entry, even when the target module self-invokes via `if __name__ == \"__main__\":`. Default false (Phase 5) emits the strict shape — py_binary pointing directly at the module file with no shim — for self-invoking entry modules. Operator opt-in for entry modules whose top-level side effects make the shim's clean `from <m> import <f>; sys.exit(f() or 0)` shape preferable.")
 	flags.StringVar(&a.fidelity, "fidelity", "", "operator-facing refusal-handling dial: \"strict\" (default; refusals exit non-zero — same as today) or \"best-effort\". For convert-element-pyproject the dial is a pass-through no-op: pyproject's \"best-effort\" path is write-a's --probe + pipeline-shape dispatch around this converter, not an internal switch. The flag is accepted so the CLI surface matches convert-element-cmake / -meson.")
