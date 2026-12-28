@@ -36,11 +36,11 @@ transition cleanly.
   [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
   how `@converted_sdk` does so. What is left:
   - **First:** make edits incremental, as `docs/architecture.md` describes. For
-    Meson, dependents get configured with an interface of the element, that has
-    placeholders for what needs to be built. What is left:
-    - Try this on a cluster: compare the interfaces of all Meson elements to
-      what these install, and measure an edit of `libdrm` when building `libva`.
-    - Have the converters for CMake and Python yield interfaces as well.
+    CMake and Meson, dependents get configured with an interface of the element,
+    that has placeholders for what needs to be built. What is left:
+    - Try this on a cluster: compare the interfaces of all these elements to
+      what they install, and measure an edit of `libdrm` when building `libva`.
+    - Have the converter for Python yield interfaces as well.
     - Best done together, as these repeat the builds of all elements: use
       interfaces for those builds, a way to edit the sources of one element, a
       fixed host name, as `components/cmake` records it, and only building the

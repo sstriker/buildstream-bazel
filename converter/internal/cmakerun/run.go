@@ -961,6 +961,13 @@ func configureEnv(homeDir, prefixDir string, extra ...string) []string {
 	if prefixDir != "" {
 		env = append(env, "CMAKE_PREFIX_PATH="+prefixDir)
 	}
+	// Let callers observe which dependencies get used, with a linker of their
+	// own and what the dynamic loader logs.
+	for _, name := range []string{"COMPILER_PATH", "LD_DEBUG", "LD_DEBUG_OUTPUT"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
 	env = append(env, extra...)
 	return env
 }

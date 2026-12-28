@@ -1572,7 +1572,7 @@ func run(a cli.Args) error {
 		if bd != "" {
 			defer os.RemoveAll(bd)
 		}
-		if cerr != nil {
+		if cerr = errors.Join(cerr, writeConfigureLog(a, bd)); cerr != nil {
 			return cerr
 		}
 		hostBuildDir = bd
@@ -1639,6 +1639,8 @@ func run(a cli.Args) error {
 	if err := emitProducerChannels(a, r, pkg, in.traceRaw); err != nil {
 		return err
 	}
+	// This alters the build directory, so comes last.
+	defer maybeWriteInstallDir(ctx, a, hostBuildDir, r, in.g)
 	return writeRunTailReports(a, r, in.g, pkg, hostBuildDir, t0, configureElapsed, rec)
 }
 

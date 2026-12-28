@@ -100,6 +100,17 @@ type Args struct {
 	// cmake-config bundle is written (one .cmake file per kind).
 	OutBundleDir string
 
+	// OutInstallDir, when non-empty, is the directory that gets what
+	// "cmake --install" would install, with empty files for what needs to be
+	// built. Unlike OutBundleDir this has everything that the project installs,
+	// where it does so. OutInstallReport is a JSON file that lists these files.
+	OutInstallDir    string
+	OutInstallReport string
+
+	// OutConfigureLog, when non-empty, is where CMake's own log of the checks
+	// that it did gets copied to, also if configuring fails.
+	OutConfigureLog string
+
 	// OutExports, when non-empty, is the path where the element's
 	// exports manifest (a manifest.Imports doc describing this element
 	// as a producer: real namespaced cmake targets → this element's
@@ -894,6 +905,9 @@ func registerFlags(fs *flag.FlagSet, a *Args) {
 	fs.BoolVar(&a.ProbeDistroHardening, "probe-distro-hardening", false, "probe the convert host's cc for distro-default hardening flags (FORTIFY_SOURCE, stack-protector) that Bazel's hermetic cc_toolchain won't reproduce; emit a stderr warning naming the detected flags + a remediation recipe. Diagnostic-only.")
 	fs.StringVar(&a.OutBuild, "out-build", "BUILD.bazel", "destination path for generated BUILD.bazel")
 	fs.StringVar(&a.OutBundleDir, "out-bundle-dir", "", "directory for synthesized cmake-config bundle (optional)")
+	fs.StringVar(&a.OutInstallDir, "out-install-dir", "", "directory that gets what \"cmake --install\" would install, with empty files for what needs to be built. Other projects can be configured with this (optional; requires --out-install-report)")
+	fs.StringVar(&a.OutInstallReport, "out-install-report", "", "JSON file that describes --out-install-dir: which files are empty")
+	fs.StringVar(&a.OutConfigureLog, "out-configure-log", "", "copy CMake's own log here, which has the output of its checks (optional)")
 	fs.StringVar(&a.OutExports, "out-exports", "", "path to write this element's exports manifest (manifest.Imports JSON: real namespaced cmake targets → this element's Bazel labels) for downstream consumers' --exports-in (optional; requires --bazel-package-path for label formation)")
 	fs.Var(repeatedString{&a.ExportsIn}, "exports-in", "producer exports-manifest file to merge into the imports resolver (the action-time half of the producer→consumer export channel). Repeatable: --exports-in a --exports-in b.")
 	fs.Var(repeatedString{&a.CmakeDefines}, "cmake-define", "extra cmake cache variable for the configure, as KEY[=VALUE] WITHOUT a leading -D (the converter adds the -D) — drives a project's own build options. E.g. --cmake-define CMAKE_CXX_FLAGS=-w to inhibit a project's warnings-as-errors that a newer host compiler trips on. Repeatable: --cmake-define K1=V1 --cmake-define K2=V2.")

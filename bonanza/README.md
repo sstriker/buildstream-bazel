@@ -97,7 +97,7 @@ Elements that use CMake, Meson, Cargo or Python get converted from their sources
    files that the build system compiles or reads by itself. See `narrow.py`.
 2. The repository `introspected_<element>` runs the commands of the element, in the
    sandbox that BuildStream would use, but with a converter in place of the build
-   system. Nothing gets compiled. For Meson this also yields an *interface*: what
+   system. Nothing gets compiled. For CMake and Meson this also yields an *interface*: what
    the element installs, in which files that need to be built are empty.
 3. Other elements have that interface in their sandbox, by way of the repository
    `interface_<element>`. Few projects need more while they get configured. If one
@@ -128,13 +128,13 @@ Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
 them to dependents, so one element that can't be converted does not affect others.
 
-**Edits are only incremental for Meson so far.** [The design](../docs/architecture.md#edit-scenarios)
+**Edits are only incremental for CMake and Meson so far.** [The design](../docs/architecture.md#edit-scenarios)
 has an edit of a `.c` file only compile that file. With interfaces, that is the
 case: an edit of one line in `libdrm` changes neither its conversion nor that of
 `libva`, and compiles one file. This was measured with Bazel on a single machine,
 for these two elements. It has yet to be tried on a cluster, and for others.
 
-Interfaces don't exist yet for CMake and Python. An edit in one of those, or in
+Interfaces don't exist yet for Python. An edit in one of those, or in
 one that uses a recording, repeats its build, and the conversions and builds of
 all elements that have it in their sandbox.
 

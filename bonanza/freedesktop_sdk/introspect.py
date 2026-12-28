@@ -21,7 +21,7 @@ The output is a directory that contains:
 An interface is an artifact in which files that need to be built are empty:
 
     placeholders.json   the kind of each of these files
-    generated.json      paths in the build directory of files that targets write
+    generated.json      labels of those that targets of the conversion write
     needed.json         libraries of the element that its shared libraries use
     uses.json           names of elements with libraries that it links
     complete            exists if the conversion has all else that is installed
@@ -76,6 +76,16 @@ CMAKE = """\
 #!/bin/sh
 for argument; do
     case "$argument" in
+    --build) [ -e {0}/status ] && exit ;;
+    --install)
+        if [ -e {0}/status ]; then
+            mkdir -p "${{DESTDIR:?}}"
+            cp -a {0}/bundle/. "$DESTDIR"
+            exit
+        fi
+        ;;
+    esac
+    case "$argument" in
     --build|--install|--version|--help*|--find-package|-E|-N|-P) exec {1} "$@" ;;
     esac
 done
@@ -85,7 +95,8 @@ PATH="${{PATH#{0}/bin:}}"
 {0}/convert-element-cmake --element-source-root={2} --bazel-package-path={3} --imports-manifest={0}/imports.json \\
     --allow-cmake-version-mismatch --cmake-script-bake --detect-fused-sources --split-packages \\
     --out-build={0}/files/BUILD.bazel --out-config-settings={0}/files/config/BUILD.bazel \\
-    --out-exports={0}/exports.json --out-failure={0}/failure.json -- "$@" 2> {0}/log
+    --out-exports={0}/exports.json --out-failure={0}/failure.json --out-configure-log={0}/configure-log \\
+    --out-install-dir={0}/bundle --out-install-report={0}/bundle.json -- "$@" 2> {0}/log
 echo $? > {0}/status
 cat {0}/log >&2
 exit 113
@@ -101,7 +112,7 @@ for argument; do
         PATH="${{PATH#{0}/bin:}}"
         {0}/convert-element-meson --element-source-root={2} --bazel-package-path={3} --imports-manifest={0}/imports.json \\
             --out-build={0}/files/BUILD.bazel --out-exports={0}/exports.json --out-report={0}/report.json \\
-            --out-failure={0}/failure.json --out-log={0}/meson-log --out-bundle-dir={0}/bundle -- "$@" 2> {0}/log
+            --out-failure={0}/failure.json --out-log={0}/configure-log --out-bundle-dir={0}/bundle -- "$@" 2> {0}/log
         echo $? > {0}/status
         cat {0}/log >&2
         exit 113
@@ -459,7 +470,7 @@ class Introspection(build_element.Build):
             with open(path, encoding="utf-8", errors="replace") as f:
                 for library in set(re.findall(r"file=(\S+) \[", f.read())):
                     elements |= libraries[os.path.basename(library)]
-        for name in ("meson-log", "log"):
+        for name in ("configure-log", "log"):
             if os.path.exists("%s/%s" % (directory, name)):
                 with open("%s/%s" % (directory, name), encoding="utf-8", errors="replace") as f:
                     elements.update(re.findall(r"#error %s(\S+)" % HEADER, f.read()))
@@ -483,8 +494,15 @@ class Introspection(build_element.Build):
         os.mkdir(self.output)
         super().collect("%s/%s" % (self.stage.root, self.stage.directory(spec["install-root"])))
         build_element.write(self.output + "/public.json", json.dumps(spec["public"], indent=0, sort_keys=True))
-        with open(directory + "/report.json", encoding="utf-8") as f:
-            bundle = json.load(f)["bundle"]
+        if os.path.exists(directory + "/bundle.json"):
+            with open(directory + "/bundle.json", encoding="utf-8") as f:
+                bundle = json.load(f)
+        else:
+            with open(directory + "/report.json", encoding="utf-8") as f:
+                bundle = json.load(f)["bundle"]
+        with open(output + "/build_files.json", encoding="utf-8") as f:
+            build_files = json.load(f)
+        outputs = self.outputs(build_files)
         # Commands may have moved files.
         kinds = {os.path.basename(path): (path, kind) for path, kind in bundle["placeholders"].items()}
         placeholders, generated, moved = {}, {}, {}
@@ -493,31 +511,39 @@ class Introspection(build_element.Build):
             if kind and not os.path.getsize("%s/files/%s" % (self.output, path)):
                 placeholders[path] = kind
                 moved[original] = path
-                if original in bundle["generated"]:
-                    generated[path] = bundle["generated"][original]
+                if bundle["generated"].get(original) in outputs:
+                    generated[path] = outputs[bundle["generated"][original]]
         build_element.write(self.output + "/placeholders.json", json.dumps(placeholders, indent=0, sort_keys=True))
         build_element.write(self.output + "/generated.json", json.dumps(generated, indent=0, sort_keys=True))
         build_element.write(self.output + "/needed.json", json.dumps({
             moved[path]: [moved[other] for other in others if other in moved]
             for path, others in bundle["needed"].items() if path in moved
         }, indent=0, sort_keys=True))
-        with open(output + "/build_files.json", encoding="utf-8") as f:
-            repositories = set(re.findall(r"@(bst_\w+)//:library_", f.read()))
+        repositories = set(re.findall(r"@(bst_\w+)//:library_", "".join(build_files.values())))
         build_element.write(self.output + "/uses.json", json.dumps(sorted(
             name for name, repository in self.options["repositories"].items() if repository in repositories)))
-        if self.is_complete(output, placeholders, generated):
+        if self.is_complete(placeholders, generated):
             build_element.write(self.output + "/complete", "")
         self.output = output
 
     @staticmethod
-    def is_complete(output, placeholders, generated):
+    def outputs(build_files):
+        """Returns the labels of files that rules write, by path."""
+        result = {}
+        for package, text in build_files.items():
+            package = "" if package == "." else package
+            for rule in re.findall(r"^genrule\(.*?^\)", text, re.M | re.S):
+                outs = re.search(r"^    outs = \[(.*?)\]", rule, re.M | re.S)
+                for name in re.findall(r'"([^"]+)"', outs[1]) if outs else ():
+                    result[os.path.normpath("%s/%s" % (package or ".", name))] = "//%s:%s" % (package, name)
+        return result
+
+    @staticmethod
+    def is_complete(placeholders, generated):
         """Whether elements that use this one can be compiled without its artifact."""
-        with open(output + "/build_files.json", encoding="utf-8") as f:
-            text = json.load(f).get(".", "")
         return not any(
             "/site-packages/" in path or
-            re.match(r"usr/(include|lib)/.*\.(h|hh|hpp|hxx|inc)$", path) and
-            not re.search(r'^    outs? = [^\]\n]*"%s"' % re.escape(generated.get(path, "?")), re.sub(r",\n +", ", ", re.sub(r"\[\n +", "[", text)), re.M)
+            re.match(r"usr/(include|lib)/.*\.(h|hh|hpp|hxx|inc)$", path) and path not in generated
             for path in placeholders)
 
     def collect(self, directory):
