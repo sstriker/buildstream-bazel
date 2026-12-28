@@ -1,8 +1,8 @@
 """Converts an element by asking its build system what it would build.
 
-    introspect.py <converter> <options.json> <sources> <project> <rootfs> <output> [<name>=<artifact>...]
+    introspect.py <converter> <options.json> <sources> <rootfs> <output> [<name>=<artifact>...]
 
-This runs the commands of the element in the sandbox that build_element.py
+The sources are those that narrow.py stages. This runs the commands of the element in the sandbox that build_element.py
 describes, but with the converter in place of the build system. That thereby
 gets the same arguments, environment and dependencies. Commands stop once it is
 done, so nothing gets compiled.
@@ -247,6 +247,19 @@ class Introspection(build_element.Build):
             if not self.finished():
                 raise
 
+    def stage_sources(self, directory):
+        root = self.stage.root + "/" + self.stage.directory(directory)
+        shutil.copytree(self.sources + "/tree", root, symlinks=True, dirs_exist_ok=True)
+        with open(self.sources + "/links.json", encoding="utf-8") as f:
+            for path, target in json.load(f).items():
+                os.makedirs(os.path.dirname("%s/%s" % (root, path)), exist_ok=True)
+                os.symlink(target, "%s/%s" % (root, path))
+        for path, directories, files in os.walk(root):
+            for name in directories + files:
+                full = os.path.join(path, name)
+                if not os.path.islink(full):
+                    os.utime(full, (build_element.SOURCE_TIME, build_element.SOURCE_TIME))
+
     def finished(self):
         return os.path.exists(self.tmp + "/introspection/status")
 
@@ -314,14 +327,14 @@ class Introspection(build_element.Build):
 
 
 def main():
-    converter, options, sources, project, rootfs, output, *artifacts = sys.argv[1:]
+    converter, options, sources, rootfs, output, *artifacts = sys.argv[1:]
     with open(options, encoding="utf-8") as f:
         options = json.load(f)
     os.umask(0o022)
     os.makedirs(output)
     with build_element.limited_output():
         introspection = Introspection(
-            converter, options, *map(os.path.abspath, (sources, project, rootfs, output)),
+            converter, options, *map(os.path.abspath, (sources, "none", rootfs, output)),
             {name: build_element.Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)})
         introspection.execute()
         shutil.rmtree(introspection.tmp, ignore_errors=True)

@@ -44,6 +44,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/converter/internal/toolchainscan"
 	"github.com/sstriker/buildstream-bazel/converter/internal/verify"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/builddir"
 	"github.com/sstriker/buildstream-bazel/internal/convmode"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 	"github.com/sstriker/buildstream-bazel/internal/shadow"
@@ -219,7 +220,7 @@ func configureCmakeFresh(ctx context.Context, a cli.Args) (buildDir, replyDir st
 			return "", "", nil, "", 0, failure.New(failure.ConfigureFailed, "%v", verr)
 		}
 	}
-	buildDir, err = os.MkdirTemp("", "convert-element-build-*")
+	buildDir, err = builddir.Make("convert-element-build", a.SourceRoot)
 	if err != nil {
 		return "", "", nil, "", 0, err
 	}

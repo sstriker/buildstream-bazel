@@ -1,0 +1,47 @@
+"""The sources of an element, without the code that conversions don't depend on."""
+
+load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
+
+def narrowed_name(repository):
+    """Returns the name of the narrowed_sources(), given that of the bst_element()."""
+    return "narrowed_" + repository.removeprefix("bst_")
+
+def _narrowed_sources_impl(rctx):
+    rootfs = rctx.path(rctx.attr._enter)
+    python = rootfs_python(rootfs)
+    scripts = str(rctx.path(rctx.attr.script).dirname)
+    rctx.file("options.json", json.encode({"element": json.decode(rctx.attr.element)}))
+    result = rctx.execute(
+        python.command + [
+            scripts + "/narrow.py",
+            "options.json",
+            str(rctx.path(rctx.attr.sources).dirname) + "/sources" if rctx.attr.sources else "none",
+            str(rctx.path(rctx.attr.project).dirname) + "/project" if rctx.attr.project else "none",
+            str(rootfs.dirname),
+            str(rctx.path(".")) + "/narrowed",
+        ],
+        environment = python.environment | {
+            "PYTHONPATH": ":".join([scripts] + [str(rctx.path(m).dirname) for m in rctx.attr.modules]),
+        },
+        timeout = 3600,
+    )
+    if result.return_code != 0:
+        fail("Failed to stage the sources of {}:\n{}".format(rctx.name, result.stderr[-4000:]))
+    rctx.delete("options.json")
+    rctx.delete("stage")
+    rctx.file("BUILD.bazel", "")
+
+narrowed_sources = repository_rule(
+    implementation = _narrowed_sources_impl,
+    doc = """What conversions get of the sources of an element, in the directory narrowed/tree.
+
+An edit of code leaves this as it is, so doesn't repeat the conversion. See narrow.py.""",
+    attrs = {
+        "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),
+        "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
+        "script": attr.label(mandatory = True, doc = "Repository with narrow.py and what it uses."),
+        "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+    },
+)

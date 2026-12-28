@@ -19,6 +19,7 @@ exports_files([
     "in_sandbox.py",
     "introspect.py",
     "namespaces.py",
+    "narrow.py",
     "record.py",
     "rust_toolchain.py",
     "toolchain.py",

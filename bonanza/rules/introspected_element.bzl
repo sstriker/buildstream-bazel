@@ -4,6 +4,7 @@ load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "is_toolchain")
 load(":names.bzl", "repository_name")
+load(":narrowed_sources.bzl", "narrowed_name")
 
 def source_converter(element):
     """Returns the name of the converter for an element's build system, or None.
@@ -32,6 +33,7 @@ def _introspected_element_impl(rctx):
     scripts = str(rctx.path(rctx.attr.script).dirname)
     here = str(rctx.path("."))
     prefix = rctx.name.removesuffix(introspected_name(rctx.attr.repository))
+    sources = Label("@@{}{}//:BUILD.bazel".format(prefix, narrowed_name(rctx.attr.repository)))
     rctx.file("options.json", json.encode({
         "element": element,
         "package_path": "external/{}{}".format(prefix, rctx.attr.repository),
@@ -46,8 +48,7 @@ def _introspected_element_impl(rctx):
             scripts + "/introspect.py",
             rctx.path(rctx.attr.converter),
             "options.json",
-            str(rctx.path(rctx.attr.sources).dirname) + "/sources" if rctx.attr.sources else "none",
-            str(rctx.path(rctx.attr.project).dirname) + "/project" if rctx.attr.project else "none",
+            str(rctx.path(sources).dirname) + "/narrowed",
             str(rootfs.dirname),
             here + "/introspection",
         ] + [
@@ -56,7 +57,7 @@ def _introspected_element_impl(rctx):
             for name in names
         ],
         environment = python.environment | {
-            "PYTHONPATH": ":".join([scripts] + [str(rctx.path(m).dirname) for m in rctx.attr.modules]),
+            "PYTHONPATH": scripts,
         },
         timeout = 3600,
     )
@@ -70,17 +71,14 @@ introspected_element = repository_rule(
     implementation = _introspected_element_impl,
     doc = """What the converter for the build system of an element writes, in the directory introspection.
 
-The format is that of introspect.py. This only uses the sources of the element,
+The format is that of introspect.py. This only uses the narrowed_sources() of the element,
 and the artifacts of its dependencies. It does not build anything.""",
     attrs = {
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
-        "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),
-        "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
         "script": attr.label(mandatory = True, doc = "Repository with introspect.py and what it uses."),
-        "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

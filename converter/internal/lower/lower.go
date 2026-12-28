@@ -5315,9 +5315,12 @@ func attributeConfigureFileConsumers(irt *ir.Target, lc targetLowerCtx, targetBu
 		hostingIncs := map[string]bool{}
 		needsPkgRoot := false
 		for _, cfgOut := range configureFiles {
+			hosted := false
+			// Compilers search all of these, so each one that contains the
+			// output counts, and not just the first that the map yields.
 			for inc := range targetBuildIncs {
 				if isPathPrefix(inc, cfgOut.RelOutput) {
-					addedHdrs = append(addedHdrs, cfgOut.RelOutput)
+					hosted = true
 					hostingIncs[inc] = true
 					// A configure_file output that lands in a SUBDIR under the
 					// ROOT build-dir include ("") is consumed via that subdir
@@ -5354,8 +5357,10 @@ func attributeConfigureFileConsumers(irt *ir.Target, lc targetLowerCtx, targetBu
 							hostingIncs[d] = true
 						}
 					}
-					break
 				}
+			}
+			if hosted {
+				addedHdrs = append(addedHdrs, cfgOut.RelOutput)
 			}
 		}
 		if len(addedHdrs) > 0 {

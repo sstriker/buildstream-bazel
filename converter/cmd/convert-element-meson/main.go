@@ -34,6 +34,7 @@ import (
 
 	"github.com/sstriker/buildstream-bazel/converter/emit/bazel"
 	"github.com/sstriker/buildstream-bazel/converter/internal/failure"
+	"github.com/sstriker/buildstream-bazel/internal/builddir"
 	"github.com/sstriker/buildstream-bazel/internal/convmode"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
@@ -176,7 +177,7 @@ func run(a args) error {
 	infoDir := a.infoDir
 	buildDir := ""
 	if infoDir == "" {
-		bd, err := os.MkdirTemp("", "convert-element-meson-build-*")
+		bd, err := builddir.Make("convert-element-meson-build", a.sourceRoot)
 		if err != nil {
 			return err
 		}

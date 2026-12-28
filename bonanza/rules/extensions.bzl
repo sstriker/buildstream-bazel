@@ -8,6 +8,7 @@ load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":introspected_element.bzl", "introspected_element", "introspected_name", "source_converter")
 load(":names.bzl", "repository_name")
+load(":narrowed_sources.bzl", "narrowed_name", "narrowed_sources")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
@@ -124,6 +125,13 @@ def _elements_impl(module_ctx):
         converter = source_converter(element)
         conversion = {}
         if converter:
+            narrowed_sources(
+                name = narrowed_name(repository_name(name)),
+                element = json.encode({key: element[key] for key in ["build-root", "sources"]}),
+                modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
+                script = base + "narrowing//:narrow.py",
+                **attributes
+            )
             introspected_element(
                 name = introspected_name(repository_name(name)),
                 converter = "{}converter_{}//:convert-element-{}".format(base, converter, converter),
@@ -132,11 +140,9 @@ def _elements_impl(module_ctx):
                     for _, names in element["layout"]
                     for dependency in names
                 },
-                element = json.encode(element),
-                modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
+                element = json.encode({key: value for key, value in element.items() if key != "sources"}),
                 repository = repository_name(name),
                 script = base + "introspection//:introspect.py",
-                **attributes
             )
             conversion["converter"] = converter
             element_sandbox(
