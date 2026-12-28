@@ -38,10 +38,13 @@ transition cleanly.
   - **First:** make edits incremental, as `docs/architecture.md` describes. The
     rules in `bonanza/` have conversions depend on builds of entire elements, so
     an edit of a `.c` file repeats these for everything that uses the element.
-    Port the narrowing of sources, have dependents configure with headers,
-    configuration and placeholders for libraries (`internal/synthprefix`), and
-    get what an element installs from its build system instead of a build. Test
-    by editing `libdrm` and building `libva`: that should compile one file.
+    Have dependents configure with headers, configuration and placeholders for
+    libraries (`internal/synthprefix`), and get what an element installs from
+    its build system instead of a build. Test by editing `libdrm` and building
+    `libva`: that should compile one file. Also needed, and best done together
+    as these repeat the builds of all elements: a way to edit the sources of one
+    element, a fixed host name, as `components/cmake` records it, and only
+    building the tracer again if its own sources change.
   - Convert elements from their sources where possible. All of them use
     recordings of their builds now, which are only meant for build systems that
     can't tell what they would do. Have the kind of an element determine which

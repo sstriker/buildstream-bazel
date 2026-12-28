@@ -121,8 +121,10 @@ promises.** That has an edit of a `.c` file only compile that file. Here it
 repeats the build of the entire element, as conversions use what that installs,
 and the builds and conversions of all elements that have it in their sandbox. An
 edit of one line in `libdrm` made building `libva` take 70 seconds instead of 10.
-These rules lack what the design has for this: conversions that don't depend on
-the contents of such files, and dependencies that consist of headers,
+Conversions themselves no longer depend on code: `narrow.py` drops it from
+sources, except for files that the build system compiles or reads by itself. For
+all 211 CMake and Meson elements this gives the same result as having all of it.
+What these rules still lack are dependencies that consist of headers,
 configuration and placeholders for libraries, which don't need to be built.
 
 ### Results
