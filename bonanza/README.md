@@ -94,7 +94,9 @@ which the kind of an element determines how it gets converted.
 Elements that use CMake, Meson, Cargo or Python get converted from their sources:
 
 1. The repository `narrowed_<element>` has the sources without their code, except for
-   files that the build system compiles or reads by itself. See `narrow.py`.
+   files that the build system compiles or reads by itself. See `narrow.py`. Should a
+   converter fail, it gets another try with all code, as `complete_<element>` has.
+   Some projects read their own code while they build, for example Cython.
 2. The repository `introspected_<element>` runs the commands of the element, in the
    sandbox that BuildStream would use, but with a converter in place of the build
    system. Nothing gets compiled. Except for Cargo, this also yields an *interface*:

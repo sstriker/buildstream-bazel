@@ -2,7 +2,8 @@
 
     introspect.py <converter> <options.json> <sources> <rootfs> <output> [<name>=<artifact>...]
 
-The sources are those that narrow.py stages. This runs the commands of the
+The sources are those that narrow.py stages. If they lack code that the project
+itself reads while it builds, this fails and needs to be given all of it. This runs the commands of the
 element in the sandbox that build_element.py describes, but with the converter
 in place of the build system. That thereby gets the same arguments, environment
 and dependencies. Nothing gets compiled.
@@ -532,9 +533,10 @@ class Introspection(build_element.Build):
         # Commands may have moved files.
         kinds = {os.path.basename(path): (path, kind) for path, kind in bundle["placeholders"].items()}
         placeholders, generated, moved = {}, {}, {}
+        has_code = os.path.exists(self.sources + "/has_code")
         for path in build_element.Artifact(self.output).files():
             full = "%s/files/%s" % (self.output, path)
-            if narrow.CODE.fullmatch(os.path.basename(path)) and not path.startswith("usr/lib/debug/"):
+            if not has_code and narrow.CODE.fullmatch(os.path.basename(path)) and not path.startswith("usr/lib/debug/"):
                 # Only a part of it is left.
                 os.truncate(full, 0)
                 placeholders[path] = "file"

@@ -4,7 +4,7 @@ load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "is_toolchain")
 load(":names.bzl", "repository_name")
-load(":narrowed_sources.bzl", "narrowed_name")
+load(":narrowed_sources.bzl", "complete_name", "narrowed_name")
 
 def source_converter(element):
     """Returns the name of the converter for an element's build system, or None.
@@ -58,7 +58,6 @@ def _introspected_element_impl(rctx):
     scripts = str(rctx.path(rctx.attr.script).dirname)
     here = str(rctx.path("."))
     prefix = rctx.name.removesuffix(introspected_name(rctx.attr.repository))
-    sources = Label("@@{}{}//:BUILD.bazel".format(prefix, narrowed_name(rctx.attr.repository)))
     rctx.file("options.json", json.encode({
         "element": element,
         "package_path": "external/{}{}".format(prefix, rctx.attr.repository),
@@ -80,16 +79,26 @@ def _introspected_element_impl(rctx):
     # Interfaces suffice for most elements. If one doesn't, this gets its
     # artifact, which builds it. Each attempt can find more of these.
     names = {name: None for _, names in element["layout"] for name in names}
-    for _ in range(len(interfaces) + 1):
+
+    # Some projects read their own code while they build. These get all of it.
+    has_code = False
+    for _ in range(len(interfaces) + 2):
+        sources = Label("@@{}{}//:BUILD.bazel".format(
+            prefix,
+            (complete_name if has_code else narrowed_name)(rctx.attr.repository),
+        ))
         _introspect(rctx, python, scripts, sources, rootfs, here, {
             name: interfaces.get(name) or artifact_path(rctx, Label(rctx.attr.dependencies[name]))
             for name in names
         })
         needed = rctx.path("introspection/needed.json")
-        if not needed.exists:
+        if needed.exists:
+            for name in json.decode(rctx.read(needed)):
+                interfaces.pop(name)
+        elif rctx.path("introspection/failure.json").exists and not has_code:
+            has_code = True
+        else:
             break
-        for name in json.decode(rctx.read(needed)):
-            interfaces.pop(name)
         rctx.delete("introspection")
     rctx.delete("options.json")
     rctx.file("BUILD.bazel", "")
@@ -120,8 +129,8 @@ introspected_element = repository_rule(
     implementation = _introspected_element_impl,
     doc = """What the converter for the build system of an element writes, in the directory introspection.
 
-The format is that of introspect.py. This only uses the narrowed_sources() of the element,
-and the interfaces of its dependencies, or artifacts of those for which these don't suffice.""",
+The format is that of introspect.py. This only uses the narrowed_sources() of the
+element, unless the converter fails with these, and the interfaces of its dependencies, or artifacts of those for which these don't suffice.""",
     attrs = {
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),

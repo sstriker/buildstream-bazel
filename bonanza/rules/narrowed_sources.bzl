@@ -6,11 +6,18 @@ def narrowed_name(repository):
     """Returns the name of the narrowed_sources(), given that of the bst_element()."""
     return "narrowed_" + repository.removeprefix("bst_")
 
+def complete_name(repository):
+    """Returns the name of the narrowed_sources() that do have all code."""
+    return "complete_" + repository.removeprefix("bst_")
+
 def _narrowed_sources_impl(rctx):
     rootfs = rctx.path(rctx.attr._enter)
     python = rootfs_python(rootfs)
     scripts = str(rctx.path(rctx.attr.script).dirname)
-    rctx.file("options.json", json.encode({"element": json.decode(rctx.attr.element)}))
+    rctx.file("options.json", json.encode({
+        "element": json.decode(rctx.attr.element),
+        "keep_code": rctx.attr.keep_code,
+    }))
     result = rctx.execute(
         python.command + [
             scripts + "/narrow.py",
@@ -38,6 +45,7 @@ narrowed_sources = repository_rule(
 An edit of code leaves this as it is, so doesn't repeat the conversion. See narrow.py.""",
     attrs = {
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "keep_code": attr.bool(doc = "Whether to leave all code in place, for projects that read it themselves."),
         "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "script": attr.label(mandatory = True, doc = "Repository with narrow.py and what it uses."),

@@ -39,15 +39,18 @@ transition cleanly.
     CMake, Meson and Python, dependents get configured with an interface of the element,
     that has placeholders for what needs to be built. What is left:
     - Compare the interfaces of all these elements to what they install. So far
-      only `libdrm`, `libva` and 89 Python elements have been built this way on a
+      only `libdrm`, `libva` and 88 Python elements have been built this way on a
       cluster. The other 35 need more elements to be built as a whole.
+    - Convert `cython` from source. It compiles itself with its own, uninstalled
+      sources and `--generate-shared`, which convert-element-pyproject refuses, so
+      its recording gets used.
     - Best done together, as these repeat the builds of all elements: use
       interfaces for those builds, a way to edit the sources of one element, a
       fixed host name, as `components/cmake` records it, and only building the
       tracer again if its own sources change.
   - Build what the converters for CMake (76 elements), Meson (137), Python (124)
     and Cargo yield for all elements. So far, all have been converted, but only
-    some have been built, including 89 of those that use Python.
+    some have been built, including 88 of those that use Python.
   - Finish `convert-element-cargo`, and have the converters for Meson and Python
     use it for the crates that such projects have. Rust is most of what is
     missing.

@@ -80,7 +80,7 @@ type Target struct {
 	Text string
 	Outs []string
 
-	// Extension has what a KindExtension needs on top of Srcs and Deps.
+	// Extension has what a KindExtension or KindLibrary needs on top of Srcs and Deps.
 	Extension *extensionFlags
 }
 
@@ -106,6 +106,8 @@ const (
 
 	// KindExtension is a shared library that Python loads.
 	KindExtension
+	// KindLibrary is a static library that extensions link to.
+	KindLibrary
 	// KindIncluded is a library of sources that others include.
 	KindIncluded
 	// KindGenrule runs a command, and KindFile has its content in the rule.

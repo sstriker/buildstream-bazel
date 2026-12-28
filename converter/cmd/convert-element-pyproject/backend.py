@@ -71,11 +71,11 @@ def included_files(sources, directories):
 
 class Recorder:
     def __init__(self):
-        self.extensions, self.cython = [], []
+        self.extensions, self.libraries, self.cython = [], [], []
 
     def patch_setuptools(self):
         try:
-            from setuptools.command import build_ext
+            from setuptools.command import build_clib, build_ext
         except ImportError:
             return
         recorder = self
@@ -101,6 +101,19 @@ class Recorder:
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
             with open(path, "wb"):
                 pass
+
+        def build_libraries(_, libraries):
+            for name, info in libraries:
+                recorder.libraries.append({
+                    "name": name,
+                    "sources": [relative(s) for s in info.get("sources") or ()],
+                    "depends": [],
+                    "include_dirs": [relative(d) for d in info.get("include_dirs") or ()],
+                    "defines": [list(m) if len(m) == 2 else [m[0], None] for m in info.get("macros") or ()],
+                    "compile_args": list(info.get("cflags") or ()),
+                })
+
+        build_clib.build_clib.build_libraries = build_libraries
 
         # Projects have commands of their own, which are based on this one. Only the
         # last class compiles: those of setuptools and Cython first generate code.
@@ -222,8 +235,9 @@ def main():
     entry_points = configparser.ConfigParser(delimiters=("=",), interpolation=None)
     entry_points.optionxform = str
     entry_points.read_string(metadata["entry_points.txt"])
-    generated = sorted({s for e in recorder.extensions for s in e["sources"]} - before.keys())
-    for extension in recorder.extensions:
+    compiled = recorder.extensions + recorder.libraries
+    generated = sorted({s for e in compiled for s in e["sources"]} - before.keys())
+    for extension in compiled:
         included = {f for f in included_files(extension["sources"], extension["include_dirs"]) | set(extension["depends"])
                     if os.path.isfile(f) and not os.path.isabs(f)}
         extension["headers"] = sorted(f for f in included if HEADER.fullmatch(f))
@@ -237,6 +251,7 @@ def main():
         "gui_scripts": dict(entry_points["gui_scripts"]) if "gui_scripts" in entry_points else {},
         "files": files,
         "extensions": recorder.extensions,
+        "libraries": recorder.libraries,
         "cython": recorder.cython,
         "python_include": sysconfig.get_path("include"),
         "generated": [s for s in generated if not os.path.isabs(s)],

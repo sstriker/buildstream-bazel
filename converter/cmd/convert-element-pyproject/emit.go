@@ -50,7 +50,7 @@ func Emit(targets []Target) []byte {
 		}
 		b.WriteString(")\n\n")
 	}
-	if anyKind(targets, KindIncluded) {
+	if anyKind(targets, KindIncluded) || anyKind(targets, KindLibrary) {
 		b.WriteString("load(\"@rules_cc//cc:defs.bzl\", \"cc_binary\", \"cc_library\")\n\n")
 	} else if anyKind(targets, KindExtension) {
 		b.WriteString("load(\"@rules_cc//cc:defs.bzl\", \"cc_binary\")\n\n")
@@ -71,6 +71,8 @@ func Emit(targets []Target) []byte {
 			emitPyTest(&b, t)
 		case KindExtension:
 			emitExtension(&b, t)
+		case KindLibrary:
+			emitLibrary(&b, t)
 		case KindIncluded:
 			emitIncluded(&b, t)
 		case KindGenrule:

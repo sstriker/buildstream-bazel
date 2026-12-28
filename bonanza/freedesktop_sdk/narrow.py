@@ -2,7 +2,8 @@
 
     narrow.py <options.json> <sources> <project> <rootfs> <output>
 
-The output has the directory tree, and links.json with links to outside of it.
+The output has the directory tree, and links.json with links to outside of it. If
+the options have keep_code, all code remains, and the file has_code exists.
 
 Converters ask the build system what it would run. That doesn't depend on the
 code in source files, so an edit of one needn't repeat a conversion: see "Edit
@@ -115,7 +116,7 @@ def ignore_changes(index):
         f.write(data)
 
 
-def narrow(root):
+def narrow(root, keep_code=False):
     keep = re.compile("|".join(sorted(used_while_configuring(root))) or "(?!)")
     if not uses_git(root):
         for directory, directories, _ in os.walk(root):
@@ -129,7 +130,7 @@ def narrow(root):
         directories[:] = [d for d in directories if d not in (".git", "cmake", "CMake", "cmake_modules")]
         for name in names:
             path = os.path.join(directory, name)
-            if CODE.fullmatch(name) and not keep.fullmatch(name) and os.path.isfile(path) and not os.path.islink(path):
+            if not keep_code and CODE.fullmatch(name) and not keep.fullmatch(name) and os.path.isfile(path) and not os.path.islink(path):
                 with open(path, "rb") as f:
                     text = f.read()
                 lines = GENERATED.findall(text) + INCLUDE.findall(text)
@@ -158,13 +159,16 @@ def remove_outside_links(root):
 def main():
     options, sources, project, rootfs, output = sys.argv[1:]
     with open(options, encoding="utf-8") as f:
-        element = json.load(f)["element"]
+        options = json.load(f)
+    element = options["element"]
     os.umask(0o022)
     os.makedirs(output)
     build = build_element.Build(element, *map(os.path.abspath, (sources, project, rootfs, output)), {})
     build.stage_sources(element["build-root"])
     root = build.stage.root + "/" + build.stage.directory(element["build-root"])
-    narrow(root)
+    narrow(root, options["keep_code"])
+    if options["keep_code"]:
+        build_element.write(output + "/has_code", "")
     build_element.write(output + "/links.json", json.dumps(remove_outside_links(root), indent=1, sort_keys=True))
     os.rename(root, output + "/tree")
 

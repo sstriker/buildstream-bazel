@@ -46,9 +46,10 @@ func TestLowerReport(t *testing.T) {
 			Sources: []string{"src/sample/_fast.c"}, Headers: []string{"src/sample/fast.h"}, IncludedSources: []string{"src/sample/part.c"},
 			IncludeDirs: []string{"/usr/include/python3.15"},
 			Defines:     [][]any{{"NAME", `"a b"`}, {"EMPTY", nil}, {"N", 1}},
-			Libraries:   []string{"m"},
+			Libraries:   []string{"m", "own"},
 			CompileArgs: []string{"-O3", "-flto"},
 		}},
+		Libraries: []extension{{Name: "own", Sources: []string{"src/own.c"}, IncludedSources: []string{"src/part.c"}, CompileArgs: []string{"-std=c11"}}},
 		Generated: []string{"src/sample/_fast.c"},
 		Cython: []cythonModule{{
 			Source: "src/sample/_fast.pyx", Output: "src/sample/_fast.c", LanguageLevel: "3str", Directives: map[string]any{"binding": true},
@@ -81,10 +82,13 @@ func TestLowerReport(t *testing.T) {
 		{"generated", got["generate_src_sample__version.py"].Outs, []string{"src/sample/_version.py"}},
 		{"Cython", got["cython_src_sample__fast.c"].Srcs, []string{"src/sample/__init__.py", "src/sample/_fast.pxd", "src/sample/_fast.pyx"}},
 		{"extension", got["src/sample/_fast.so"].Srcs, []string{"src/sample/_fast.c", "src/sample/fast.h"}},
-		{"extension's deps", got["src/sample/_fast.so"].Deps, []string{":included_by_sample._fast", "@rules_python//python/cc:current_py_cc_headers"}},
+		{"extension's deps", got["src/sample/_fast.so"].Deps, []string{":included_by_src_sample__fast.so", ":library_own", "@rules_python//python/cc:current_py_cc_headers"}},
 		{"defines", got["src/sample/_fast.so"].Extension.LocalDefines, []string{`NAME=\"a\ b\"`, "EMPTY", "N=1"}},
 		{"includes", got["src/sample/_fast.so"].Extension.Includes, []string{"src/sample"}},
 		{"copts", got["src/sample/_fast.so"].Extension.Copts, []string{"-O3"}},
+		{"library", got["library_own"].Srcs, []string{"src/own.c"}},
+		{"library's deps", got["library_own"].Deps, []string{":included_by_library_own"}},
+		{"library's copts", got["library_own"].Extension.Copts, []string{"-std=c11"}},
 		{"linkopts", got["src/sample/_fast.so"].Extension.Linkopts, []string{"-lm"}},
 	} {
 		if !slices.Equal(want.got, want.want) {

@@ -32,6 +32,7 @@ type backendReport struct {
 	GUIScripts map[string]string `json:"gui_scripts"`
 	Files      []installedFile   `json:"files"`
 	Extensions []extension       `json:"extensions"`
+	Libraries  []extension       `json:"libraries"`
 	Cython     []cythonModule    `json:"cython"`
 	Generated  []string          `json:"generated"`
 
@@ -49,6 +50,7 @@ type installedFile struct {
 	Binary bool    `json:"binary"`
 }
 
+// extension is an extension, or a static library that extensions link to.
 type extension struct {
 	Name            string   `json:"name"`
 	File            string   `json:"file"`
@@ -336,6 +338,13 @@ func (l *wheelLayout) lowerExtensions(imports *manifest.Resolver) ([]Target, err
 		return nil, err
 	}
 	result = append(result, generators...)
+	libraries := map[string]string{}
+	for _, e := range l.report.Libraries {
+		target := Target{Name: "library_" + ruleName(e.Name), Kind: KindLibrary}
+		result = append(result, l.compiled(e, &target, nil, imports)...)
+		result = append(result, target)
+		libraries[e.Name] = ":" + target.Name
+	}
 	for _, e := range l.report.Extensions {
 		if len(e.Objects) > 0 {
 			return nil, newFailure(unsupportedPyprojectCExtension, "extension %s has objects that the backend creates: %s", e.Name, strings.Join(e.Objects, " "))
@@ -345,20 +354,28 @@ func (l *wheelLayout) lowerExtensions(imports *manifest.Resolver) ([]Target, err
 		target := Target{
 			Name:       output,
 			Kind:       KindExtension,
-			Srcs:       sliceutil.SortedUnique(slices.Concat(e.Sources, e.Headers)),
 			Visibility: []string{"//visibility:public"},
 		}
-		if len(e.IncludedSources) > 0 {
-			included := Target{Name: "included_by_" + ruleName(e.Name), Kind: KindIncluded, Srcs: e.IncludedSources}
-			target.Deps = append(target.Deps, ":"+included.Name)
-			result = append(result, included)
-		}
-		target.Extension = lowerFlags(e, l.report.PythonInclude, &target.Deps, imports)
-		target.Extension.Includes = unique(append(target.Extension.Includes, l.besideGenerated(e)...))
+		result = append(result, l.compiled(e, &target, libraries, imports)...)
 		result = append(result, target)
 		l.add(installed, output)
 	}
 	return result, nil
+}
+
+// compiled sets what a target gets compiled from and how, given the labels of
+// the project's own libraries. It returns any other rules that this needs.
+func (l *wheelLayout) compiled(e extension, target *Target, libraries map[string]string, imports *manifest.Resolver) []Target {
+	var result []Target
+	target.Srcs = sliceutil.SortedUnique(slices.Concat(e.Sources, e.Headers))
+	if len(e.IncludedSources) > 0 {
+		included := Target{Name: "included_by_" + ruleName(target.Name), Kind: KindIncluded, Srcs: e.IncludedSources}
+		target.Deps = append(target.Deps, ":"+included.Name)
+		result = append(result, included)
+	}
+	target.Extension = lowerFlags(e, l.report.PythonInclude, &target.Deps, libraries, imports)
+	target.Extension.Includes = unique(append(target.Extension.Includes, l.besideGenerated(e)...))
+	return result
 }
 
 // besideGenerated returns the directories to search for headers that sources
@@ -381,7 +398,7 @@ func (l *wheelLayout) besideGenerated(e extension) []string {
 	return result
 }
 
-func lowerFlags(e extension, pythonInclude string, deps *[]string, imports *manifest.Resolver) *extensionFlags {
+func lowerFlags(e extension, pythonInclude string, deps *[]string, libraries map[string]string, imports *manifest.Resolver) *extensionFlags {
 	flags := &extensionFlags{}
 	include := func(dir string) {
 		if !filepath.IsAbs(dir) {
@@ -413,7 +430,9 @@ func lowerFlags(e extension, pythonInclude string, deps *[]string, imports *mani
 		}
 	}
 	library := func(name string) {
-		if export := imports.LookupLinkLibrary(name); export != nil {
+		if label := libraries[name]; label != "" {
+			*deps = append(*deps, label)
+		} else if export := imports.LookupLinkLibrary(name); export != nil {
 			*deps = append(*deps, export.BazelLabel)
 		} else {
 			flags.Linkopts = append(flags.Linkopts, "-l"+name)
@@ -565,6 +584,18 @@ func emitExtension(b *bytes.Buffer, t Target) {
 	writeList(b, "local_defines", t.Extension.LocalDefines)
 	writeList(b, "deps", t.Deps)
 	writeList(b, "visibility", t.Visibility)
+	b.WriteString(")\n")
+}
+
+func emitLibrary(b *bytes.Buffer, t Target) {
+	fmt.Fprintf(b, "cc_library(\n    name = %q,\n", t.Name)
+	writeList(b, "srcs", t.Srcs)
+	writeList(b, "copts", t.Extension.Copts)
+	writeList(b, "includes", t.Extension.Includes)
+	b.WriteString("    linkstatic = True,\n")
+	writeList(b, "local_defines", t.Extension.LocalDefines)
+	b.WriteString("    visibility = [\"//visibility:private\"],\n")
+	writeList(b, "deps", t.Deps)
 	b.WriteString(")\n")
 }
 
