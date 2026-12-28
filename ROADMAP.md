@@ -49,6 +49,11 @@ transition cleanly.
     - Once Bonanza reports `SOURCE_DATE_EPOCH` as the time of input files, have
       `SOURCE_TIME` in `build_element.py` be the same. Actions that compile or
       link don't have that variable yet, as Bonanza lacks `--action_env`.
+    - An edit in an element still repeats the whole build of those that link its
+      libraries, unless they convert from source. `components/python3` matters
+      most, as many sandboxes have it: an edit in `components/expat` takes four
+      minutes because of it. Linking to a stub with just the symbols of a library
+      would prevent that for elements that don't load it. Python's build does.
     - Elements that get built as a whole start again if they turn out to use
       something that only had an interface. Pass the artifacts of what they
       declare as build dependencies right away, if that turns out to be slow.
