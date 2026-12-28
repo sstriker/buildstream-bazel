@@ -1,7 +1,7 @@
 """Asks the build system of an element what it would build."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "is_toolchain")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "narrowed_name")
@@ -33,6 +33,16 @@ def interface_name(repository):
 def has_interface(element):
     """Whether the converter of an element can tell what it installs."""
     return source_converter(element) in ["cmake", "meson", "pyproject"]
+
+def interface_paths(rctx, prefix, names):
+    """Returns the paths of the interfaces of elements, by name, for those that have one."""
+    result = {}
+    for name in names:
+        repository = Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository_name(name))))
+        interface = rctx.path(repository).dirname.get_child("interface")
+        if interface.exists:
+            result[name] = str(interface.realpath)
+    return result
 
 def _element_interface_impl(rctx):
     prefix = rctx.name.removesuffix(interface_name(rctx.attr.repository))
@@ -69,12 +79,7 @@ def _introspected_element_impl(rctx):
     }))
 
     # Elements that use this one, or are used by it, have the same prefix.
-    interfaces = {}
-    for name in rctx.attr.interfaces:
-        repository = Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository_name(name))))
-        interface = rctx.path(repository).dirname.get_child("interface")
-        if interface.exists:
-            interfaces[name] = str(interface.realpath)
+    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
 
     # Interfaces suffice for most elements. If one doesn't, this gets its
     # artifact, which builds it. Each attempt can find more of these.
@@ -87,7 +92,7 @@ def _introspected_element_impl(rctx):
             prefix,
             (complete_name if has_code else narrowed_name)(rctx.attr.repository),
         ))
-        _introspect(rctx, python, scripts, sources, rootfs, here, {
+        _introspect(rctx, python, scripts, sources, rootfs, here, action_environment(element), {
             name: interfaces.get(name) or artifact_path(rctx, Label(rctx.attr.dependencies[name]))
             for name in names
         })
@@ -103,7 +108,7 @@ def _introspected_element_impl(rctx):
     rctx.delete("options.json")
     rctx.file("BUILD.bazel", "")
 
-def _introspect(rctx, python, scripts, sources, rootfs, here, artifacts):
+def _introspect(rctx, python, scripts, sources, rootfs, here, environment, artifacts):
     result = rctx.execute(
         python.command + [
             scripts + "/introspect.py",
@@ -116,7 +121,7 @@ def _introspect(rctx, python, scripts, sources, rootfs, here, artifacts):
             "{}={}".format(name, path)
             for name, path in artifacts.items()
         ],
-        environment = python.environment | {
+        environment = python.environment | environment | {
             "PYTHONPATH": scripts,
         },
         timeout = 3600,
@@ -130,7 +135,8 @@ introspected_element = repository_rule(
     doc = """What the converter for the build system of an element writes, in the directory introspection.
 
 The format is that of introspect.py. This only uses the narrowed_sources() of the
-element, unless the converter fails with these, and the interfaces of its dependencies, or artifacts of those for which these don't suffice.""",
+element, unless the converter fails with these, and the interfaces of its
+dependencies, or artifacts of those for which these don't suffice.""",
     attrs = {
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),

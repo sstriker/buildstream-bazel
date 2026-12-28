@@ -112,13 +112,19 @@ Elements that use CMake, Meson, Cargo or Python get converted from their sources
 The others, which mostly use Make, can't tell what they would do. Neither can
 elements that a converter refuses, which `conversion/report.json` states:
 
-1. The repository `built_<element>` of `freedesktop_sdk` builds the element with its
-   own commands. `build-tracer` records what gets executed and read, and
-   `record.py` stores that together with the files that got generated. The
-   elements in the sandbox are provided by the repositories `artifact_<element>`,
-   which only refer to the files that these install. Recordings can differ if an
-   element gets built again, even if what it installs is identical. That doesn't
-   affect others this way.
+1. The repository `built_<element>` builds the element with its own commands.
+   `build-tracer` records what gets executed and read, and `record.py` stores that
+   together with the files that got generated. The elements in the sandbox are
+   provided by the repositories `artifact_<element>`, which only refer to the files
+   that these install. Recordings can differ if an element gets built again, even if
+   what it installs is identical. That doesn't affect others this way.
+
+   Of elements that have an interface, the sandbox has that at first. If a command
+   reads any of the files that are empty in it, the build starts again after that
+   command, with the actual artifacts of these elements. That way, only what an
+   element uses gets built, and an edit in anything else doesn't repeat its build.
+   See `partial_build.py`. `@freedesktop_sdk` still builds elements with all of the
+   actual artifacts, so has other repositories for elements that this applies to.
 2. The repository `bst_<element>` reads that recording. It tells which files of
    which other elements were used, so only the repositories of those get
    requested. As it is not the one that builds the element, changes to the

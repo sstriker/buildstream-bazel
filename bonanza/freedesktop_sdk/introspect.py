@@ -3,10 +3,10 @@
     introspect.py <converter> <options.json> <sources> <rootfs> <output> [<name>=<artifact>...]
 
 The sources are those that narrow.py stages. If they lack code that the project
-itself reads while it builds, this fails and needs to be given all of it. This runs the commands of the
-element in the sandbox that build_element.py describes, but with the converter
-in place of the build system. That thereby gets the same arguments, environment
-and dependencies. Nothing gets compiled.
+itself reads while it builds, this fails and needs to be given all of it. This
+runs the commands of the element in the sandbox that build_element.py describes,
+but with the converter in place of the build system. That thereby gets the same
+arguments, environment and dependencies. Nothing gets compiled.
 
 The output is a directory that contains:
 
@@ -51,10 +51,12 @@ import struct
 import sys
 
 import build_element
+import interfaces
 import narrow
+from interfaces import HEADER, LIBRARY, Interface
 
 # Inside of the sandbox.
-DIRECTORY = "/tmp/introspection"
+DIRECTORY = interfaces.Build.DIRECTORY
 
 # What build systems get replaced by. They still have to do anything else.
 CARGO = """\
@@ -155,14 +157,6 @@ printf '%s\\n' "$@" >> {0}/failed_links
 exit $status
 """
 
-# In place of programs that need to be built.
-PROGRAM = """\
-#!/bin/sh
-echo {1} >> {0}/used_programs
-echo "{1} is a placeholder" >&2
-exit 127
-"""
-
 PYPROJECT = """\
 #!/bin/sh
 for argument; do
@@ -207,8 +201,6 @@ WRAPPERS = {
     "convert-element-pyproject": ("python", PYPROJECT),
 }
 
-LIBRARY = re.compile(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)")
-HEADER = "placeholder of "
 WORD = re.compile(r"[\w.+-]+")
 SCRIPT = re.compile(r".*\.(py|sh|pl|in)|[^.]+")
 # These need the libraries of any dependency.
@@ -217,17 +209,6 @@ LIBRARY_DIRECTORIES = ("/usr/lib/x86_64-linux-gnu", "/usr/lib")
 DISTRIBUTION = re.compile(r"usr/lib/python[^/]+/site-packages/([^/]+)-[^-/]+\.(?:dist|egg)-info(?:/METADATA|/PKG-INFO)?")
 INCLUDE = re.compile(rb"^[ \t]*#[ \t]*(?:include|include_next|import)[ \t]*[<\"]([^>\"\n]+)[>\"]", re.M)
 CODE = re.compile(r".*\.([chS]|cc|cpp|cxx|c\+\+|C|H|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|in|cmake|m|mm)")
-
-
-class Interface(build_element.Artifact):
-    """What an element installs, with placeholders for what needs to be built."""
-
-    def __init__(self, path):
-        super().__init__(path)
-        with open(path + "/placeholders.json", encoding="utf-8") as f:
-            self.placeholders = json.load(f)
-        with open(path + "/uses.json", encoding="utf-8") as f:
-            self.uses = json.load(f)
 
 
 def loaded_libraries(path):
@@ -360,7 +341,7 @@ def include_directories(contents):
                 yield directory
 
 
-class Introspection(build_element.Build):
+class Introspection(interfaces.Build):
     def __init__(self, converter, options, *arguments):
         super().__init__(options["element"], *arguments)
         self.converter = converter
@@ -368,10 +349,8 @@ class Introspection(build_element.Build):
         self.dependencies = None
 
     def run(self, command, environment, directory, wrapper=()):
-        # The dynamic loader logs which libraries it looks for.
-        environment = environment | {"LD_DEBUG": "files", "LD_DEBUG_OUTPUT": DIRECTORY + "/loaded"}
         try:
-            super().run(command, environment, directory, wrapper)
+            super().run(command, environment | self.LOG_LIBRARIES, directory, wrapper)
         except SystemExit:
             if not self.finished():
                 raise
@@ -390,11 +369,11 @@ class Introspection(build_element.Build):
                     os.utime(full, (build_element.SOURCE_TIME, build_element.SOURCE_TIME))
 
     def finished(self):
-        return os.path.exists(self.tmp + "/introspection/status")
+        return os.path.exists(self.directory + "/status")
 
     def execute(self):
-        directory = self.tmp + "/introspection"
-        os.makedirs(directory + "/bin")
+        directory = self.directory
+        os.mkdir(directory + "/bin")
         os.mkdir(directory + "/ld")
         try:
             self.convert(directory)
@@ -420,11 +399,11 @@ class Introspection(build_element.Build):
         self.stage.directory(spec["directory"])
         shutil.copy(self.converter, directory)
         tool, script = WRAPPERS[os.path.basename(self.converter)]
-        self.wrap(directory + "/bin/" + tool, script.format(
+        interfaces.write_program(directory + "/bin/" + tool, script.format(
             DIRECTORY, "/usr/bin/" + tool, shlex.quote(spec["build-root"]), shlex.quote(self.options["package_path"])))
         for linker in ("ld", "ld.bfd", "ld.gold", "ld.lld"):
             if os.path.exists(self.stage.locate("/usr/bin/" + linker)):
-                self.wrap("%s/ld/%s" % (directory, linker), LINKER.format(DIRECTORY, linker))
+                interfaces.write_program("%s/ld/%s" % (directory, linker), LINKER.format(DIRECTORY, linker))
         self.dependencies = Dependencies(self, self.options["repositories"])
         build_element.write(directory + "/imports.json", json.dumps(self.dependencies.manifest()))
         self.environment = dict(spec["public"]["environment"])
@@ -438,48 +417,9 @@ class Introspection(build_element.Build):
             build_element.write(directory + "/failure.json", json.dumps(
                 {"tier": 1, "code": "build-system-not-used", "message": "No command runs %s" % tool}))
 
-    @staticmethod
-    def wrap(path, script):
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(script)
-        os.chmod(path, 0o755)
-
-    def placeholders(self):
-        """Yields the names of elements, with paths and kinds of their placeholders."""
-        for location, names in self.spec["layout"]:
-            for name in names:
-                artifact = self.artifacts[name]
-                if isinstance(artifact, Interface):
-                    for path, kind in artifact.placeholders.items():
-                        yield name, location.rstrip("/") + "/" + path, kind
-
-    def stage_placeholders(self):
-        """Has placeholders tell that they get used, for those that can."""
-        for name, path, kind in self.placeholders():
-            full = self.stage.locate(path)
-            # Another element may have replaced it.
-            if not os.path.isfile(full) or os.path.getsize(full):
-                continue
-            if kind == "program" or kind == "link" and "/bin/" in path:
-                os.unlink(full)
-                self.wrap(full, PROGRAM.format(DIRECTORY, shlex.quote(name)))
-            elif re.search(r"\.(h|hh|hpp|hxx)$", path) or narrow.CODE.fullmatch(path):
-                os.unlink(full)
-                build_element.write(full, "#error %s%s\n" % (HEADER, name))
-
     def report_needed(self, directory):
         """Writes which elements need to be built, as placeholders don't suffice."""
-        elements = set()
-        libraries = collections.defaultdict(set)
-        for name, path, kind in self.placeholders():
-            if kind in ("library", "link"):
-                libraries[os.path.basename(path)].add(name)
-        for name, path in ((n, p) for _, names in self.spec["layout"] for n in names for p in self.artifacts[n].links):
-            if isinstance(self.artifacts[name], Interface) and LIBRARY.fullmatch(path):
-                libraries[os.path.basename(path)].add(name)
-        if os.path.exists(directory + "/used_programs"):
-            with open(directory + "/used_programs", encoding="utf-8") as f:
-                elements.update(f.read().split("\n"))
+        elements, libraries = self.used(), self.libraries()
         if os.path.exists(directory + "/failed_links"):
             with open(directory + "/failed_links", encoding="utf-8", errors="replace") as f:
                 for argument in f.read().split("\n"):
@@ -489,23 +429,18 @@ class Introspection(build_element.Build):
                         elements |= libraries["lib%s.so" % argument[2:]] | libraries["lib%s.a" % argument[2:]]
                     else:
                         elements |= libraries[os.path.basename(argument)]
-        for path in glob.glob(directory + "/loaded.*"):
-            with open(path, encoding="utf-8", errors="replace") as f:
-                for library in set(re.findall(r"file=(\S+) \[", f.read())):
-                    elements |= libraries[os.path.basename(library)]
         for name in ("configure-log", "log"):
             if os.path.exists("%s/%s" % (directory, name)):
                 with open("%s/%s" % (directory, name), encoding="utf-8", errors="replace") as f:
                     elements.update(re.findall(r"#error %s(\S+)" % HEADER, f.read()))
-        elements.discard("")
         if elements:
-            build_element.write(self.output + "/needed.json", json.dumps(sorted(elements)))
+            self.write_needed(elements)
         return bool(elements)
 
     def install(self, directory):
         """Runs the other commands, which install the bundle and may alter it."""
         spec = self.spec
-        self.wrap(directory + "/bin/ninja", NINJA.format(DIRECTORY, "/usr/bin/ninja"))
+        interfaces.write_program(directory + "/bin/ninja", NINJA.format(DIRECTORY, "/usr/bin/ninja"))
         try:
             for command in self.commands:
                 build_element.Build.run(self, command, self.environment, spec["directory"])
@@ -693,11 +628,6 @@ class Introspection(build_element.Build):
         return sorted(interfaces - needed)
 
 
-def load(path):
-    interface = os.path.exists(path + "/placeholders.json")
-    return (Interface if interface else build_element.Artifact)(path)
-
-
 def main():
     converter, options, sources, rootfs, output, *artifacts = sys.argv[1:]
     with open(options, encoding="utf-8") as f:
@@ -707,7 +637,7 @@ def main():
     with build_element.limited_output():
         introspection = Introspection(
             converter, options, *map(os.path.abspath, (sources, "none", rootfs, output)),
-            {name: load(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)})
+            interfaces.load_all(artifacts))
         introspection.execute()
         shutil.rmtree(introspection.tmp, ignore_errors=True)
 

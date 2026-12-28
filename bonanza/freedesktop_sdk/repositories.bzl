@@ -139,6 +139,13 @@ copied, as Bonanza only loads the directory that the symlink refers to.""",
     attrs = {"element_name": attr.string(mandatory = True, doc = "The name of the element, such as components/libpng.bst.")},
 )
 
+def action_environment(element):
+    """Returns the variables of an element that also matter to the worker that runs its sandbox.
+
+    The others only get set inside of the sandbox."""
+    epoch = element["public"]["environment"].get("SOURCE_DATE_EPOCH")
+    return {"SOURCE_DATE_EPOCH": epoch} if epoch else {}
+
 def artifact_path(rctx, build_file):
     """Returns the path of an artifact, given the BUILD file of its artifact()."""
 
@@ -182,7 +189,7 @@ def _built_element_impl(rctx):
             for _, names in element["layout"]
             for name in names
         ],
-        environment = python.environment | {
+        environment = python.environment | action_environment(element) | {
             "PYTHONPATH": ":".join([directory("driver_" + module) for module in modules]),
         },
         # LLVM takes more than an hour.

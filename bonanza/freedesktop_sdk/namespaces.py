@@ -8,6 +8,7 @@ traces all system calls that involve paths, which makes builds a lot slower.
 import ctypes
 import functools
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -57,10 +58,12 @@ def ignore_chown(libc):
 def enter(libc, root, binds, directory):
     """Makes a directory the root of this process, which becomes the root user."""
     uid, gid = os.geteuid(), os.getegid()
-    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
+    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS | os.CLONE_NEWUTS)
     for name, content in (("setgroups", "deny"), ("uid_map", "0 %d 1" % uid), ("gid_map", "0 %d 1" % gid)):
         with open("/proc/self/" + name, "w") as f:
             f.write(content)
+    # Some elements, such as CMake, store the name in what they install.
+    socket.sethostname("localhost")
     mount(libc, "none", "/", MS_REC | MS_PRIVATE)
     for source, target in binds.items():
         mount(libc, source, root + target, MS_BIND | MS_REC)

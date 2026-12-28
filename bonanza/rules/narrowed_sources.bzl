@@ -1,6 +1,7 @@
 """The sources of an element, without the code that conversions don't depend on."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment")
 
 def narrowed_name(repository):
     """Returns the name of the narrowed_sources(), given that of the bst_element()."""
@@ -14,8 +15,9 @@ def _narrowed_sources_impl(rctx):
     rootfs = rctx.path(rctx.attr._enter)
     python = rootfs_python(rootfs)
     scripts = str(rctx.path(rctx.attr.script).dirname)
+    element = json.decode(rctx.attr.element)
     rctx.file("options.json", json.encode({
-        "element": json.decode(rctx.attr.element),
+        "element": element,
         "keep_code": rctx.attr.keep_code,
     }))
     result = rctx.execute(
@@ -27,7 +29,7 @@ def _narrowed_sources_impl(rctx):
             str(rootfs.dirname),
             str(rctx.path(".")) + "/narrowed",
         ],
-        environment = python.environment | {
+        environment = python.environment | action_environment(element) | {
             "PYTHONPATH": ":".join([scripts] + [str(rctx.path(m).dirname) for m in rctx.attr.modules]),
         },
         timeout = 3600,

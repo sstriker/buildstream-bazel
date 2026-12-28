@@ -32,9 +32,9 @@ def _converter_tools_impl(rctx):
     here = str(rctx.path("."))
     for name, package in _TOOLS.items():
         result = rctx.execute(
-            # -trimpath and -buildvcs=false: equal sources should yield equal
-            # binaries, so that projects are only converted again if needed.
-            [here + "/go/bin/go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", here + "/bin/" + name, package],
+            # -trimpath, -buildvcs=false and no build ID: equal code should yield
+            # equal binaries, so that projects are only converted again if needed.
+            [here + "/go/bin/go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", here + "/bin/" + name, package],
             environment = {
                 "CGO_ENABLED": "0",
                 "GOCACHE": here + "/gocache",

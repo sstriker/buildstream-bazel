@@ -44,10 +44,14 @@ transition cleanly.
     - Convert `cython` from source. It compiles itself with its own, uninstalled
       sources and `--generate-shared`, which convert-element-pyproject refuses, so
       its recording gets used.
-    - Best done together, as these repeat the builds of all elements: use
-      interfaces for those builds, a way to edit the sources of one element, a
-      fixed host name, as `components/cmake` records it, and only building the
-      tracer again if its own sources change.
+    - A way to edit the sources of one element. So far, that takes a change to
+      the rules.
+    - Once Bonanza reports `SOURCE_DATE_EPOCH` as the time of input files, have
+      `SOURCE_TIME` in `build_element.py` be the same. Actions that compile or
+      link don't have that variable yet, as Bonanza lacks `--action_env`.
+    - Elements that get built as a whole start again if they turn out to use
+      something that only had an interface. Pass the artifacts of what they
+      declare as build dependencies right away, if that turns out to be slow.
   - Build what the converters for CMake (76 elements), Meson (137), Python (124)
     and Cargo yield for all elements. So far, all have been converted, but only
     some have been built, including 88 of those that use Python.

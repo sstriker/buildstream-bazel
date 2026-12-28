@@ -1,6 +1,6 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "rust_layout", "stage_of")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
@@ -9,6 +9,7 @@ load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":introspected_element.bzl", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "narrowed_name", "narrowed_sources")
+load(":partially_built_element.bzl", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
@@ -108,14 +109,47 @@ _elements_hub = repository_rule(
     attrs = {"repositories": attr.string_dict()},
 )
 
+def _partially_built(elements):
+    """Returns the names of elements that have any in their sandbox with an interface, or that use such an element."""
+    result = {}
+    layouts = {name: [d for _, names in element["layout"] for d in names] for name, element in elements.items()}
+    for _ in elements:
+        found = {
+            name: None
+            for name, dependencies in layouts.items()
+            if name not in result and [d for d in dependencies if d in result or has_interface(elements[d])]
+        }
+        if not found:
+            break
+        result |= found
+    return result
+
 def _elements_impl(module_ctx):
-    # Repos of other extensions are not visible under their own names, so form
+    # Repos of extensions are not visible under their own names, so form
     # canonical labels.
+    own = str(Label("@sdk_toolchain_sdk//:BUILD.bazel")).removesuffix("sdk_toolchain_sdk//:BUILD.bazel")
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
     scripts_repo(name = SCRIPTS)
+    partially_built = _partially_built(elements)
+    prefixes = {name: own if name in partially_built else base for name in elements}
+    artifacts = {name: "{}{}//:BUILD.bazel".format(prefix, artifact_name(name)) for name, prefix in prefixes.items()}
     for name, element in elements.items():
+        dependencies = {d: artifacts[d] for _, names in element["layout"] for d in names}
+        interfaces = [d for d in dependencies if has_interface(elements[d])]
+        artifact_label = "@freedesktop_sdk" + target_name(name)
+        if name in partially_built:
+            partially_built_element(
+                name = built_name(name),
+                base = base,
+                dependencies = dependencies,
+                element = json.encode(element),
+                element_name = name,
+                interfaces = interfaces if element["type"] == "build" else [],
+            )
+            artifact(name = artifact_name(name), element_name = name)
+            artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
         attributes = {}
         if element["type"] == "build":
             if has_downloads(element):
@@ -137,18 +171,9 @@ def _elements_impl(module_ctx):
             introspected_element(
                 name = introspected_name(repository_name(name)),
                 converter = "{}converter_{}//:convert-element-{}".format(base, converter, converter),
-                dependencies = {
-                    dependency: "{}{}//:BUILD.bazel".format(base, artifact_name(dependency))
-                    for _, names in element["layout"]
-                    for dependency in names
-                },
+                dependencies = dependencies,
                 element = json.encode({key: value for key, value in element.items() if key != "sources"}),
-                interfaces = [
-                    dependency
-                    for _, names in element["layout"]
-                    for dependency in names
-                    if dependency in elements and has_interface(elements[dependency])
-                ],
+                interfaces = interfaces,
                 repository = repository_name(name),
                 script = base + "introspection//:introspect.py",
             )
@@ -160,11 +185,7 @@ def _elements_impl(module_ctx):
             conversion["converter"] = converter
             element_sandbox(
                 name = sandbox_name(name),
-                dependencies = {
-                    dependency: "{}{}//:BUILD.bazel".format(base, artifact_name(dependency))
-                    for _, names in element["layout"]
-                    for dependency in names
-                },
+                dependencies = dependencies,
                 element_name = name,
                 environment = json.encode(element["public"]["environment"]),
                 layout = json.encode(element["layout"]),
@@ -172,8 +193,8 @@ def _elements_impl(module_ctx):
             )
         bst_element(
             name = repository_name(name),
-            artifact_label = "@freedesktop_sdk" + target_name(name),
-            built = "{}{}//:BUILD.bazel".format(base, built_name(name)),
+            artifact_label = artifact_label,
+            built = "{}{}//:BUILD.bazel".format(prefixes[name], built_name(name)),
             element = json.encode(element),
             element_name = name,
             **(attributes | conversion)
@@ -194,7 +215,7 @@ def _elements_impl(module_ctx):
         sdk_toolchain(
             name = "sdk_toolchain_" + stage,
             elements = {
-                name: "{}{}//:BUILD.bazel".format(base, artifact_name(name))
+                name: artifacts[name]
                 for _, names in layout
                 for name in names
             },
@@ -208,7 +229,7 @@ def _elements_impl(module_ctx):
     sdk_rust_toolchain(
         name = "sdk_rust_toolchain",
         elements = {
-            name: "{}{}//:BUILD.bazel".format(base, artifact_name(name))
+            name: artifacts[name]
             for _, names in layout
             for name in names
         },

@@ -18,7 +18,10 @@ def _freedesktop_sdk_impl(mctx):
     selected_files(name = "rust_toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:rust_toolchain.py"])
 
     # What converts elements in bonanza_rules without building them.
-    selected_files(name = "introspection", files = ["//:build_element.py", "//:introspect.py", "//:namespaces.py", "//:narrow.py"])
+    selected_files(name = "introspection", files = ["//:build_element.py", "//:interfaces.py", "//:introspect.py", "//:namespaces.py", "//:narrow.py"])
+
+    # What builds elements in bonanza_rules without all that is in their sandbox.
+    selected_files(name = "partial_driver", files = ["//:build_element.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
     selected_files(name = "narrowing", files = ["//:build_element.py", "//:namespaces.py", "//:narrow.py"])
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
     selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])
