@@ -43,24 +43,6 @@ func TestSoleProtoBaseInCmd(t *testing.T) {
 	}
 }
 
-func TestIsSharedOnlyLinkFlag(t *testing.T) {
-	shared := []string{
-		"-Wl,--version-script,foo.map", "-Wl,--version-script=foo.map",
-		"-Wl,-soname,libfoo.so.1", "-Wl,--soname=libfoo",
-		"-Wl,--retain-symbols-file=syms.txt", "-shared",
-	}
-	for _, tok := range shared {
-		if !isSharedOnlyLinkFlag(tok) {
-			t.Errorf("isSharedOnlyLinkFlag(%q) = false, want true", tok)
-		}
-	}
-	for _, tok := range []string{"-lfoo", "-Wl,-z,defs", "-L/usr/lib", "--version-script"} {
-		if isSharedOnlyLinkFlag(tok) {
-			t.Errorf("isSharedOnlyLinkFlag(%q) = true, want false", tok)
-		}
-	}
-}
-
 func TestSoversionFromTags(t *testing.T) {
 	if got := soversionFromTags([]string{"x", "cmake-codegen-soversion=3", "y"}, "1"); got != "3" {
 		t.Errorf("present tag: got %q, want 3", got)

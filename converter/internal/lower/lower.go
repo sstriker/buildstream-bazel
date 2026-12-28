@@ -27,6 +27,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/converter/internal/ctest"
 	"github.com/sstriker/buildstream-bazel/converter/internal/failure"
 	"github.com/sstriker/buildstream-bazel/converter/internal/fileapi"
+	"github.com/sstriker/buildstream-bazel/converter/internal/linkflags"
 	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
 	"github.com/sstriker/buildstream-bazel/converter/internal/rejection"
 	"github.com/sstriker/buildstream-bazel/converter/internal/todos"
@@ -3509,7 +3510,7 @@ func appendLinkFlagTokens(irt *ir.Target, t *fileapi.Target, fragment, cmakeSrc,
 		// Shared-only link flags (version script / soname /
 		// retain-symbols) apply to a .so link.
 		if (t.Type == "SHARED_LIBRARY" || t.Type == "MODULE_LIBRARY") &&
-			isSharedOnlyLinkFlag(rewritten) {
+			linkflags.IsSharedOnly(rewritten) {
 			// Under faithful-SHARED emit this target renders a real
 			// cc_shared_library wrapper (SharedLibName set), which DOES
 			// produce the .so these flags apply to — route them onto the

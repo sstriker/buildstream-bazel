@@ -40,6 +40,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/failure"
+	"github.com/sstriker/buildstream-bazel/converter/internal/linkflags"
 	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
 	"github.com/sstriker/buildstream-bazel/internal/cclang"
@@ -973,7 +974,7 @@ func fillSourcesAndFlags(out *ir.Target, t Target, byArchive map[string]string, 
 			if isArchiverLinker(src.Linker) {
 				continue
 			}
-			fillLinkInfo(out, src, byArchive, opts)
+			fillLinkInfo(out, t, src, byArchive, opts)
 			continue
 		}
 		if !src.IsCompile() {
@@ -1085,11 +1086,12 @@ func isToolchainHandledFlag(p string) bool {
 // fillLinkInfo handles a non-archiver linker entry's parameters.
 // Bare `lib<name>.a` / `lib<name>.so` references — meson's encoding
 // of `link_with: <foo>` — resolve into Deps via the byArchive map.
-// Toolchain-injected flags are dropped; everything else passes
-// through to LinkOpts.
-func fillLinkInfo(out *ir.Target, src TargetSource, byArchive map[string]string, opts LowerOptions) {
+// Toolchain-injected flags are dropped, and so are those for a
+// shared library itself, as it becomes a cc_library; everything
+// else passes through to LinkOpts.
+func fillLinkInfo(out *ir.Target, t Target, src TargetSource, byArchive map[string]string, opts LowerOptions) {
 	for _, p := range src.Parameters {
-		if isMesonInjectedLinkFlag(p) {
+		if isMesonInjectedLinkFlag(p) || t.Type != "executable" && linkflags.IsSharedOnly(p) {
 			continue
 		}
 		base := filepath.Base(p)
@@ -1103,8 +1105,24 @@ func fillLinkInfo(out *ir.Target, src TargetSource, byArchive map[string]string,
 			out.Deps = appendUnique(out.Deps, ex.BazelLabel)
 			continue
 		}
+		if path, input := linkInput(p, opts); input != "" {
+			p = path
+			out.AdditionalLinkerInputs = appendUnique(out.AdditionalLinkerInputs, input)
+		}
 		out.LinkOpts = append(out.LinkOpts, p)
 	}
+}
+
+// linkInput returns an argument of the linker that ends with the path of a file
+// of the project, like that of a version script, with its location. It also
+// returns the path in the package, which is empty for other arguments.
+func linkInput(arg string, opts LowerOptions) (location, input string) {
+	i := strings.LastIndexAny(arg, ",=") + 1
+	input = packagePath(arg[i:], opts)
+	if input == "" || input == "." || !strings.HasPrefix(arg, "-Wl,") {
+		return arg, ""
+	}
+	return arg[:i] + "$(location " + input + ")", input
 }
 
 // lookupLinkArg returns the export of another element that provides the

@@ -479,3 +479,33 @@ func TestLower_PkgConfigDependencies(t *testing.T) {
 		t.Errorf("linkopts are %q and copts %q", target.LinkOpts, target.Copts)
 	}
 }
+
+func TestLinkerFiles(t *testing.T) {
+	link := func(name, kind string) Target {
+		return Target{
+			Name: name, ID: name, Type: kind, Filename: []string{"/build/" + name},
+			TargetSources: []TargetSource{
+				{Language: "c", Compiler: []string{"cc"}, Sources: []string{"/src/" + name + ".c"}},
+				{Linker: []string{"cc"}, Parameters: []string{
+					"-Wl,-version-script,/src/lib/a.syms", "-Wl,--dynamic-list=/src/lib/a.list", "-Wl,--gc-sections",
+				}},
+			},
+		}
+	}
+	pkg, err := Lower(&Introspect{Targets: []Target{link("a", "shared library"), link("p", "executable")}},
+		LowerOptions{SourceRoot: "/src", BuildDir: "/build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range pkg.Targets {
+		// These would affect everything that uses the library.
+		options, inputs := []string{"-Wl,--gc-sections"}, []string(nil)
+		if target.Name == "p" {
+			options = []string{"-Wl,-version-script,$(location lib/a.syms)", "-Wl,--dynamic-list=$(location lib/a.list)", "-Wl,--gc-sections"}
+			inputs = []string{"lib/a.syms", "lib/a.list"}
+		}
+		if !slices.Equal(target.LinkOpts, options) || !slices.Equal(target.AdditionalLinkerInputs, inputs) {
+			t.Errorf("%s has linkopts %q and inputs %q", target.Name, target.LinkOpts, target.AdditionalLinkerInputs)
+		}
+	}
+}
