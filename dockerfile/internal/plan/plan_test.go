@@ -72,6 +72,10 @@ func TestPlan(t *testing.T) {
 			[]string{"FROM a", "COPY . /src", "RUN /src/prepare", "RUN cmake -B b -S /src"},
 			[]string{"image_1_from: base", "image_2_copy: copy", "image_3_run: run", "image_4_run: run"},
 		},
+		"optional secrets": {
+			[]string{"FROM a", "RUN --mount=type=secret,id=a --mount=type=secret,id=b,env=B cat /run/secrets/a || true"},
+			[]string{"stage_0_1_from: base", "stage_0_2_run: run"},
+		},
 		"environment from another stage": {
 			[]string{"FROM a AS tools", "RUN touch /tool", "FROM b", "COPY --from=tools /tool /bin/", "COPY . /src", "RUN cmake -B b -S /src"},
 			[]string{"stage_1_1_from: base*", "tools_1_from: base*", "tools_2_run: run*", "stage_1_2_copy: copy*", "stage_1_3_copy: copy", "stage_1_4_run: cmake"},
@@ -92,8 +96,8 @@ func TestPlan(t *testing.T) {
 
 func TestUnsupported(t *testing.T) {
 	for _, instruction := range []string{
-		"RUN --mount=type=secret,id=a cat /run/secrets/a",
-		"RUN --mount=type=ssh true",
+		"RUN --mount=type=secret,id=a,required=true cat /run/secrets/a",
+		"RUN --mount=type=ssh,required=true true",
 		"RUN --security=insecure true",
 		"ADD https://github.com/a/b.git /b",
 	} {
@@ -109,7 +113,16 @@ func TestIgnored(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if _, err := Ignored("*\n!src"); err == nil {
-		t.Error("exceptions are not supported, but this has no error")
+	if _, err := Ignored("[a-z]"); err == nil {
+		t.Error("ranges are not supported, but this has no error")
+	}
+	got, err = Ignored("*\n!src/**\nsrc/*.o")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expression := strings.Join(strings.Fields(globs(got)), " ")
+	if want := `{f: None for f in glob([ "**", ], exclude = [ "*", "*/**", "src/*.o", "src/*.o/**", ]) + ` +
+		`glob([ "src/**", ], exclude = [ "src/*.o", "src/*.o/**", ], allow_empty = True)}.keys()`; expression != want {
+		t.Errorf("got  %s\nwant %s", expression, want)
 	}
 }

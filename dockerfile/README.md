@@ -12,7 +12,9 @@ all instructions from the first `COPY` that has the file.
 go run ./cmd/convert-dockerfile --workspace=example --name=greeter --update-lock example/app/Dockerfile
 ```
 
-The directory of the Dockerfile is the build context. The program writes there:
+The directory of the Dockerfile is the build context, unless `--context` has another one.
+That can't be the root of the workspace. The program writes `BUILD.bazel` in the context,
+which therefore can be that of one Dockerfile only, and the others next to the Dockerfile:
 
 | File | Has |
 |---|---|
@@ -51,8 +53,12 @@ targets of the project before it builds anything.
 with `--recognizers`.
 
 - `apt.star`: `apt-get install` of packages. These get resolved when the lock file is
-  updated, as of the time that `--snapshot` has, given what the image has already.
+  updated, as of the time that `--snapshot` has, given what the image has already. This
+  includes versions (`curl=8.5.0-2*`) and `apt-get upgrade`.
 - `cmake.star`: `cmake`, `make` and `ninja`, over one or more `RUN` instructions.
+
+Commands get separated if their effects on others are known: `cd`, `export`, `set -e`,
+subshells, and `if` statements that only depend on arguments, such as `TARGETARCH`.
 
 **Projects that use CMake** get configured as the Dockerfile says, in the image and with
 its version of CMake. The commands that build and install then run with placeholders for
@@ -78,10 +84,13 @@ Without an error, but as a whole:
 With an error:
 
 - Commands that need the network, other than for the packages that `apt.star` recognizes.
-  It doesn't support versions of packages (`curl=8.5.0-2`), or other repositories.
+  That excludes other repositories than those of the distribution. This is what stops
+  most Dockerfiles of actual projects: they also use `npm`, `pip`, `apk`, `git clone`
+  or `curl`.
 - Two projects of which one uses the other.
-- Mounts other than caches and `tmpfs`, secrets, and sources by URL.
-- `.dockerignore` files with exceptions (`!`).
+- Mounts other than caches and `tmpfs`, secrets with `required=true`, and sources by URL.
+  Commands run without other secrets, like they do if `docker build` doesn't get any.
+- Build contexts of which a subdirectory has a `BUILD` file.
 - Layers with zstd as their compression, and registries that need credentials.
 
 Images aren't identical to those of Docker: modification times are fixed, and logs of

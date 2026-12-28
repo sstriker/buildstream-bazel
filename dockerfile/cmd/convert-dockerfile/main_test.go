@@ -50,7 +50,7 @@ func TestReplaceKeepsOtherFiles(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# Mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := replace(path, nil); err == nil {
+	if err := replace(path, "Dockerfile", nil); err == nil {
 		t.Error("Replaced a file that something else created")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/distribution/reference"
@@ -23,7 +24,9 @@ type Resolver struct {
 	Platform ocispecs.Platform
 	// Update is whether to look up images that the lock doesn't have.
 	Update bool
-	used   map[string]bool
+
+	mutex sync.Mutex
+	used  map[string]bool
 }
 
 var manifestTypes = []string{
@@ -33,7 +36,8 @@ var manifestTypes = []string{
 	"application/vnd.docker.distribution.manifest.v2+json",
 }
 
-// ResolveImageConfig implements llb.ImageMetaResolver.
+// ResolveImageConfig implements llb.ImageMetaResolver. BuildKit calls it for
+// several stages at a time, which can have the same image.
 func (r *Resolver) ResolveImageConfig(ctx context.Context, ref string, _ sourceresolver.Opt) (string, digest.Digest, []byte, error) {
 	named, err := reference.ParseNormalizedNamed(ref)
 	if err != nil {
@@ -41,6 +45,8 @@ func (r *Resolver) ResolveImageConfig(ctx context.Context, ref string, _ sourcer
 	}
 	named = reference.TagNameOnly(named)
 	key := named.String()
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
 	image := r.Lock.Images[key]
 	if image == nil {
 		if !r.Update {

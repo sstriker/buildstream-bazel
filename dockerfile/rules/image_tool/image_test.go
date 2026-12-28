@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -245,8 +246,9 @@ func TestExcluded(t *testing.T) {
 	}{
 		{"*.md", "a.md", true}, {"*.md", "b/a.md", false}, {"**/*.md", "a.md", true}, {"**/*.md", "b/c/a.md", true},
 		{"build/**", "build/a/b", true}, {"build/**", "builds/a", false}, {"a?c", "abc", true}, {"a+c", "aac", false},
+		{"** !src/** src/*.o", "src/a", false}, {"** !src/** src/*.o", "src/a.o", true}, {"** !src/** src/*.o", "b", true},
 	} {
-		if got := excluded(test.path, []string{test.pattern}); got != test.want {
+		if got := excluded(test.path, strings.Fields(test.pattern)); got != test.want {
 			t.Errorf("%s, %s: got %t", test.pattern, test.path, got)
 		}
 	}

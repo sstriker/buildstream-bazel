@@ -11,8 +11,6 @@ import (
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
-	"mvdan.cc/sh/v3/expand"
-	shell "mvdan.cc/sh/v3/syntax"
 )
 
 //go:embed builtin/*.star
@@ -26,14 +24,6 @@ type Part struct {
 	Attributes map[string]any
 	// Script consists of the commands themselves.
 	Script string
-}
-
-type command struct {
-	// args is nil if it isn't a plain command, or needs to run to know them.
-	args []string
-	text string
-	// stateful is whether it affects the commands after it.
-	stateful bool
 }
 
 type recognizer struct {
@@ -79,17 +69,22 @@ func Load(overrides fs.FS) (Recognizers, error) {
 	return result, nil
 }
 
-// Split returns the parts of a shell script. This is the script as a whole if
-// nothing is recognized, or if its commands depend on each other's variables.
-func (r Recognizers) Split(script string, env []string) ([]Part, error) {
+// Split returns the parts of a shell script that runs in a directory. This is
+// the script as a whole if nothing is recognized, or if its commands depend on
+// each other in ways that aren't known.
+func (r Recognizers) Split(script, directory string, env []string) ([]Part, error) {
 	whole := []Part{{Script: script}}
-	commands, err := parse(script, env)
-	if err != nil || commands == nil {
+	commands := parse(script, directory, env)
+	if commands == nil {
 		// The shell of the image can support more than the parser does.
 		return whole, nil
 	}
-	var parts []Part
-	separable := true
+	start := state{directory: directory}
+	type group struct {
+		Part
+		commands []command
+	}
+	var groups []group
 	for len(commands) > 0 {
 		part, consumed, err := r.recognize(commands)
 		if err != nil {
@@ -98,23 +93,33 @@ func (r Recognizers) Split(script string, env []string) ([]Part, error) {
 		if consumed == 0 {
 			part, consumed = Part{}, 1
 		}
-		var texts []string
-		for _, c := range commands[:consumed] {
-			texts = append(texts, c.text)
-			if c.stateful && consumed < len(commands) {
-				separable = false
-			}
-		}
-		part.Script = strings.Join(texts, " && ")
-		if last := len(parts) - 1; part.Kind == "" && last >= 0 && parts[last].Kind == "" {
-			parts[last].Script += " && " + part.Script
+		if last := len(groups) - 1; part.Kind == "" && last >= 0 && groups[last].Kind == "" {
+			groups[last].commands = append(groups[last].commands, commands[:consumed]...)
 		} else {
-			parts = append(parts, part)
+			groups = append(groups, group{part, commands[:consumed:consumed]})
 		}
 		commands = commands[consumed:]
 	}
-	if len(parts) == 1 && parts[0].Kind == "" || len(parts) > 1 && !separable {
+	if len(groups) == 1 && groups[0].Kind == "" {
 		return whole, nil
+	}
+	var parts []Part
+	for i, g := range groups {
+		var texts []string
+		current := start
+		for j, c := range g.commands {
+			if c.stateful && (i < len(groups)-1 || j < len(g.commands)-1) {
+				return whole, nil
+			}
+			changes, ok := current.to(c.state)
+			if !ok {
+				return whole, nil
+			}
+			texts = append(append(texts, changes...), c.text)
+			current = c.state
+		}
+		g.Script = strings.Join(texts, " && ")
+		parts = append(parts, g.Part)
 	}
 	return parts, nil
 }
@@ -192,88 +197,4 @@ func unpack(value starlark.Value, maximum int) (Part, int, error) {
 		return Part{}, 0, fmt.Errorf("recognize() needs to return a kind, and how many of the %d commands it covers", maximum)
 	}
 	return part, consumed, nil
-}
-
-// stateful has commands that affect the ones after them, so can't be separated from these.
-var stateful = map[string]bool{
-	".": true, "alias": true, "cd": true, "eval": true, "exec": true, "exit": true, "export": true, "popd": true,
-	"pushd": true, "read": true, "set": true, "shopt": true, "source": true, "trap": true, "ulimit": true,
-	"umask": true, "unset": true,
-}
-
-// parse returns the commands of a script that consists of commands that only
-// run if the previous one succeeded, or nil for any other script.
-func parse(script string, env []string) ([]command, error) {
-	file, err := shell.NewParser(shell.Variant(shell.LangPOSIX)).Parse(strings.NewReader(script), "")
-	if err != nil {
-		return nil, err
-	}
-	if len(file.Stmts) != 1 {
-		return nil, nil
-	}
-	var statements []*shell.Stmt
-	var flatten func(*shell.Stmt)
-	flatten = func(s *shell.Stmt) {
-		if b, ok := s.Cmd.(*shell.BinaryCmd); ok && b.Op == shell.AndStmt && !s.Negated && !s.Background && len(s.Redirs) == 0 {
-			flatten(b.X)
-			flatten(b.Y)
-			return
-		}
-		statements = append(statements, s)
-	}
-	flatten(file.Stmts[0])
-	config := &expand.Config{Env: expand.ListEnviron(env...), NoUnset: true}
-	printer := shell.NewPrinter(shell.SingleLine(true))
-	var result []command
-	for _, s := range statements {
-		var text strings.Builder
-		if err := printer.Print(&text, s); err != nil {
-			return nil, err
-		}
-		c := command{text: text.String()}
-		if call, ok := s.Cmd.(*shell.CallExpr); ok && !s.Negated && !s.Background {
-			if len(call.Args) == 0 {
-				// Variables that later commands may use.
-				return nil, nil
-			}
-			c.stateful = stateful[call.Args[0].Lit()]
-			if len(s.Redirs) == 0 && len(call.Assigns) == 0 && !hasCommands(call) {
-				if args, err := expand.Fields(config, call.Args...); err == nil {
-					c.args = args
-				}
-			}
-		} else if s.Background {
-			return nil, nil
-		}
-		result = append(result, c)
-	}
-	return result, nil
-}
-
-// hasCommands returns whether arguments have the output of other commands. The
-// number of processors doesn't affect results, so gets replaced.
-func hasCommands(call *shell.CallExpr) bool {
-	found := false
-	shell.Walk(call, func(n shell.Node) bool {
-		switch n := n.(type) {
-		case *shell.Word:
-			for i, p := range n.Parts {
-				if s, ok := p.(*shell.CmdSubst); ok && isProcessors(s) {
-					n.Parts[i] = &shell.Lit{Value: "1"}
-				}
-			}
-		case *shell.CmdSubst, *shell.ProcSubst:
-			found = true
-		}
-		return true
-	})
-	return found
-}
-
-func isProcessors(s *shell.CmdSubst) bool {
-	if len(s.Stmts) != 1 {
-		return false
-	}
-	call, ok := s.Stmts[0].Cmd.(*shell.CallExpr)
-	return ok && len(call.Args) > 0 && call.Args[0].Lit() == "nproc"
 }

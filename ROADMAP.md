@@ -78,15 +78,21 @@ transition cleanly.
   - Assemble the artifacts of elements from what the converted targets build,
     and let dependents use these.
 - **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes
-  `convert-dockerfile`, which so far has built two small images with Bazel. What is
-  left, in order:
-  - Try it on Dockerfiles of actual projects, to find out what matters most.
+  `convert-dockerfile`. Of 29 Dockerfiles from six projects, 14 got converted, but only
+  the image of cpp-httplib builds. (Of the others, 8 are for registries or hosts that
+  weren't accessible, and 7 have base images of several GB.) What is left, in order:
+  - Downloads by commands, which all 13 others need. Where a lock file has digests, get
+    these in advance, like packages: `npm ci` (llama.cpp), and `pip`, Cargo and Go.
+    Next is `apk` for Alpine. Others (`git clone`, `curl`, models) need to be pinned
+    when the lock file is updated.
+  - Shared libraries, which now make a project run as a whole. llama.cpp and
+    stable-diffusion.cpp have these.
+  - CMake by way of another program: the `Makefile` of whisper.cpp, or `x.py` of
+    kvrocks. Placeholders already work there, but a recognizer needs to tell so.
+  - Don't download all layers of an image to find out which packages it has.
   - Build on a Bonanza cluster. Repository rules that watch the build context, and
     the toolchain that has the image as a source directory, are what may need work.
-  - Convert shared libraries, which now make a project run as a whole.
-  - Recognizers for Meson, Cargo, `pip` and Go, of which the first two can use
-    existing converters. Others that download need to be pinned like packages are.
-  - Versions of packages, and distributions other than Ubuntu.
+  - Recognizers for Meson and Cargo, which can use existing converters.
   - Extract each layer just once. A command that isn't recognized starts with
     extracting the whole image.
 - **Bonanza: support any BuildStream project.** The goal: take a project, run one

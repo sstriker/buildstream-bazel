@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/dockerfile/internal/graph"
+	"github.com/sstriker/buildstream-bazel/dockerfile/internal/lock"
 	"github.com/sstriker/buildstream-bazel/dockerfile/internal/recognize"
 )
 
@@ -41,6 +42,7 @@ type Layer struct {
 	Runs       []*graph.Run
 	Requested  []string
 	Recommends bool
+	Upgrade    bool
 
 	// Environment are the parents of a project that don't depend on the build
 	// context, and Copies the others.
@@ -58,6 +60,11 @@ type Plan struct {
 
 // All returns a layer and those before it.
 func (l *Layer) All() []*Layer { return append(slices.Clone(l.Parents), l) }
+
+// Request returns the packages to install.
+func (l *Layer) Request() lock.Request {
+	return lock.Request{Names: l.Requested, Recommends: l.Recommends, Upgrade: l.Upgrade}
+}
 
 // usesContext returns whether a layer depends on the build context.
 func (l *Layer) usesContext() bool {
@@ -150,7 +157,7 @@ func (p *Plan) addRun(s *graph.Step, first *Layer, recognizers recognize.Recogni
 	parts := []recognize.Part{{}}
 	if a := s.Run.Args; len(a) == 3 && strings.HasSuffix(a[0], "sh") && a[1] == "-c" && s.Run.User == "" {
 		var err error
-		if parts, err = recognizers.Split(a[2], s.Run.Env); err != nil {
+		if parts, err = recognizers.Split(a[2], s.Run.Dir, s.Run.Env); err != nil {
 			return err
 		}
 	}
@@ -174,6 +181,7 @@ func (p *Plan) addRun(s *graph.Step, first *Layer, recognizers recognize.Recogni
 			layer.Kind = Packages
 			layer.Requested, _ = part.Attributes["packages"].([]string)
 			layer.Recommends, _ = part.Attributes["recommends"].(bool)
+			layer.Upgrade, _ = part.Attributes["upgrade"].(bool)
 		case "cmake":
 			configures, _ := part.Attributes["configures"].(bool)
 			if previous := last(layer.Parents); !configures && previous != nil && previous.Kind == CMake {

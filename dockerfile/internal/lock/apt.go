@@ -119,11 +119,14 @@ func distributionOf(release map[string]string) (*distribution, error) {
 
 // Index has all packages that can be installed.
 type Index struct {
+	// available has the newest versions, and versions all.
 	available map[string]*Package
+	versions  map[string][]*Package
 	providers map[string][]*Package
 }
 
 func (x *Index) add(p *Package) {
+	x.versions[p.Name] = append(x.versions[p.Name], p)
 	if previous := x.available[p.Name]; previous != nil && compareVersions(previous.Version, p.Version) >= 0 {
 		return
 	}
@@ -168,7 +171,7 @@ func fetchIndex(ctx context.Context, d *distribution, snapshot, architecture str
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
-	index := &Index{available: map[string]*Package{}}
+	index := &Index{available: map[string]*Package{}, versions: map[string][]*Package{}}
 	for _, s := range sources {
 		r, err := gzip.NewReader(bytes.NewReader(s.data))
 		if err != nil {
@@ -239,9 +242,51 @@ func (s *state) candidate(a alternatives) *Package {
 	return nil
 }
 
+// find returns a package by <name> or <name>=<version>, which can be a pattern.
+func (x *Index) find(s *state, name string) (*Package, error) {
+	name, version, exact := strings.Cut(name, "=")
+	if !exact {
+		if p := s.candidate(alternatives{{name: name}}); p != nil {
+			return p, nil
+		}
+		return nil, fmt.Errorf("there is no package %s", name)
+	}
+	var versions []string
+	for _, p := range x.versions[name] {
+		if ok, err := path.Match(version, p.Version); err == nil && ok {
+			return p, nil
+		}
+		versions = append(versions, p.Version)
+	}
+	return nil, fmt.Errorf("there is no version %s of %s, only %s: use --snapshot for a time at which there was", version, name, strings.Join(versions, ", "))
+}
+
+// requested returns the packages to install, without what these depend on.
+func (s *state) requested(request Request) ([]*Package, error) {
+	var result []*Package
+	names := map[string]bool{}
+	for _, name := range request.Names {
+		p, err := s.index.find(s, name)
+		if err != nil {
+			return nil, err
+		}
+		names[p.Name] = true
+		result = append(result, p)
+	}
+	if request.Upgrade {
+		for _, name := range sortedKeys(s.installed) {
+			p := s.index.available[name]
+			if !names[name] && p != nil && compareVersions(p.Version, s.installed[name].Version) > 0 {
+				result = append(result, p)
+			}
+		}
+	}
+	return result, nil
+}
+
 // Resolve returns the packages to install, including the ones that already
 // installed ones need to be replaced by.
-func (x *Index) Resolve(installed map[string]*Package, requested []string, recommends bool) ([]*Package, error) {
+func (x *Index) Resolve(installed map[string]*Package, request Request) ([]*Package, error) {
 	s := &state{index: x, installed: installed, selected: map[string]*Package{}}
 	var queue []*Package
 	choose := func(p *Package) {
@@ -250,11 +295,11 @@ func (x *Index) Resolve(installed map[string]*Package, requested []string, recom
 			queue = append(queue, p)
 		}
 	}
-	for _, name := range requested {
-		p := s.candidate(alternatives{{name: name}})
-		if p == nil {
-			return nil, fmt.Errorf("there is no package %s", name)
-		}
+	requested, err := s.requested(request)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range requested {
 		choose(p)
 	}
 	for {
@@ -272,7 +317,7 @@ func (x *Index) Resolve(installed map[string]*Package, requested []string, recom
 				choose(c)
 			}
 			for _, a := range p.extra {
-				if recommends && !s.isSatisfied(a) {
+				if request.Recommends && !s.isSatisfied(a) {
 					if c := s.candidate(a); c != nil {
 						choose(c)
 					}
@@ -357,17 +402,31 @@ type Installer struct {
 	indices      map[string]*Index
 }
 
-// PackagesKey returns the key of Lock.Packages.
-func PackagesKey(image string, requested []string, recommends bool) string {
-	key := image + " " + strings.Join(requested, " ")
-	if recommends {
-		key += " (with recommended ones)"
-	}
-	return key
+// Request is what to install.
+type Request struct {
+	// Names can have a version, as in curl=8.5.0-2.
+	Names      []string
+	Recommends bool
+	// Upgrade is whether to replace installed packages that have a newer version.
+	Upgrade bool
 }
 
+func (r Request) String() string {
+	words := slices.Clone(r.Names)
+	if r.Upgrade {
+		words = append([]string{"(upgrades)"}, words...)
+	}
+	if r.Recommends {
+		words = append(words, "(with recommended ones)")
+	}
+	return strings.Join(words, " ")
+}
+
+// PackagesKey returns the key of Lock.Packages.
+func PackagesKey(image string, request Request) string { return image + " " + request.String() }
+
 // Resolve returns the packages to add to those that are in an image.
-func (i *Installer) Resolve(ctx context.Context, image *Image, requested []string, recommends bool) (*Packages, error) {
+func (i *Installer) Resolve(ctx context.Context, image *Image, request Request) (*Packages, error) {
 	release, installed, err := installedIn(ctx, image, i.Architecture)
 	if err != nil {
 		return nil, err
@@ -387,11 +446,11 @@ func (i *Installer) Resolve(ctx context.Context, image *Image, requested []strin
 		}
 		i.indices[name] = index
 	}
-	packages, err := i.indices[name].Resolve(installed, requested, recommends)
+	packages, err := i.indices[name].Resolve(installed, request)
 	if err != nil {
 		return nil, err
 	}
-	result := &Packages{Requested: requested, Snapshot: i.Snapshot, Files: []File{}}
+	result := &Packages{Requested: request.Names, Snapshot: i.Snapshot, Files: []File{}}
 	for _, p := range packages {
 		result.Files = append(result.Files, p.File)
 	}

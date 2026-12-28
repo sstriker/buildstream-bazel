@@ -140,13 +140,13 @@ greeter_image_context(
     name = "greeter_context",
     dockerfile = "//app:Dockerfile",
     exclude = [
-        "BUILD.bazel",
-        "Dockerfile.MODULE.bazel",
-        "Dockerfile.lock.json",
         "build",
         "build/**",
         "*.md",
         "*.md/**",
+        "BUILD.bazel",
+        "Dockerfile.MODULE.bazel",
+        "Dockerfile.lock.json",
     ],
 )
 

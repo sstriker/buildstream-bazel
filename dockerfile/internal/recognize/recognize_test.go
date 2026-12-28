@@ -8,7 +8,7 @@ import (
 
 func split(t *testing.T, r Recognizers, script string) []Part {
 	t.Helper()
-	parts, err := r.Split(script, []string{"PATH=/usr/bin", "V=13"})
+	parts, err := r.Split(script, "/src", []string{"PATH=/usr/bin", "V=13", "ARCH=amd64"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	apt := func(recommends bool, script string, packages ...string) Part {
-		return Part{Kind: "apt", Script: script, Attributes: map[string]any{"packages": packages, "recommends": recommends}}
+		return Part{Kind: "apt", Script: script, Attributes: map[string]any{"packages": packages, "recommends": recommends, "upgrade": false}}
 	}
 	cmake := func(configures bool, script string) Part {
 		return Part{Kind: "cmake", Script: script, Attributes: map[string]any{"configures": configures}}
@@ -40,26 +40,62 @@ func TestSplit(t *testing.T) {
 			cmake(true, "mkdir b && cmake -B b && cmake --build b -j$(nproc) && cp b/x /x"),
 			{Script: "b/x --test"},
 		},
-		"mkdir b && cd b && cmake .. && make install": {cmake(true, "mkdir b && cd b && cmake .. && make install")},
+		"mkdir b && cd b && cmake .. && make install": {cmake(true, "mkdir b && cd /src/b && cmake .. && make install")},
 		"apt-get install -y make && cd b && cmake ..": {
 			apt(true, "apt-get install -y make", "make"),
-			cmake(true, "cd b && cmake .."),
+			cmake(true, "cd /src/b && cmake .."),
 		},
 		"make -j4 install": {cmake(false, "make -j4 install")},
 		// Not known in advance, or not a package of the distribution.
 		"apt-get install -y $(cat list)": {{Script: "apt-get install -y $(cat list)"}},
 		"apt-get install -y ./a.deb":     {{Script: "apt-get install -y ./a.deb"}},
-		"apt-get install -y $UNKNOWN":    {{Script: "apt-get install -y $UNKNOWN"}},
-		// Commands affect others.
-		"cd b && cmake .. && b/x":      {{Script: "cd b && cmake .. && b/x"}},
-		"export A=b && cmake -B b":     {{Script: "export A=b && cmake -B b"}},
-		"cmake -B b; true":             {{Script: "cmake -B b; true"}},
-		"cmake -B b || true":           {{Script: "cmake -B b || true"}},
-		"if true; then cmake -B b; fi": {{Script: "if true; then cmake -B b; fi"}},
+		"apt-get install -y $HOSTNAME":   {{Script: "apt-get install -y $HOSTNAME"}},
+		// What commands leave behind is known.
+		"cd b && cmake .. && b/x": {
+			cmake(true, "cd /src/b && cmake .."),
+			{Script: "cd /src/b && b/x"},
+		},
+		"export A='b c' && apt-get install -y make && cd /b && cmake -DA=\"$A\" .": {
+			apt(true, "export A='b c' && apt-get install -y make", "make"),
+			cmake(true, "export A='b c' && cd /b && cmake -DA=\"$A\" ."),
+		},
+		"(cd b && cmake . && make) && ls": {
+			cmake(true, "cd /src/b && cmake . && make"),
+			{Script: "ls"},
+		},
+		"if [ \"$ARCH\" = arm64 ]; then exit 1; elif [ -n \"$ARCH\" ] || false; then cmake -B b; fi && cmake --build b": {
+			cmake(true, "cmake -B b && cmake --build b"),
+		},
+		"set -ex; cmake -B b; test -f x && rm x; ls": {
+			cmake(true, "set -ex && cmake -B b"),
+			{Script: "set -ex && { test -f x && rm x; } && ls"},
+		},
+		"make ${GOALS} -j${N:-$(nproc)}": {cmake(false, "make ${GOALS} -j${N:-$(nproc)}")},
+		// These could change anything.
+		"umask 0 && cmake -B b":        {{Script: "umask 0 && cmake -B b"}},
+		"export A=$(ls) && cmake -B b": {{Script: "export A=$(ls) && cmake -B b"}},
+		"export A=$HOME && cmake -B b": {{Script: "export A=$HOME && cmake -B b"}},
+		// Whether these run depends on others.
+		"set -e; cmake -B b; ls && . x; ls": {{Script: "set -e; cmake -B b; ls && . x; ls"}},
+		"if [ -f x ]; then cmake -B b; fi":  {{Script: "if [ -f x ]; then cmake -B b; fi"}},
+		"cmake -B b; true":                  {{Script: "cmake -B b; true"}},
+		"cmake -B b || true":                {{Script: "cmake -B b || true"}},
 	} {
 		if got := split(t, r, script); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\n got %#v\nwant %#v", script, got, want)
 		}
+	}
+}
+
+func TestApt(t *testing.T) {
+	r, err := Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := split(t, r, "apt-get update && apt-get upgrade -yq && apt install -qqy curl=8.5.0-2* && apt autoremove -y && apt clean")
+	want := map[string]any{"packages": []string{"curl=8.5.0-2*"}, "recommends": true, "upgrade": true}
+	if len(parts) != 1 || parts[0].Kind != "apt" || !reflect.DeepEqual(parts[0].Attributes, want) {
+		t.Errorf("got %#v", parts)
 	}
 }
 
@@ -83,7 +119,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Split("true", nil); err == nil {
+	if _, err := r.Split("true", "/", nil); err == nil {
 		t.Error("A recognizer can claim more commands than there are")
 	}
 }

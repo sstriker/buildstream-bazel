@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/moby/buildkit/client/llb"
@@ -226,7 +227,7 @@ func convertExec(exec *pb.ExecOp, inputs [][]*Step) ([]*Step, *Run, error) {
 	if exec.Security != pb.SecurityMode_SANDBOX {
 		return nil, nil, fmt.Errorf("--security is not supported")
 	}
-	if len(exec.Secretenv) > 0 {
+	if slices.ContainsFunc(exec.Secretenv, func(s *pb.SecretEnv) bool { return !s.Optional }) {
 		return nil, nil, fmt.Errorf("secrets are not supported, as results would depend on them")
 	}
 	var parents []*Step
@@ -239,6 +240,9 @@ func convertExec(exec *pb.ExecOp, inputs [][]*Step) ([]*Step, *Run, error) {
 		case mount.MountType == pb.MountType_CACHE || mount.MountType == pb.MountType_TMPFS:
 			// Bazel already keeps results. Commands can't rely on a cache.
 			run.Temporary = append(run.Temporary, mount.Dest)
+		case mount.MountType == pb.MountType_SECRET && mount.SecretOpt.GetOptional(),
+			mount.MountType == pb.MountType_SSH && mount.SSHOpt.GetOptional():
+			// The command also runs without it, unless it has required=true.
 		default:
 			return nil, nil, fmt.Errorf("--mount=type=%s is not supported yet", strings.ToLower(mount.MountType.String()))
 		}

@@ -362,9 +362,12 @@ func (c *copier) unpackMember(h *tar.Header, r io.Reader, p string, by *owner) e
 
 var globParts = regexp.MustCompile(`\*\*/|\*\*|\*|\?|[^*?]+`)
 
-// excluded matches paths like glob() of Bazel does.
+// excluded matches paths like glob() of Bazel does, except that patterns which
+// start with ! include what earlier ones exclude.
 func excluded(p string, patterns []string) bool {
-	return slices.ContainsFunc(patterns, func(pattern string) bool {
+	result := false
+	for _, pattern := range patterns {
+		pattern, include := strings.CutPrefix(pattern, "!")
 		expression := globParts.ReplaceAllStringFunc(pattern, func(part string) string {
 			switch part {
 			case "**/":
@@ -378,8 +381,11 @@ func excluded(p string, patterns []string) bool {
 			}
 			return regexp.QuoteMeta(part)
 		})
-		return regexp.MustCompile("^(?:" + expression + ")$").MatchString(p)
-	})
+		if result == include && regexp.MustCompile("^(?:"+expression+")$").MatchString(p) {
+			result = !include
+		}
+	}
+	return result
 }
 
 // placed is a file that got built, for link.

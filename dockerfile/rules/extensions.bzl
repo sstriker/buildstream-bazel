@@ -14,9 +14,14 @@ def _dockerfile_tools_impl(rctx):
     # A directory with these programs, for those who change or can't download them.
     local = rctx.getenv("DOCKERFILE_TOOLS")
     if local:
+        rctx.file("bin/.keep")
         for name in _TOOLS:
             rctx.watch(local + "/" + name)
-            rctx.symlink(local + "/" + name, "bin/" + name)
+
+            # Sandboxes can hide where these are, such as in /tmp.
+            result = rctx.execute(["cp", local + "/" + name, "bin/" + name])
+            if result.return_code != 0:
+                fail(result.stderr)
         return
 
     rctx.download_and_extract(url = _NINJA_URL, sha256 = _NINJA_SHA256, output = "bin")

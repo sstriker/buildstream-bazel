@@ -7,15 +7,17 @@ exports_files(["Dockerfile"])
 filegroup(
     name = "context",
     srcs = glob(
-        ["**"],
+        [
+            "**",
+        ],
         exclude = [
-            "BUILD.bazel",
-            "Dockerfile.MODULE.bazel",
-            "Dockerfile.lock.json",
             "build",
             "build/**",
             "*.md",
             "*.md/**",
+            "BUILD.bazel",
+            "Dockerfile.MODULE.bazel",
+            "Dockerfile.lock.json",
         ],
     ),
 )

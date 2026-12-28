@@ -98,8 +98,15 @@ image_layer = repository_rule(
     },
 )
 
-def _image_context_impl(rctx):
+def _context(rctx):
+    """Returns the directory with the build context, which can have the Dockerfile in a subdirectory."""
     directory = rctx.path(rctx.attr.dockerfile).dirname
+    for _ in range(rctx.attr.dockerfile.name.count("/")):
+        directory = directory.dirname
+    return directory
+
+def _image_context_impl(rctx):
+    directory = _context(rctx)
     rctx.watch_tree(directory)
     _image(rctx, "context", {
         "context": str(directory),
@@ -248,7 +255,7 @@ def _cmake_project_impl(rctx):
             return
         rctx.delete("_image")
 
-    directory = rctx.path(rctx.attr.dockerfile).dirname
+    directory = _context(rctx)
     for path, source in json.decode(rctx.read("_image/sources.json")).items():
         rctx.symlink(directory.get_child(*source.split("/")), path)
     built = {}
