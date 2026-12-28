@@ -7,7 +7,8 @@ The output has the directory tree, and links.json with links to outside of it.
 Converters ask the build system what it would run. That doesn't depend on the
 code in source files, so an edit of one needn't repeat a conversion: see "Edit
 scenarios" in docs/architecture.md. Of these files only the lines that include
-others remain, as converters use these to declare headers.
+others remain, as converters use these to declare headers. For the same reason
+the Git repository goes, unless the project seems to use that.
 
 Projects compile some sources to find out what the system supports. These need
 to remain as they are, or the outcome would differ. They are recognized by what
@@ -18,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 
@@ -36,6 +38,10 @@ VARIABLE = re.compile(r"\$\{\w+\}|@\w+@")
 # Reads a file of which only a variable has the name. It can be any of those that
 # the build file mentions.
 READ_VARIABLE = re.compile(r"(?:configure_file\s*\(|file\s*\(\s*(?:READ|STRINGS|COPY)\b)\s*\"?[^\s\")]*\$\{\w+\}\"?\s", re.I)
+
+# Files that may run Git, and what tells that they do. URLs don't.
+MAY_USE_GIT = re.compile(r"meson_options\.txt|.*\.(sh|pl|in)|" + BUILD_FILES.pattern)
+GIT = re.compile(rb"(?<![a-z0-9@.])git(?![a-z0-9@.:/])|vcs_tag|(?<![\w-])\.git\b", re.I)
 
 
 def arguments(text, start):
@@ -64,8 +70,26 @@ def used_while_configuring(root):
     return result
 
 
+def uses_git(root):
+    """Whether what a project builds could depend on its Git repository."""
+    # Python's build backends may do so without being told to.
+    if any(os.path.exists("%s/%s" % (root, name)) for name in ("pyproject.toml", "setup.py")):
+        return True
+    for directory, directories, names in os.walk(root):
+        directories[:] = [d for d in directories if d != ".git"]
+        for name in names:
+            path = os.path.join(directory, name)
+            if os.path.isfile(path) and (MAY_USE_GIT.fullmatch(name) or os.access(path, os.X_OK)):
+                with open(path, "rb") as f:
+                    if GIT.search(f.read()):
+                        return True
+    return False
+
+
 def ignore_changes(index):
-    """Has Git assume that files are unchanged, as projects can put that in their version."""
+    """Has Git assume that files are unchanged, as projects can put that in their version.
+
+    This also removes what differs each time that Git creates the files."""
     with open(index, "rb") as f:
         data = bytearray(f.read())
     signature, version, entries = struct.unpack_from(">4sII", data)
@@ -73,6 +97,9 @@ def ignore_changes(index):
         return
     offset = 12
     for _ in range(entries):
+        # Times, device and inode; owner and size. The mode is in between.
+        data[offset:offset + 24] = bytes(24)
+        data[offset + 28:offset + 40] = bytes(12)
         flags = offset + 60
         data[flags] |= 0x80
         extended = 2 if data[flags] & 0x40 else 0
@@ -88,6 +115,11 @@ def ignore_changes(index):
 
 def narrow(root):
     keep = re.compile("|".join(sorted(used_while_configuring(root))) or "(?!)")
+    if not uses_git(root):
+        for directory, directories, _ in os.walk(root):
+            if ".git" in directories:
+                directories.remove(".git")
+                shutil.rmtree(directory + "/.git")
     for directory, directories, names in os.walk(root):
         if os.path.isfile(directory + "/.git/index"):
             ignore_changes(directory + "/.git/index")

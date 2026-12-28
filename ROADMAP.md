@@ -38,8 +38,8 @@ transition cleanly.
   - **First:** make edits incremental, as `docs/architecture.md` describes. For
     CMake and Meson, dependents get configured with an interface of the element,
     that has placeholders for what needs to be built. What is left:
-    - Try this on a cluster: compare the interfaces of all these elements to
-      what they install, and measure an edit of `libdrm` when building `libva`.
+    - Compare the interfaces of all these elements to what they install. So far
+      only `libdrm` and `libva` have been built this way on a cluster.
     - Have the converter for Python yield interfaces as well.
     - Best done together, as these repeat the builds of all elements: use
       interfaces for those builds, a way to edit the sources of one element, a

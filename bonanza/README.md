@@ -131,8 +131,13 @@ them to dependents, so one element that can't be converted does not affect other
 **Edits are only incremental for CMake and Meson so far.** [The design](../docs/architecture.md#edit-scenarios)
 has an edit of a `.c` file only compile that file. With interfaces, that is the
 case: an edit of one line in `libdrm` changes neither its conversion nor that of
-`libva`, and compiles one file. This was measured with Bazel on a single machine,
-for these two elements. It has yet to be tried on a cluster, and for others.
+`libva`. On a cluster, building both takes 9 to 10 seconds after such an edit, and
+7 if nothing changed. Other elements have yet to be tried.
+
+A new commit has the same effect, as `narrow.py` leaves out the Git repository.
+That's not possible if any of the project's build files or scripts mention Git, as
+the version may depend on it. The conversion of that element then repeats, but
+not those of its dependents, unless what it installs differs.
 
 Interfaces don't exist yet for Python. An edit in one of those, or in
 one that uses a recording, repeats its build, and the conversions and builds of
