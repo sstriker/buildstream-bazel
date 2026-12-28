@@ -1,0 +1,391 @@
+{
+ "images": {
+  "docker.io/library/ubuntu:24.04": {
+   "config": {
+    "architecture": "amd64",
+    "config": {
+     "Hostname": "",
+     "Domainname": "",
+     "User": "",
+     "AttachStdin": false,
+     "AttachStdout": false,
+     "AttachStderr": false,
+     "Tty": false,
+     "OpenStdin": false,
+     "StdinOnce": false,
+     "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+     ],
+     "Cmd": [
+      "/bin/bash"
+     ],
+     "Image": "sha256:3ec5b7a041c8bde47dcd979f02c46a3ef08ad6ad48dce506a0a19dffc2a4cc5e",
+     "Volumes": null,
+     "WorkingDir": "",
+     "Entrypoint": null,
+     "OnBuild": null,
+     "Labels": {
+      "org.opencontainers.image.version": "24.04"
+     }
+    },
+    "container": "ee3a4dfef75c6f05ec5333d5d7558b74448de1669b229597dc771aab217e0caf",
+    "container_config": {
+     "Hostname": "ee3a4dfef75c",
+     "Domainname": "",
+     "User": "",
+     "AttachStdin": false,
+     "AttachStdout": false,
+     "AttachStderr": false,
+     "Tty": false,
+     "OpenStdin": false,
+     "StdinOnce": false,
+     "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+     ],
+     "Cmd": [
+      "/bin/sh",
+      "-c",
+      "#(nop) ",
+      "CMD [\"/bin/bash\"]"
+     ],
+     "Image": "sha256:3ec5b7a041c8bde47dcd979f02c46a3ef08ad6ad48dce506a0a19dffc2a4cc5e",
+     "Volumes": null,
+     "WorkingDir": "",
+     "Entrypoint": null,
+     "OnBuild": null,
+     "Labels": {
+      "org.opencontainers.image.version": "24.04"
+     }
+    },
+    "created": "2026-12-14T21:28:37.364119692Z",
+    "docker_version": "26.1.3",
+    "history": [
+     {
+      "created": "2026-12-14T21:28:33.603010795Z",
+      "created_by": "/bin/sh -c #(nop)  ARG RELEASE",
+      "empty_layer": true
+     },
+     {
+      "created": "2026-12-14T21:28:33.676065519Z",
+      "created_by": "/bin/sh -c #(nop)  ARG LAUNCHPAD_BUILD_ARCH",
+      "empty_layer": true
+     },
+     {
+      "created": "2026-12-14T21:28:33.777689493Z",
+      "created_by": "/bin/sh -c #(nop)  LABEL org.opencontainers.image.version=24.04",
+      "empty_layer": true
+     },
+     {
+      "created": "2026-12-14T21:28:36.881763195Z",
+      "created_by": "/bin/sh -c #(nop) ADD file:386e8095830c34a79fdb0d6c794ef42edc41f22d265be423b66bf5f7812db703 in / "
+     },
+     {
+      "created": "2026-12-14T21:28:37.364119692Z",
+      "created_by": "/bin/sh -c #(nop)  CMD [\"/bin/bash\"]",
+      "empty_layer": true
+     }
+    ],
+    "os": "linux",
+    "rootfs": {
+     "type": "layers",
+     "diff_ids": [
+      "sha256:855889d32447ce372fa8c98ee62f260af318983a1580b4470812cfb1e5a75124"
+     ]
+    }
+   },
+   "digest": "sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
+   "layers": [
+    {
+     "digest": "sha256:973cd1c1109b3f09e66de7df94ff94586a69c1363c6fa3ceee2dc99f975cdd55",
+     "size": 29795825
+    }
+   ],
+   "registry": "https://registry-1.docker.io",
+   "repository": "library/ubuntu",
+   "token": "https://auth.docker.io/token?scope=repository%3Alibrary%2Fubuntu%3Apull&service=registry.docker.io"
+  }
+ },
+ "packages": {
+  "docker.io/library/ubuntu:24.04 cmake g++ make": {
+   "files": [
+    {
+     "sha256": "ddae2b7db560b9e182021e83216aab2dbc979d9a289414b9e7dc94d2bbe531d5",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/binutils_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "5e22790745db665919faabcfd4afd8fbe72553f58c7d7e479019669220788cbc",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/binutils-common_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "bd898cf6c8a202568504ad00b8553c3ccc28fef3a3a3f6bad49c2c616566c79c",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "4b0a7f8c0daf27b26b46997d994ae5d1ee7a3d11dfcda9f7627bb1462c162295",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/c/cmake/cmake_3.28.3-1build7_amd64.deb"
+    },
+    {
+     "sha256": "20a3b644211ce82f35c24f1f5052199adeb0ac159978a8740fd6c0959611557f",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/c/cmake/cmake-data_3.28.3-1build7_all.deb"
+    },
+    {
+     "sha256": "b51f8094760f7b41afdcb1fe1b5a57fc64b75a090859918af17450a10f8c7d31",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-defaults/cpp_13.2.0-7ubuntu1_amd64.deb"
+    },
+    {
+     "sha256": "5bf207be113f6a6771e5b0aafcb596b31f1ebadecf0ccea6031aff410265e2d5",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/cpp-13_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "49ed57cca1eec0b6225f97102a2f2de11f2c634357918d8a1c10e8a999fb2cd0",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/cpp-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "85059b30960de3582e8612740614da3dfe47241d0368a28dea686188cf7648dd",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-defaults/cpp-x86-64-linux-gnu_13.2.0-7ubuntu1_amd64.deb"
+    },
+    {
+     "sha256": "800a84b369c64b18d65f0fb5c1533de0446c880ee4f1cadad64e3363327f63f0",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-defaults/g++_13.2.0-7ubuntu1_amd64.deb"
+    },
+    {
+     "sha256": "4d6849b49049b564502e6b40bdc488d4066a0e10624e1b2fed4e379bb58d0322",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/g++-13_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "cd4b9acb2e97fa3a1e060ad9a0c22163b0872ee8caacc710d3b8fa68eda3df0b",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/g++-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "145b027a542db5b21f85d4f9e242f51c62c69914fc484adb3a4881ca8e2f3913",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-defaults/g++-x86-64-linux-gnu_13.2.0-7ubuntu1_amd64.deb"
+    },
+    {
+     "sha256": "0e0bb8b25153ed1c44ab92bc219eed469fcb5820c5c0bc6454b2fd366a33d3ee",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-defaults/gcc_13.2.0-7ubuntu1_amd64.deb"
+    },
+    {
+     "sha256": "07f6b710dcaecc2e68e30252b8a568b4c717eda4144ba011f0a7e2447aeab36f",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/gcc-13_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "caa8801348b2db39a319bc4dcbe979aa1974b61de5a4cd7adc806501168917b6",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/gcc-13-base_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "473138991ceb188c8e2c8f474221d8c60401ea2875a8765847163958b64da60e",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/gcc-13-x86-64-linux-gnu_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "72e79089a10e381360bfc6f03c5e5d8c2ff177d6dbac2cd7ffb3cc1383f57591",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-defaults/gcc-x86-64-linux-gnu_13.2.0-7ubuntu1_amd64.deb"
+    },
+    {
+     "sha256": "a72ed17980ef67644446b9766052afaaec6b4972d29dd50032ed0263574cad5a",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/liba/libarchive/libarchive13t64_3.7.2-2ubuntu0.10_amd64.deb"
+    },
+    {
+     "sha256": "85a547d2792e3d3507a27432c8f804fdac021f08cf51a61126eb76a51d553695",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libasan8_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "a03c174318368723a3fe1d0425af58f823e87faf8a34570f098c18314317adf3",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "9681352d1e2e9ae04910f27179fcb0a9977dc6aca8100d819edbdfd0c8e51854",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/libbinutils_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "70b188a86d81f30d7510aab30e25d638ed5037dded6691af1533952b71ac61de",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/brotli/libbrotli1_1.1.0-2ubuntu0.1_amd64.deb"
+    },
+    {
+     "sha256": "f7b3bfd606da7458d889cb98b87741bf24e436b379c666c221ea01ddb7abdc76",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/glibc/libc-dev-bin_2.39-0ubuntu8.13_amd64.deb"
+    },
+    {
+     "sha256": "130349d4f3ac508d349fcd822aa7b27516c27d21996e6fd1c448bc36741c2a49",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.13_amd64.deb"
+    },
+    {
+     "sha256": "b555fca8f30ef905cd855541abccfe8275245c23258e3d06158dcbf3e9c7dce7",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libcc1-0_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "2edff420ef80b4a3f3751e65c33423ef30e563122a58b759e4854ea8d84ba1b1",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/libx/libxcrypt/libcrypt-dev_4.4.36-4build1_amd64.deb"
+    },
+    {
+     "sha256": "d070d870cbcd601f39c1dda72b7ee38721ae03ae24815d1b656d723a176159e9",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/libctf-nobfd0_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "87efe5c972579f2b8a973a4c42abc4b45a190b044b5ecb941d12be89a08b48ba",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/libctf0_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "02325919a8fcfda5f0cd5de7516409530adad2ef7e11cf1b7cf78afd33121c2c",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.17_amd64.deb"
+    },
+    {
+     "sha256": "a0e034d5f62655f7176c888da29ce30578513d8fdfebccad7d0bc3decae224c2",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.9_amd64.deb"
+    },
+    {
+     "sha256": "577669ab6c521d0b874575d0a680b716cbc8bbdcd03840551c61fe249a4b7b4c",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/libgcc-13-dev_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "cfbb598141bdb90dfb7a76bd15de5c8997d555a77bee979fb3c3081d945c27d4",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "c360fc8d206f1c8a056c9198c3eae4911b21adbb2fbb985423c7d67871426cdb",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/libgprofng0_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "c55fd903e1906f38fc9ccf7ecc4f1f38c72a9a417ae2a4642cdcbfd53b3b7677",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.20.1-6ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "a6acaad5943a576e2b4046bbe9b112d65e23b7cd162608af1be03b4fd56e25ee",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libhwasan0_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "8f7ffb2b03dbad52edd6244b80ea17a08c6ac72852a0755c799cfa0ad29548d0",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/i/icu/libicu74_74.2-1ubuntu3.3_amd64.deb"
+    },
+    {
+     "sha256": "4e040926e50fb961fae9bf95660189d468336a4a17bc321872c434fc8f777e7f",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/i/isl/libisl23_0.26-3build1.1_amd64.deb"
+    },
+    {
+     "sha256": "694c1f1df28ca9bad91ae032095dba94a16ae7f11d86e2aea3f25a9c064e1e97",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libitm1_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "0cf79113f5d193ce9af2be2ff4b2c3b30dd4e55a0b6c47f7d28f6c849ff3aa60",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/j/jansson/libjansson4_2.14-2build2_amd64.deb"
+    },
+    {
+     "sha256": "8efea5b75952f3ad1c40e6b5b31de687c297ea29f87f8b63efebb55e13467211",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/libj/libjsoncpp/libjsoncpp25_1.9.5-6build1_amd64.deb"
+    },
+    {
+     "sha256": "418e89e180a4869997c1e67c3a60c0288e47ff2c86da64a48acc6a2ae87a1622",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/k/krb5/libk5crypto3_1.20.1-6ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "0679f198b0128179e46cdf956fb2022c23c758664c00bc8efa0382d509683a8a",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.3-3build1_amd64.deb"
+    },
+    {
+     "sha256": "54b88e9bb6a98d6f4792948d6d87a1fdcfbcfef2b98498b59d71208c3cdf2c66",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/k/krb5/libkrb5-3_1.20.1-6ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "f13093e6ef78a4af392ae67106a329783b2703fa51b5b32d25f7ec335fc15f76",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/k/krb5/libkrb5support0_1.20.1-6ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "7f3f8e565401256f21d5aa562c9f92dbb63537b73aaea6283e4db5264f1598f4",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/o/openldap/libldap2_2.6.10+dfsg-0ubuntu0.24.04.1_amd64.deb"
+    },
+    {
+     "sha256": "f06e2b332ff09c8df0daa6a5daba0011ebec0b6184c05c643f049a273236683e",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/liblsan0_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "cebe6098bb3d66fdacac9dc6fe406a651216d9c00f27c3f9c159d15d96cdf864",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/m/mpclib3/libmpc3_1.3.1-1build1.1_amd64.deb"
+    },
+    {
+     "sha256": "aebc1c8b69a1f98bb43dfc268daecd181116dbf40b13ee4e822eb4bdd52b493a",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/m/mpfr4/libmpfr6_4.2.1-1build1.1_amd64.deb"
+    },
+    {
+     "sha256": "6df9ad33bf0962b5a1c290cf463920e5f1ca99a127e0084611faf8ddfa31d3c9",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.59.0-1ubuntu0.5_amd64.deb"
+    },
+    {
+     "sha256": "a6c85d1303ae90b6a3209d73c4f047f82c27cdc963c48adfd95dd7abca64f039",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build1_amd64.deb"
+    },
+    {
+     "sha256": "ef8be0428c8a6c95fd09c9db486d492b4ac6aced95d39f4614aa1dc00aee8814",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libquadmath0_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "e9ee69963ff1a56378b9c5ffdd21ea0feaec9647c522349b7612b25103490528",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/r/rhash/librhash0_1.4.3-3build1_amd64.deb"
+    },
+    {
+     "sha256": "967a39dbc14236d1580ede01d80fd78444668572e716734e1ac66c175052594e",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2build7_amd64.deb"
+    },
+    {
+     "sha256": "6e9e95a9ff7b71109f059d0521663b6057e588409d76953e964276a82e06c8cb",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-5ubuntu3.2_amd64.deb"
+    },
+    {
+     "sha256": "1c45409d23646a2526f88ac894e415ea8a111e967a0f4904632b66262b3bb536",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-5ubuntu3.2_amd64.deb"
+    },
+    {
+     "sha256": "78361191154e26b78f83ebe2ca6c9eff1edd12ff1ce1a5ed048b6c6187d83c81",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/b/binutils/libsframe1_2.42-4ubuntu2.12_amd64.deb"
+    },
+    {
+     "sha256": "f9b019abe7ccae2d618108305f2f14eec8e52377623cbee1bcb11494a93156e2",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/libs/libssh/libssh-4_0.10.6-2ubuntu0.6_amd64.deb"
+    },
+    {
+     "sha256": "5e1ad07b7381a525c63f02bf0132ca4d57d496f1500812dbf0ef2d16ba584f59",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-13/libstdc++-13-dev_13.3.0-6ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "ff93cd529ba72f2ec382dba0c8a5cb9afeba9f2406c74ff65773f740d274a168",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libtsan2_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "856177a609220daf3ceae87bd31df6945fcc2d930ec4328d2ae00d2bd6a1196e",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/g/gcc-14/libubsan1_14.2.0-4ubuntu2~24.04.2_amd64.deb"
+    },
+    {
+     "sha256": "72a1856b30af1e533494ab90742a2446f4491b15ddebcade6661a6e8d61b4359",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/libu/libuv1/libuv1t64_1.48.0-1.1build1_amd64.deb"
+    },
+    {
+     "sha256": "c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb"
+    },
+    {
+     "sha256": "e262d0bc15e79084d4d2b4f56bb208716f2cc4d4361309d9a6ea7d6a01f00a40",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/l/linux/linux-libc-dev_6.8.0-155.155_amd64.deb"
+    },
+    {
+     "sha256": "1fe6a815b56c7b6e9ce4086a363f09444bbd0a0d30e230c453d0b78e44b57a99",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/m/make-dfsg/make_4.3-4.1build2_amd64.deb"
+    },
+    {
+     "sha256": "7eb710fe148d224c159ddec1ceb0ba53ead52a80a6793dcdae1474acf20d8f71",
+     "url": "https://snapshot.ubuntu.com/ubuntu/20261220T000000Z/pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.2-0ubuntu7_amd64.deb"
+    }
+   ],
+   "requested": [
+    "cmake",
+    "g++",
+    "make"
+   ],
+   "snapshot": "20261220T000000Z"
+  },
+  "docker.io/library/ubuntu:24.04 libstdc++6": {
+   "files": [],
+   "requested": [
+    "libstdc++6"
+   ],
+   "snapshot": "20261220T000000Z"
+  }
+ }
+}

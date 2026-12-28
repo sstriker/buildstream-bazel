@@ -1,0 +1,16 @@
+"""An image that convert-dockerfile wrote the targets of."""
+
+module(name = "dockerfile_example")
+
+bazel_dep(name = "dockerfile_rules")
+local_path_override(
+    module_name = "dockerfile_rules",
+    path = "../rules",
+)
+
+local_path_override(
+    module_name = "buildstream_bazel",
+    path = "../..",
+)
+
+include("//app:Dockerfile.MODULE.bazel")

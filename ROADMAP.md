@@ -77,6 +77,18 @@ transition cleanly.
     sources, for example by only doing so if files get added or removed.
   - Assemble the artifacts of elements from what the converted targets build,
     and let dependents use these.
+- **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes
+  `convert-dockerfile`, which so far has built two small images with Bazel. What is
+  left, in order:
+  - Try it on Dockerfiles of actual projects, to find out what matters most.
+  - Build on a Bonanza cluster. Repository rules that watch the build context, and
+    the toolchain that has the image as a source directory, are what may need work.
+  - Convert shared libraries, which now make a project run as a whole.
+  - Recognizers for Meson, Cargo, `pip` and Go, of which the first two can use
+    existing converters. Others that download need to be pinned like packages are.
+  - Versions of packages, and distributions other than Ubuntu.
+  - Extract each layer just once. A command that isn't recognized starts with
+    extracting the whole image.
 - **Bonanza: support any BuildStream project.** The goal: take a project, run one
   tool, invoke Bonanza once, and get a fine-grained build that is cheap to iterate
   on. Someone else who does so on the same cluster gets cache hits, which still

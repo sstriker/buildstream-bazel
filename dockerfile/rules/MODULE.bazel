@@ -1,0 +1,13 @@
+"""Rules that the targets that convert-dockerfile writes use."""
+
+module(name = "dockerfile_rules")
+
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+
+# Has the converter.
+bazel_dep(name = "buildstream_bazel")
+bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_pkg", version = "1.0.1")
+
+tools = use_extension("//:extensions.bzl", "tools")
+use_repo(tools, "dockerfile_tools")

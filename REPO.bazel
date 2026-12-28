@@ -4,6 +4,7 @@ ignore_directories([
     ".git",
     "bonanza",
     "build",
+    "dockerfile",
     "docs",
     "examples",
     "experiments",

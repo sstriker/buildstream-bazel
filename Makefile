@@ -8,7 +8,7 @@
         buildbarn-up buildbarn-down bb-clientd-up bb-clientd-down e2e-hello-bbclientd install-bazelisk install-cmake \
         fetch-fmt fetch-zlib fetch-spdlog fetch-nlohmann-json fetch-catch2 fetch-libpng fetch-abseil fetch-protobuf fetch-googletest fetch-eigen fetch-llvm fetch-vtk fetch-survey \
         fetch-re2 fetch-boost-core fetch-zstd fetch-libevent fetch-libxml2 fetch-brotli fetch-mbedtls fetch-cutlass fetch-cuda-samples fetch-openblas fetch-sdl fetch-curl fetch-grpc fetch-buildbox fetch-glog fetch-glm fetch-cryptoauthlib fetch-bde fetch-survey-regression \
-        survey-gazelle survey-multiplatform update-golden record-fixtures lint vet fmt staticcheck check-cmake-toolchain clean
+        survey-gazelle survey-multiplatform update-golden record-fixtures lint vet fmt staticcheck lint-dockerfile check-cmake-toolchain clean
 
 # Pinned external tool versions. Hard-failed at runtime by the converter,
 # enforced softly here for dev-loop visibility.
@@ -1656,6 +1656,12 @@ staticcheck:
 GOLANGCI_LINT_VERSION ?= v2.12.2
 lint-complexity:
 	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
+
+# dockerfile/ is a Go module of its own, which the targets above don't include.
+lint-dockerfile:
+	cd dockerfile && $(GO) vet ./... && \
+	$(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./... && \
+	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run -c ../.golangci.yml
 
 # Per-toolchain check targets. Only the gates that actually exec
 # the corresponding tool gate on the matching check target; render-

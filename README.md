@@ -262,6 +262,7 @@ implementation.
 | `cmd/build-tracer/` | Process tracer for the autotools native path (native ptrace + strace fallback, canonical output). |
 | `cmd/convert-element-trace/` | Trace + `make -np` → native cc rules. |
 | `converter/` | The cmake converter. cmake File API codemodel + `--trace-expand` → native cc rules. |
+| `dockerfile/` | `convert-dockerfile`: a Dockerfile → a target for each of its steps, and for each file of CMake projects. See [`dockerfile/README.md`](dockerfile/README.md). |
 | `internal/` | Shared packages — CAS, REAPI, manifest, shadow tree, fidelity, the `.bst` element parser, regression, sourcecheckout, exports, etc. See [`docs/codebase-map.md`](docs/codebase-map.md). |
 | `testdata/meta-project/` | End-to-end fixtures driven by the gates under `scripts/`. |
 | `docs/` | Architecture, codebase map, design specs. See [`ROADMAP.md`](ROADMAP.md) for what's planned. |

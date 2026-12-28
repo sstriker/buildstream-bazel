@@ -75,6 +75,27 @@ jobs:
       - uses: ./.github/actions/post-failure-tail
         if: failure()
 
+  dockerfile:
+    name: convert-dockerfile
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dockerfile/go.mod
+          cache-dependency-path: dockerfile/go.sum
+
+      - name: Lint
+        run: make lint-dockerfile 2>&1 | tee -a /tmp/cijob.log
+
+      # Only has unit tests if the runner doesn't permit user namespaces.
+      - name: Tests
+        run: scripts/meta-dockerfile.sh 2>&1 | tee -a /tmp/cijob.log
+
+      - uses: ./.github/actions/post-failure-tail
+        if: failure()
+
   e2e:
     name: End-to-end (cmake)
     runs-on: ubuntu-24.04
