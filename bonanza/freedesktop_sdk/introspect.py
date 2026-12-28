@@ -40,6 +40,7 @@ none of these need to be converted first: library_<name>, and installed_headers.
 """
 
 import collections
+import errno
 import filecmp
 import glob
 import json
@@ -49,11 +50,15 @@ import shlex
 import shutil
 import struct
 import sys
+import traceback
 
 import build_element
 import interfaces
 import narrow
 from interfaces import HEADER, LIBRARY, Interface
+
+# Others are due to the worker, so don't tell anything about the element.
+PATH_ERRORS = (errno.ENOENT, errno.EEXIST, errno.ENOTDIR, errno.EISDIR)
 
 # Inside of the sandbox.
 DIRECTORY = interfaces.Build.DIRECTORY
@@ -638,7 +643,18 @@ def main():
         introspection = Introspection(
             converter, options, *map(os.path.abspath, (sources, "none", rootfs, output)),
             interfaces.load_all(artifacts))
-        introspection.execute()
+        try:
+            introspection.execute()
+        except (Exception, SystemExit) as error:
+            if isinstance(error, OSError) and error.errno not in PATH_ERRORS:
+                raise
+            # A command that runs before the build system failed, or this script.
+            # Dependents should not depend on that, so treat it like a refusal.
+            traceback.print_exc()
+            shutil.rmtree(output)
+            os.makedirs(output)
+            build_element.write(output + "/failure.json", json.dumps(
+                {"tier": 2, "code": "introspection-error", "message": str(error)[-1000:]}, indent=1))
         shutil.rmtree(introspection.tmp, ignore_errors=True)
 
 
