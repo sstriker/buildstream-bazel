@@ -10,7 +10,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -138,6 +140,10 @@ type Introspect struct {
 	// fallback path reads them via emitFallbackPlaceholder.
 	InstallPlan  InstallPlan
 	BuildOptions []BuildOption
+	// Installed has the destination of each file or directory that gets
+	// installed. Files that targets create have their path in the build
+	// directory, and symbolic links just a name.
+	Installed map[string]string
 }
 
 // Load reads the meson-info directory and returns a parsed Introspect.
@@ -168,26 +174,19 @@ func Load(metaInfoDir string) (*Introspect, error) {
 			return nil, err
 		}
 	}
-	// intro-install_plan.json + intro-buildoptions.json — optional
+	// intro-install_plan.json, intro-buildoptions.json, intro-installed.json — optional
 	// for backward compat with offline --info-dir fixtures
 	// recorded before Phase B landed. Missing files leave the
 	// fields zero-valued; the fallback emitter treats an empty
 	// InstallPlan as "nothing to place" and refuses cleanly.
-	planPath := filepath.Join(metaInfoDir, "intro-install_plan.json")
-	if _, err := os.Stat(planPath); err == nil {
-		if err := readJSON(planPath, &out.InstallPlan); err != nil {
+	for name, value := range map[string]any{
+		"intro-install_plan.json": &out.InstallPlan,
+		"intro-buildoptions.json": &out.BuildOptions,
+		"intro-installed.json":    &out.Installed,
+	} {
+		if err := readJSON(filepath.Join(metaInfoDir, name), value); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("stat %s: %w", planPath, err)
-	}
-	optsPath := filepath.Join(metaInfoDir, "intro-buildoptions.json")
-	if _, err := os.Stat(optsPath); err == nil {
-		if err := readJSON(optsPath, &out.BuildOptions); err != nil {
-			return nil, err
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("stat %s: %w", optsPath, err)
 	}
 	return out, nil
 }

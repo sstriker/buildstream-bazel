@@ -112,7 +112,7 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	fs.StringVar(&a.outReport, "out-report", "", "write JSON here with the custom targets that got left out, as they can't be converted while no library or program needs them (optional)")
 	fs.StringVar(&a.outExports, "out-exports", "", "write an imports manifest here, which has the libraries that get installed (optional)")
 	fs.StringVar(&a.elementSourceRoot, "element-source-root", "", "absolute path of the directory that is the Bazel package, if it isn't the one with the project's meson.build but one above it (optional)")
-	fs.StringVar(&a.outBundleDir, "out-bundle-dir", "", "directory for synthesized pkg-config bundle (optional; v1 emits an empty bundle)")
+	fs.StringVar(&a.outBundleDir, "out-bundle-dir", "", "directory that gets what \"meson install\" would install, with empty files for what needs to be built. Other projects can be configured with this (optional)")
 	fs.StringVar(&a.importsManifest, "imports-manifest", "", "path to JSON imports manifest mapping cross-element meson dependency names to Bazel labels (optional)")
 	var mesonArgs string
 	fs.StringVar(&mesonArgs, "meson-args", "", "additional arguments to pass to `meson setup` (FDSDK's meson-local slot). Whitespace-split.")
@@ -295,7 +295,7 @@ func run(a args) error {
 					FallbackInstallTarget: fallbackInstallTarget(a.bazelPackagePath),
 				})
 				if placeholderErr == nil && len(placeholderPkg.Targets) > 0 {
-					pkg = placeholderPkg
+					pkg, report = placeholderPkg, &Report{}
 					err = nil
 				}
 				// placeholderErr != nil OR zero targets: leave
@@ -323,6 +323,11 @@ func run(a args) error {
 		return err
 	}
 
+	if a.outBundleDir != "" {
+		if report.Bundle, err = writeBundle(a.outBundleDir, intro, buildDir); err != nil {
+			return err
+		}
+	}
 	if a.outReport != "" {
 		if err := writeJSONFile(a.outReport, report); err != nil {
 			return err
@@ -334,15 +339,6 @@ func run(a args) error {
 		}
 	}
 
-	if a.outBundleDir != "" {
-		// v1: emit an empty bundle directory. The genrule contract
-		// requires the declared output to exist; the synthesis of
-		// a real pkg-config tree is queued in
-		// docs/architecture.md.
-		if err := os.MkdirAll(a.outBundleDir, 0o755); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

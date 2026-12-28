@@ -119,6 +119,9 @@ type Report struct {
 	// Refused are the targets that got left out.
 	Refused []Refusal `json:"refused"`
 
+	// Bundle describes the bundle, if one was asked for.
+	Bundle *Bundle `json:"bundle,omitempty"`
+
 	// libraries has the rules for libraries that get installed, by the name
 	// that -l takes.
 	libraries map[string]string
