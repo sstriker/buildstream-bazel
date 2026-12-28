@@ -79,9 +79,13 @@ func runMesonSetup(ctx context.Context, opts mesonOptions) (string, error) {
 }
 
 // dependencyVariables tell pkg-config and compilers where to find the
-// dependencies of a project.
+// dependencies of a project. The other ones let callers observe which of these
+// get used: with a linker of their own, or what the dynamic loader logs.
 var dependencyVariables = []string{
+	"COMPILER_PATH",
 	"CPATH",
+	"LD_DEBUG",
+	"LD_DEBUG_OUTPUT",
 	"LD_LIBRARY_PATH",
 	"LIBRARY_PATH",
 	"PKG_CONFIG_LIBDIR",

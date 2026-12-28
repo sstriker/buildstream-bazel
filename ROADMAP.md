@@ -35,22 +35,19 @@ transition cleanly.
 - **Bonanza: convert the elements of freedesktop-sdk, in one build graph.**
   [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
   how `@converted_sdk` does so. What is left:
-  - **First:** make edits incremental, as `docs/architecture.md` describes. The
-    rules in `bonanza/` have conversions depend on builds of entire elements, so
-    an edit of a `.c` file repeats these for everything that uses the element.
-    Have dependents configure with headers, configuration and placeholders for
-    libraries (`internal/synthprefix`), and get what an element installs from
-    its build system instead of a build. Test by editing `libdrm` and building
-    `libva`: that should compile one file. Also needed, and best done together
-    as these repeat the builds of all elements: a way to edit the sources of one
-    element, a fixed host name, as `components/cmake` records it, and only
-    building the tracer again if its own sources change.
-  - Convert elements from their sources where possible. All of them use
-    recordings of their builds now, which are only meant for build systems that
-    can't tell what they would do. Have the kind of an element determine which
-    converter it gets: the ones for CMake (76 elements), Meson (137), Python
-    (124) and Cargo. Only fall back to a recording for what those refuse, and
-    report that they did.
+  - **First:** make edits incremental, as `docs/architecture.md` describes. For
+    Meson, dependents get configured with an interface of the element, that has
+    placeholders for what needs to be built. What is left:
+    - Try this on a cluster: compare the interfaces of all Meson elements to
+      what these install, and measure an edit of `libdrm` when building `libva`.
+    - Have the converters for CMake and Python yield interfaces as well.
+    - Best done together, as these repeat the builds of all elements: use
+      interfaces for those builds, a way to edit the sources of one element, a
+      fixed host name, as `components/cmake` records it, and only building the
+      tracer again if its own sources change.
+  - Build what the converters for CMake (76 elements), Meson (137), Python (124)
+    and Cargo yield for all elements. So far, all have been converted, but only
+    some have been built.
   - Finish `convert-element-cargo`, and have the converters for Meson and Python
     use it for the crates that such projects have. Rust is most of what is
     missing.

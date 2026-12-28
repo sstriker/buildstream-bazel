@@ -2,10 +2,10 @@
 
     introspect.py <converter> <options.json> <sources> <rootfs> <output> [<name>=<artifact>...]
 
-The sources are those that narrow.py stages. This runs the commands of the element in the sandbox that build_element.py
-describes, but with the converter in place of the build system. That thereby
-gets the same arguments, environment and dependencies. Commands stop once it is
-done, so nothing gets compiled.
+The sources are those that narrow.py stages. This runs the commands of the
+element in the sandbox that build_element.py describes, but with the converter
+in place of the build system. That thereby gets the same arguments, environment
+and dependencies. Nothing gets compiled.
 
 The output is a directory that contains:
 
@@ -14,17 +14,36 @@ The output is a directory that contains:
                         format of an imports manifest, and the "headers" that get used:
                         names of the elements that these are from
     failure.json        why the element can't be converted, instead of the others
+    sandbox.json        the names of dependencies of which an interface suffices for
+                        commands that generate code
+    interface/          what the element installs, if the converter can tell
+
+An interface is an artifact in which files that need to be built are empty:
+
+    placeholders.json   the kind of each of these files
+    generated.json      paths in the build directory of files that targets write
+    needed.json         libraries of the element that its shared libraries use
+    uses.json           names of elements with libraries that it links
+    complete            exists if the conversion has all else that is installed
+
+It can be passed in place of the artifact of a dependency. Then dependencies
+don't have to be built, nor does an edit of their code repeat conversions. Most
+of what build systems do is look for files, but projects may also run programs,
+or check that libraries have a function. If that involves a placeholder, the
+output is just needed.json, with the names of the elements to pass artifacts of.
 
 Labels refer to dependencies by names that all converted elements provide, so
 none of these need to be converted first: library_<name>, and installed_headers.
 """
 
 import collections
+import glob
 import json
 import os
 import re
 import shlex
 import shutil
+import struct
 import sys
 
 import build_element
@@ -82,16 +101,50 @@ for argument; do
         PATH="${{PATH#{0}/bin:}}"
         {0}/convert-element-meson --element-source-root={2} --bazel-package-path={3} --imports-manifest={0}/imports.json \\
             --out-build={0}/files/BUILD.bazel --out-exports={0}/exports.json --out-report={0}/report.json \\
-            --out-failure={0}/failure.json -- "$@" 2> {0}/log
+            --out-failure={0}/failure.json --out-log={0}/meson-log --out-bundle-dir={0}/bundle -- "$@" 2> {0}/log
         echo $? > {0}/status
         cat {0}/log >&2
         exit 113
+        ;;
+    install)
+        [ -e {0}/status ] || break
+        mkdir -p "${{DESTDIR:?}}"
+        cp -a {0}/bundle/. "$DESTDIR"
+        exit
         ;;
     -*) ;;
     *) break ;;
     esac
 done
+[ -e {0}/status ] && exit
 exec {1} "$@"
+"""
+
+# There is nothing to build once the project is converted.
+NINJA = """\
+#!/bin/sh
+[ -e {0}/status ] || exec {1} "$@"
+for argument; do
+    [ "$argument" = install ] && exec {0}/bin/meson install
+done
+exit 0
+"""
+
+# Checks can use a library in a way for which it needs to be the real one.
+LINKER = """\
+#!/bin/sh
+/usr/bin/{1} "$@" && exit
+status=$?
+printf '%s\\n' "$@" >> {0}/failed_links
+exit $status
+"""
+
+# In place of programs that need to be built.
+PROGRAM = """\
+#!/bin/sh
+echo {1} >> {0}/used_programs
+echo "{1} is a placeholder" >&2
+exit 127
 """
 
 PYPROJECT = """\
@@ -126,9 +179,49 @@ WRAPPERS = {
 }
 
 LIBRARY = re.compile(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)")
+HEADER = "placeholder of "
+WORD = re.compile(r"[\w.+-]+")
+SCRIPT = re.compile(r".*\.(py|sh|pl|in)|[^.]+")
+# These need the libraries of any dependency.
+LINKING = {"cc", "gcc", "g++", "c++", "clang", "ld", "g-ir-scanner", "g-ir-compiler", "vapigen"}
+LIBRARY_DIRECTORIES = ("/usr/lib/x86_64-linux-gnu", "/usr/lib")
 DISTRIBUTION = re.compile(r"usr/lib/python[^/]+/site-packages/([^/]+)-[^-/]+\.(?:dist|egg)-info(?:/METADATA|/PKG-INFO)?")
 INCLUDE = re.compile(rb"^[ \t]*#[ \t]*(?:include|include_next|import)[ \t]*[<\"]([^>\"\n]+)[>\"]", re.M)
 CODE = re.compile(r".*\.([chS]|cc|cpp|cxx|c\+\+|C|H|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|in|cmake|m|mm)")
+
+
+class Interface(build_element.Artifact):
+    """What an element installs, with placeholders for what needs to be built."""
+
+    def __init__(self, path):
+        super().__init__(path)
+        with open(path + "/placeholders.json", encoding="utf-8") as f:
+            self.placeholders = json.load(f)
+        with open(path + "/uses.json", encoding="utf-8") as f:
+            self.uses = json.load(f)
+
+
+def loaded_libraries(path):
+    """Returns the names of libraries that a program or library loads."""
+    with open(path, "rb") as f:
+        data = f.read()
+    # Only 64-bit programs of this architecture can run.
+    if data[:6] != b"\x7fELF\x02\x01":
+        return []
+    offset, size, count = struct.unpack_from("<Q14xHH", data, 32)
+    headers = [struct.unpack_from("<IIQQQQQQ", data, offset + i * size) for i in range(count)]
+    tags = [
+        struct.unpack_from("<QQ", data, begin + i)
+        for kind, _, begin, _, _, length, _, _ in headers if kind == 2
+        for i in range(0, length, 16)]
+    # The address of the names, of which this needs the offset.
+    names = next((
+        value - address + begin
+        for tag, value in tags if tag == 5
+        for kind, _, begin, address, _, length, _, _ in headers if kind == 1 and address <= value < address + length), 0)
+    return [
+        data[names + value:data.index(b"\0", names + value)].decode()
+        for tag, value in tags if tag == 1]
 
 
 class Dependencies:
@@ -241,6 +334,8 @@ class Introspection(build_element.Build):
         self.dependencies = None
 
     def run(self, command, environment, directory, wrapper=()):
+        # The dynamic loader logs which libraries it looks for.
+        environment = environment | {"LD_DEBUG": "files", "LD_DEBUG_OUTPUT": DIRECTORY + "/loaded"}
         try:
             super().run(command, environment, directory, wrapper)
         except SystemExit:
@@ -264,33 +359,166 @@ class Introspection(build_element.Build):
         return os.path.exists(self.tmp + "/introspection/status")
 
     def execute(self):
+        directory = self.tmp + "/introspection"
+        os.makedirs(directory + "/bin")
+        os.mkdir(directory + "/ld")
+        try:
+            self.convert(directory)
+        except SystemExit:
+            # That may be due to a placeholder.
+            if not self.report_needed(directory):
+                raise
+            return
+        if self.report_needed(directory):
+            return
+        self.collect(directory)
+        if os.path.exists(directory + "/bundle") and not os.path.exists(self.output + "/failure.json"):
+            self.install(directory)
+
+    def convert(self, directory):
         spec = self.spec
         self.stage_dependencies()
+        self.stage_placeholders()
         self.integrate()
         for path in ("/proc", "/dev", "/tmp", spec["directory"], spec["install-root"]):
             self.stage.directory(path)
         self.stage_sources(spec["build-root"])
         self.stage.directory(spec["directory"])
-        directory = self.tmp + "/introspection"
-        os.makedirs(directory + "/bin")
         shutil.copy(self.converter, directory)
         tool, script = WRAPPERS[os.path.basename(self.converter)]
-        with open("%s/bin/%s" % (directory, tool), "w", encoding="utf-8") as f:
-            f.write(script.format(
-                DIRECTORY, "/usr/bin/" + tool, shlex.quote(spec["build-root"]), shlex.quote(self.options["package_path"])))
-        os.chmod(f.name, 0o755)
+        self.wrap(directory + "/bin/" + tool, script.format(
+            DIRECTORY, "/usr/bin/" + tool, shlex.quote(spec["build-root"]), shlex.quote(self.options["package_path"])))
+        for linker in ("ld", "ld.bfd", "ld.gold", "ld.lld"):
+            if os.path.exists(self.stage.locate("/usr/bin/" + linker)):
+                self.wrap("%s/ld/%s" % (directory, linker), LINKER.format(DIRECTORY, linker))
         self.dependencies = Dependencies(self, self.options["repositories"])
         build_element.write(directory + "/imports.json", json.dumps(self.dependencies.manifest()))
-        environment = dict(spec["public"]["environment"])
-        environment["PATH"] = "%s/bin:%s" % (DIRECTORY, environment.get("PATH", "/usr/bin:/usr/sbin"))
-        for command in spec["commands"]:
-            self.run(command, environment, spec["directory"])
+        self.environment = dict(spec["public"]["environment"])
+        self.environment["PATH"] = "%s/bin:%s" % (DIRECTORY, self.environment.get("PATH", "/usr/bin:/usr/sbin"))
+        self.commands = collections.deque(spec["commands"])
+        while self.commands:
+            self.run(self.commands.popleft(), self.environment | {"COMPILER_PATH": DIRECTORY + "/ld"}, spec["directory"])
             if self.finished():
                 break
         else:
             build_element.write(directory + "/failure.json", json.dumps(
                 {"tier": 1, "code": "build-system-not-used", "message": "No command runs %s" % tool}))
-        self.collect(directory)
+
+    @staticmethod
+    def wrap(path, script):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(script)
+        os.chmod(path, 0o755)
+
+    def placeholders(self):
+        """Yields the names of elements, with paths and kinds of their placeholders."""
+        for location, names in self.spec["layout"]:
+            for name in names:
+                artifact = self.artifacts[name]
+                if isinstance(artifact, Interface):
+                    for path, kind in artifact.placeholders.items():
+                        yield name, location.rstrip("/") + "/" + path, kind
+
+    def stage_placeholders(self):
+        """Has placeholders tell that they get used, for those that can."""
+        for name, path, kind in self.placeholders():
+            full = self.stage.locate(path)
+            # Another element may have replaced it.
+            if not os.path.isfile(full) or os.path.getsize(full):
+                continue
+            if kind == "program" or kind == "link" and "/bin/" in path:
+                os.unlink(full)
+                self.wrap(full, PROGRAM.format(DIRECTORY, shlex.quote(name)))
+            elif re.search(r"\.(h|hh|hpp|hxx)$", path):
+                os.unlink(full)
+                build_element.write(full, "#error %s%s\n" % (HEADER, name))
+
+    def report_needed(self, directory):
+        """Writes which elements need to be built, as placeholders don't suffice."""
+        elements = set()
+        libraries = collections.defaultdict(set)
+        for name, path, kind in self.placeholders():
+            if kind in ("library", "link"):
+                libraries[os.path.basename(path)].add(name)
+        for name, path in ((n, p) for _, names in self.spec["layout"] for n in names for p in self.artifacts[n].links):
+            if isinstance(self.artifacts[name], Interface) and LIBRARY.fullmatch(path):
+                libraries[os.path.basename(path)].add(name)
+        if os.path.exists(directory + "/used_programs"):
+            with open(directory + "/used_programs", encoding="utf-8") as f:
+                elements.update(f.read().split("\n"))
+        if os.path.exists(directory + "/failed_links"):
+            with open(directory + "/failed_links", encoding="utf-8", errors="replace") as f:
+                for argument in f.read().split("\n"):
+                    if argument.startswith("-l:"):
+                        elements |= libraries[argument[3:]]
+                    elif argument.startswith("-l"):
+                        elements |= libraries["lib%s.so" % argument[2:]] | libraries["lib%s.a" % argument[2:]]
+                    else:
+                        elements |= libraries[os.path.basename(argument)]
+        for path in glob.glob(directory + "/loaded.*"):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for library in set(re.findall(r"file=(\S+) \[", f.read())):
+                    elements |= libraries[os.path.basename(library)]
+        for name in ("meson-log", "log"):
+            if os.path.exists("%s/%s" % (directory, name)):
+                with open("%s/%s" % (directory, name), encoding="utf-8", errors="replace") as f:
+                    elements.update(re.findall(r"#error %s(\S+)" % HEADER, f.read()))
+        elements.discard("")
+        if elements:
+            build_element.write(self.output + "/needed.json", json.dumps(sorted(elements)))
+        return bool(elements)
+
+    def install(self, directory):
+        """Runs the other commands, which install the bundle and may alter it."""
+        spec = self.spec
+        self.wrap(directory + "/bin/ninja", NINJA.format(DIRECTORY, "/usr/bin/ninja"))
+        try:
+            for command in self.commands:
+                build_element.Build.run(self, command, self.environment, spec["directory"])
+        except SystemExit as error:
+            print("There is no interface: %s" % error, file=sys.stderr)
+            return
+        self.stage.resolved = {"": ""}
+        output, self.output = self.output, self.output + "/interface"
+        os.mkdir(self.output)
+        super().collect("%s/%s" % (self.stage.root, self.stage.directory(spec["install-root"])))
+        build_element.write(self.output + "/public.json", json.dumps(spec["public"], indent=0, sort_keys=True))
+        with open(directory + "/report.json", encoding="utf-8") as f:
+            bundle = json.load(f)["bundle"]
+        # Commands may have moved files.
+        kinds = {os.path.basename(path): (path, kind) for path, kind in bundle["placeholders"].items()}
+        placeholders, generated, moved = {}, {}, {}
+        for path in build_element.Artifact(self.output).files():
+            original, kind = kinds.get(os.path.basename(path), (None, None))
+            if kind and not os.path.getsize("%s/files/%s" % (self.output, path)):
+                placeholders[path] = kind
+                moved[original] = path
+                if original in bundle["generated"]:
+                    generated[path] = bundle["generated"][original]
+        build_element.write(self.output + "/placeholders.json", json.dumps(placeholders, indent=0, sort_keys=True))
+        build_element.write(self.output + "/generated.json", json.dumps(generated, indent=0, sort_keys=True))
+        build_element.write(self.output + "/needed.json", json.dumps({
+            moved[path]: [moved[other] for other in others if other in moved]
+            for path, others in bundle["needed"].items() if path in moved
+        }, indent=0, sort_keys=True))
+        with open(output + "/build_files.json", encoding="utf-8") as f:
+            repositories = set(re.findall(r"@(bst_\w+)//:library_", f.read()))
+        build_element.write(self.output + "/uses.json", json.dumps(sorted(
+            name for name, repository in self.options["repositories"].items() if repository in repositories)))
+        if self.is_complete(output, placeholders, generated):
+            build_element.write(self.output + "/complete", "")
+        self.output = output
+
+    @staticmethod
+    def is_complete(output, placeholders, generated):
+        """Whether elements that use this one can be compiled without its artifact."""
+        with open(output + "/build_files.json", encoding="utf-8") as f:
+            text = json.load(f).get(".", "")
+        return not any(
+            "/site-packages/" in path or
+            re.match(r"usr/(include|lib)/.*\.(h|hh|hpp|hxx|inc)$", path) and
+            not re.search(r'^    outs? = [^\]\n]*"%s"' % re.escape(generated.get(path, "?")), re.sub(r",\n +", ", ", re.sub(r"\[\n +", "[", text)), re.M)
+            for path in placeholders)
 
     def collect(self, directory):
         if os.path.exists(directory + "/failure.json"):
@@ -316,6 +544,7 @@ class Introspection(build_element.Build):
             if "BUILD.bazel" in names:
                 with open(path + "/BUILD.bazel", encoding="utf-8") as f:
                     files[os.path.relpath(path, directory + "/files")] = prefix.sub('"//', f.read())
+        report.pop("bundle", None)
         for element in report.pop("elements", ()):
             report["exports"] += element.get("exports") or ()
         if not self.converter.endswith("/convert-element-cargo"):
@@ -324,6 +553,58 @@ class Introspection(build_element.Build):
         report = json.loads(prefix.sub('"//', json.dumps(report)))
         build_element.write(self.output + "/report.json", json.dumps(report, indent=1, sort_keys=True))
         build_element.write(self.output + "/build_files.json", json.dumps(files, indent=0, sort_keys=True))
+        build_element.write(self.output + "/sandbox.json", json.dumps(self.sufficing("\n".join(files.values()))))
+
+    def sufficing(self, text):
+        """Names of elements of which the commands in build files don't need anything that has to be built."""
+        interfaces = {name for name, artifact in self.artifacts.items() if isinstance(artifact, Interface)}
+        words = set()
+        for rule in re.findall(r"^genrule\(.*?^\)", text, re.M | re.S):
+            words.update(WORD.findall(rule))
+        if not interfaces or not words:
+            return sorted(interfaces)
+        if words & LINKING:
+            return []
+        # Scripts may run others.
+        for path, _, names in os.walk("%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"]))):
+            for name in names:
+                full = "%s/%s" % (path, name)
+                if SCRIPT.fullmatch(name) and os.path.isfile(full) and not os.path.islink(full):
+                    with open(full, encoding="utf-8", errors="replace") as f:
+                        words.update(WORD.findall(f.read()))
+        needed = {name for name, path, _ in self.placeholders() if os.path.basename(path) in words}
+        # What programs load, including modules of the interpreters.
+        libraries = {}
+        for name in interfaces:
+            for path in [*self.artifacts[name].placeholders, *self.artifacts[name].links]:
+                libraries.setdefault(os.path.basename(path), name)
+        directory = "%s/%s" % (self.stage.root, self.stage.directory("/usr/bin"))
+        queue = ["%s/%s" % (directory, name) for name in os.listdir(directory) if name in words]
+        queue += glob.glob("%s/%s/python3*/lib-dynload/*.so" % (self.stage.root, self.stage.directory("/usr/lib")))
+        seen = set()
+        while queue:
+            path = queue.pop()
+            if not os.path.isfile(path):
+                continue
+            for library in loaded_libraries(path):
+                if library in libraries:
+                    needed.add(libraries[library])
+                elif library not in seen:
+                    seen.add(library)
+                    queue += [self.stage.locate("%s/%s" % (d, library)) for d in LIBRARY_DIRECTORIES]
+        # Their own libraries need to exist as well.
+        queue = list(needed)
+        while queue:
+            for name in self.artifacts[queue.pop()].uses:
+                if name in interfaces and name not in needed:
+                    needed.add(name)
+                    queue.append(name)
+        return sorted(interfaces - needed)
+
+
+def load(path):
+    interface = os.path.exists(path + "/placeholders.json")
+    return (Interface if interface else build_element.Artifact)(path)
 
 
 def main():
@@ -335,7 +616,7 @@ def main():
     with build_element.limited_output():
         introspection = Introspection(
             converter, options, *map(os.path.abspath, (sources, "none", rootfs, output)),
-            {name: build_element.Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)})
+            {name: load(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)})
         introspection.execute()
         shutil.rmtree(introspection.tmp, ignore_errors=True)
 

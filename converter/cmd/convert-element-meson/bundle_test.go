@@ -64,9 +64,10 @@ func TestWriteBundle(t *testing.T) {
 			"usr/lib/a/plugin.so":     "library",
 			"usr/bin/tool":            "program",
 			"usr/include/generated.h": "file",
+			"usr/bin/alias":           "link",
 		},
-		Needed:  map[string][]string{"usr/lib/a/plugin.so": {"usr/lib/liba.so.1.2"}},
-		Unknown: []string{"usr/bin/alias"},
+		Needed:    map[string][]string{"usr/lib/a/plugin.so": {"usr/lib/liba.so.1.2"}},
+		Generated: map[string]string{"usr/include/generated.h": "generated.h"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)

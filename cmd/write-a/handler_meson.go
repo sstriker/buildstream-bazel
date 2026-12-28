@@ -176,9 +176,9 @@ func mesonPipelineHandler() pipelineHandler {
 //     rather than scattered Bazel-supplied paths).
 //   - Invokes //tools:convert-element-meson against it.
 //   - Produces BUILD.bazel.out + pkg-config-bundle.tar (the latter
-//     is an empty tar in v1; kept as a declared output so the
-//     genrule contract is forward-compatible with the bundle
-//     synthesis follow-up).
+//     is still empty: nothing uses what the converter writes to
+//     --out-bundle-dir yet. It is a declared output so the genrule
+//     contract doesn't have to change for that).
 //
 // hasImports tells us whether writeDepsImportsManifest wrote a
 // non-empty imports.json next to this BUILD.bazel; when true, the
@@ -283,15 +283,14 @@ genrule(
             --out-build="$(location BUILD.bazel.out)" \\
             --out-bundle-dir="$$BUNDLE_DIR" \\
             --bazel-package-path="elements/%[1]s"%[3]s%[4]s%[5]s%[6]s
-        # v1 emits an empty bundle dir. We deliberately do NOT use
-        # "tar -C $$BUNDLE_DIR ." — that includes the "." directory
+        # Nothing uses the bundle yet, so the tar is empty. We
+        # deliberately do NOT use "tar -C $$BUNDLE_DIR ." — that includes the "." directory
         # entry with the bundle dir's mtime/uid/gid, making the tar
         # non-deterministic across builds and invalidating Bazel's
         # cache for unrelated reasons. Instead, tar an explicit
         # empty file list via -T /dev/null, which produces a
         # zero-content archive that's byte-identical run-to-run.
-        # When the bundle synthesis follow-up actually populates
-        # BUNDLE_DIR, switch to a determinism-preserving
+        # To provide BUNDLE_DIR, switch to a determinism-preserving
         # invocation (--sort=name --owner=0 --group=0 --mtime=@0)
         # so producing-content stays cache-stable.
         tar -cf "$(location pkg-config-bundle.tar)" -T /dev/null

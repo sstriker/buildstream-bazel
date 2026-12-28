@@ -55,6 +55,7 @@ type args struct {
 	outExports                string
 	elementSourceRoot         string
 	outBundleDir              string
+	outLog                    string
 	importsManifest           string
 	mesonExtraArgs            []string
 	unsupportedTargetFallback bool
@@ -112,6 +113,7 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	fs.StringVar(&a.outReport, "out-report", "", "write JSON here with the custom targets that got left out, as they can't be converted while no library or program needs them (optional)")
 	fs.StringVar(&a.outExports, "out-exports", "", "write an imports manifest here, which has the libraries that get installed (optional)")
 	fs.StringVar(&a.elementSourceRoot, "element-source-root", "", "absolute path of the directory that is the Bazel package, if it isn't the one with the project's meson.build but one above it (optional)")
+	fs.StringVar(&a.outLog, "out-log", "", "copy Meson's own log here, which has the output of its checks (optional)")
 	fs.StringVar(&a.outBundleDir, "out-bundle-dir", "", "directory that gets what \"meson install\" would install, with empty files for what needs to be built. Other projects can be configured with this (optional)")
 	fs.StringVar(&a.importsManifest, "imports-manifest", "", "path to JSON imports manifest mapping cross-element meson dependency names to Bazel labels (optional)")
 	var mesonArgs string
@@ -213,6 +215,10 @@ func run(a args) error {
 			Stdout:     os.Stderr,
 			Stderr:     os.Stderr,
 		})
+		if a.outLog != "" {
+			// Also if this fails, as it may tell why.
+			err = errors.Join(err, copyFile(filepath.Join(bd, "meson-logs", "meson-log.txt"), a.outLog, 0o644))
+		}
 		if err != nil {
 			return failure.New(mesonSetupFailed, "%v", err)
 		}

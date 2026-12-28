@@ -26,6 +26,31 @@ def introspected_name(repository):
     """Returns the name of the introspected_element(), given that of the bst_element()."""
     return "introspected_" + repository.removeprefix("bst_")
 
+def interface_name(repository):
+    """Returns the name of the element_interface(), given that of the bst_element()."""
+    return "interface_" + repository.removeprefix("bst_")
+
+def has_interface(element):
+    """Whether the converter of an element can tell what it installs."""
+    return source_converter(element) == "meson"
+
+def _element_interface_impl(rctx):
+    prefix = rctx.name.removesuffix(interface_name(rctx.attr.repository))
+    introspected = Label("@@{}{}//:BUILD.bazel".format(prefix, introspected_name(rctx.attr.repository)))
+    interface = rctx.path(introspected).dirname.get_child("introspection").get_child("interface")
+    if interface.exists:
+        rctx.symlink(interface, "interface")
+    rctx.file("BUILD.bazel", """exports_files(["interface"], visibility = ["//visibility:public"])\n""" if interface.exists else "")
+
+element_interface = repository_rule(
+    implementation = _element_interface_impl,
+    doc = """What an element installs, with placeholders for what needs to be built.
+
+It is empty if the converter doesn't know. Like with artifact(), elements that use this
+one don't depend on anything else that its introspected_element() has.""",
+    attrs = {"repository": attr.string(mandatory = True, doc = "Name of the bst_element().")},
+)
+
 def _introspected_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     rootfs = rctx.path(rctx.attr._enter)
@@ -43,6 +68,33 @@ def _introspected_element_impl(rctx):
             if not is_toolchain(name, ["/include/"])
         },
     }))
+
+    # Elements that use this one, or are used by it, have the same prefix.
+    interfaces = {}
+    for name in rctx.attr.interfaces:
+        repository = Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository_name(name))))
+        interface = rctx.path(repository).dirname.get_child("interface")
+        if interface.exists:
+            interfaces[name] = str(interface.realpath)
+
+    # Interfaces suffice for most elements. If one doesn't, this gets its
+    # artifact, which builds it. Each attempt can find more of these.
+    names = {name: None for _, names in element["layout"] for name in names}
+    for _ in range(len(interfaces) + 1):
+        _introspect(rctx, python, scripts, sources, rootfs, here, {
+            name: interfaces.get(name) or artifact_path(rctx, Label(rctx.attr.dependencies[name]))
+            for name in names
+        })
+        needed = rctx.path("introspection/needed.json")
+        if not needed.exists:
+            break
+        for name in json.decode(rctx.read(needed)):
+            interfaces.pop(name)
+        rctx.delete("introspection")
+    rctx.delete("options.json")
+    rctx.file("BUILD.bazel", "")
+
+def _introspect(rctx, python, scripts, sources, rootfs, here, artifacts):
     result = rctx.execute(
         python.command + [
             scripts + "/introspect.py",
@@ -52,9 +104,8 @@ def _introspected_element_impl(rctx):
             str(rootfs.dirname),
             here + "/introspection",
         ] + [
-            "{}={}".format(name, artifact_path(rctx, Label(rctx.attr.dependencies[name])))
-            for _, names in element["layout"]
-            for name in names
+            "{}={}".format(name, path)
+            for name, path in artifacts.items()
         ],
         environment = python.environment | {
             "PYTHONPATH": scripts,
@@ -63,20 +114,19 @@ def _introspected_element_impl(rctx):
     )
     if result.return_code != 0:
         fail("Failed to convert {}:\n{}".format(rctx.name, result.stderr[-4000:]))
-    rctx.delete("options.json")
     rctx.delete("stage")
-    rctx.file("BUILD.bazel", "")
 
 introspected_element = repository_rule(
     implementation = _introspected_element_impl,
     doc = """What the converter for the build system of an element writes, in the directory introspection.
 
 The format is that of introspect.py. This only uses the narrowed_sources() of the element,
-and the artifacts of its dependencies. It does not build anything.""",
+and the interfaces of its dependencies, or artifacts of those for which these don't suffice.""",
     attrs = {
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
         "script": attr.label(mandatory = True, doc = "Repository with introspect.py and what it uses."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),

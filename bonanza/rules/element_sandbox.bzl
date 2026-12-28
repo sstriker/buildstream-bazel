@@ -1,5 +1,6 @@
 """The sandbox of an element, for actions."""
 
+load(":introspected_element.bzl", "interface_name", "introspected_name")
 load(":names.bzl", "repository_name")
 
 _ENTER = """\
@@ -35,11 +36,24 @@ def _directory(label):
     return "external/" + label.repo_name
 
 def _element_sandbox_impl(rctx):
+    prefix = rctx.name.removesuffix(sandbox_name(rctx.attr.element_name))
+
+    def repository(name):
+        return Label("@@{}{}//:BUILD.bazel".format(prefix, name))
+
+    # Elements of which nothing gets used that needs to be built don't need to be.
+    artifacts = {name: build_file.same_package_label("artifact") for name, build_file in rctx.attr.dependencies.items()}
+    introspected = repository(introspected_name(repository_name(rctx.attr.element_name)))
+    sufficing = rctx.path(introspected).dirname.get_child("introspection").get_child("sandbox.json")
+    if sufficing.exists:
+        for name in json.decode(rctx.read(sufficing)):
+            artifacts[name] = repository(interface_name(repository_name(name))).same_package_label("interface")
+
     # Nothing gets staged here: this only refers to the artifacts.
     rctx.file("sandbox.json", json.encode({
         "artifacts": {
-            name: _directory(build_file) + "/artifact"
-            for name, build_file in rctx.attr.dependencies.items()
+            name: "{}/{}".format(_directory(label), label.name)
+            for name, label in artifacts.items()
         },
         "environment": json.decode(rctx.attr.environment),
         "layout": json.decode(rctx.attr.layout),
@@ -60,8 +74,8 @@ def _element_sandbox_impl(rctx):
                 str(rctx.attr.script.same_package_label(name))
                 for name in ["build_element.py", "in_sandbox.py", "namespaces.py"]
             ] + [
-                str(build_file.same_package_label("artifact"))
-                for build_file in rctx.attr.dependencies.values()
+                str(label)
+                for label in artifacts.values()
             ],
             indent = "    ",
             prefix = "    ",
@@ -71,6 +85,8 @@ def _element_sandbox_impl(rctx):
 element_sandbox = repository_rule(
     implementation = _element_sandbox_impl,
     doc = """Lets actions run programs of the elements that an element depends on.
+
+It has the interfaces of those of which no such programs, or what these use, are needed.
 
 Prefix the command with the path of enter.sh, and declare files as input. These
 are the artifacts as a whole: workers only load what programs read.""",

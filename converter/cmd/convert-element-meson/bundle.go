@@ -17,6 +17,8 @@ const (
 	placeholderLibrary = "library"
 	placeholderProgram = "program"
 	placeholderFile    = "file"
+	// Meson doesn't tell what symbolic links refer to.
+	placeholderLink = "link"
 )
 
 // Bundle tells which files in the bundle aren't the ones that get installed.
@@ -25,8 +27,8 @@ type Bundle struct {
 	Placeholders map[string]string `json:"placeholders"`
 	// Needed has the libraries in the bundle that shared libraries link.
 	Needed map[string][]string `json:"needed"`
-	// Unknown are installed files for which Meson doesn't tell the content.
-	Unknown []string `json:"unknown"`
+	// Generated has the paths in the build directory of files that targets write.
+	Generated map[string]string `json:"generated"`
 }
 
 // writeBundle creates the tree that "meson install" would, without building.
@@ -40,7 +42,7 @@ func writeBundle(dir string, intro *Introspect, buildDir string) (*Bundle, error
 	}
 	b := &bundler{
 		dir:    dir,
-		result: &Bundle{Placeholders: map[string]string{}, Needed: map[string][]string{}, Unknown: []string{}},
+		result: &Bundle{Placeholders: map[string]string{}, Needed: map[string][]string{}, Generated: map[string]string{}},
 	}
 	kinds, installed := map[string]string{}, map[string]string{}
 	for _, t := range intro.Targets {
@@ -51,23 +53,21 @@ func writeBundle(dir string, intro *Introspect, buildDir string) (*Bundle, error
 			}
 		}
 	}
-	for _, source := range slices.Sorted(maps.Keys(intro.Installed)) {
-		if err := b.add(source, installPath(intro.Installed[source]), kinds[source]); err != nil {
-			return nil, err
-		}
-	}
 	for _, t := range intro.Targets {
 		if err := b.addLinks(t); err != nil {
 			return nil, err
 		}
 		b.addNeeded(t, buildDir, installed)
 	}
-	// Those of libraries are known, as they have other names for these.
-	b.result.Unknown = slices.DeleteFunc(b.result.Unknown, func(path string) bool {
-		_, err := os.Lstat(filepath.Join(dir, path))
-		return err == nil
-	})
-	slices.Sort(b.result.Unknown)
+	for _, source := range slices.Sorted(maps.Keys(intro.Installed)) {
+		path := installPath(intro.Installed[source])
+		if err := b.add(source, path, kinds[source]); err != nil {
+			return nil, err
+		}
+		if output, ok := strings.CutPrefix(source, buildDir+"/"); ok && b.result.Placeholders[path] == placeholderFile {
+			b.result.Generated[path] = output
+		}
+	}
 	return b.result, nil
 }
 
@@ -99,9 +99,11 @@ func (b *bundler) add(source, path, kind string) error {
 		return err
 	}
 	if !filepath.IsAbs(source) {
-		// Meson only has the names of symbolic links, not what these refer to.
-		b.result.Unknown = append(b.result.Unknown, path)
-		return nil
+		// Links to libraries exist already.
+		if _, err := os.Lstat(destination); err == nil {
+			return nil
+		}
+		kind = placeholderLink
 	}
 	info, err := os.Stat(source)
 	if kind == "" && errors.Is(err, fs.ErrNotExist) {
@@ -128,6 +130,9 @@ func (b *bundler) addLinks(t Target) error {
 	}
 	for i := 1; i < len(t.InstallFilename); i++ {
 		link := filepath.Join(b.dir, installPath(t.InstallFilename[i]))
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			return err
+		}
 		if err := os.Symlink(filepath.Base(t.InstallFilename[i-1]), link); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}

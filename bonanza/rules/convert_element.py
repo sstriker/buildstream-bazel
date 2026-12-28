@@ -65,6 +65,10 @@ class Artifact:
     def __init__(self, path):
         self.root = path + "/files"
         self.links = load(path + "/tree.json")["links"]
+        # If this is an interface, in the format of introspect.py.
+        self.placeholders, self.generated, self.needed = (
+            load("%s/%s.json" % (path, name)) if os.path.exists("%s/%s.json" % (path, name)) else {}
+            for name in ("placeholders", "generated", "needed"))
         self.files = {}
         for directory, _, names in os.walk(self.root):
             relative = directory[len(self.root) + 1:]
@@ -89,7 +93,7 @@ class Artifact:
 
     def headers(self):
         for path in [*self.files, *self.links]:
-            if is_header(path) and self.resolve(path):
+            if is_header(path) and self.resolve(path) and self.resolve(path) not in self.placeholders:
                 yield path, "%s/%s" % (self.root, self.resolve(path))
 
     def include_directories(self):
@@ -356,6 +360,13 @@ def needed_libraries(artifact, path):
     """Returns the paths of libraries of the same element that a shared library uses."""
     by_name = {os.path.basename(link): resolved for link, resolved in artifact.libraries().items()}
     result, queue = [], [path]
+    if artifact.placeholders:
+        while queue:
+            for other in artifact.needed.get(queue.pop(), ()):
+                if other != path and other not in result:
+                    result.append(other)
+                    queue.append(other)
+        return result
     while queue:
         dynamic = subprocess.run(
             ["readelf", "-dW", "%s/%s" % (artifact.root, queue.pop())],
@@ -380,15 +391,27 @@ def add_installed(options, artifact, exports, rules):
     for directory in artifact.include_directories():
         if "%s/%s" % (INSTALLED, directory) not in includes:
             includes.append("%s/%s" % (INSTALLED, directory))
+    generated = []
+    for path, output in sorted(artifact.generated.items()):
+        if is_header(path):
+            generated.append("%s/%s" % (INSTALLED, path))
+            rules.append("""\
+genrule(
+    name = "installed_header_%d",
+    srcs = ["%s"],
+    outs = ["%s"],
+    cmd = "cp $< $@",
+)
+""" % (len(generated), output, generated[-1]))
     rules += ["""\
 installed_headers(
     name = "installed_headers",
-    hdrs = glob(["%s/**"], allow_empty = True),
+    hdrs = glob(["%s/**"], allow_empty = True) + %s,
     includes = %s,
     root = "%s",
     visibility = ["//visibility:public"],
 )
-""" % (INSTALLED, json.dumps(includes), INSTALLED)]
+""" % (INSTALLED, json.dumps(generated), json.dumps(includes), INSTALLED)]
     known = exported_names([{"exports": exports}])
     libraries = {}
     # The linker prefers shared libraries.

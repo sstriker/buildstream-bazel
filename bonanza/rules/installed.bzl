@@ -7,15 +7,16 @@ def _installed_headers_impl(ctx):
     # Unlike the includes of cc_library(), these must come after the directories
     # of the code that gets compiled, like /usr/include does: elements may have
     # another version of a header that they (or their dependencies) install.
-    root = ""
-    if ctx.files.hdrs:
-        header = ctx.files.hdrs[0].path
-        root = header[:header.index(ctx.attr.root + "/")]
+    # Those that actions create have a different root.
+    roots = {
+        header.path[:header.path.index(ctx.attr.root + "/")]: None
+        for header in ctx.files.hdrs
+    }
     return [
         DefaultInfo(files = depset(ctx.files.hdrs)),
         CcInfo(compilation_context = cc_common.create_compilation_context(
             headers = depset(ctx.files.hdrs),
-            system_includes = depset([root + directory for directory in ctx.attr.includes] if root else []),
+            system_includes = depset([root + directory for directory in ctx.attr.includes for root in roots]),
         )),
     ]
 

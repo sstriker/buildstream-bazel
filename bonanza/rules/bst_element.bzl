@@ -9,10 +9,11 @@ them. Its targets include:
 In addition it has the directory conversion, which convert_element.py describes.
 
 If there is a converter for the build system of an element, that tells how to
-compile it: see introspected_element(). Otherwise, or if that refuses to convert
-it, this uses the recording of its built_element(). That tells which other
-elements it uses, of which there are typically far fewer than there are in its
-sandbox. Only those have to be converted first.
+compile it: see introspected_element(). The element doesn't get built if that
+also tells what it installs. Otherwise, or if that refuses to convert it, this
+uses the recording of its built_element(). That tells which other elements it
+uses, of which there are typically far fewer than there are in its sandbox. Only
+those have to be converted first.
 """
 
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
@@ -67,18 +68,22 @@ def _bst_element_impl(rctx):
     def directory(name):
         return _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, repository_name(name))))
 
-    built = _directory(rctx, rctx.attr.built)
     scripts = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, SCRIPTS)))
-    recording = built + "/recording" if element["type"] == "build" else ""
-    introspection, refusal = "", None
+    introspection, refusal, artifact, recording = "", None, "", ""
     if rctx.attr.converter:
         introspected = "@@{}{}//:BUILD.bazel".format(prefix, introspected_name(repository))
         introspection = _directory(rctx, Label(introspected)) + "/introspection"
         failure = rctx.path(introspection + "/failure.json")
         if failure.exists:
             introspection, refusal = "", json.decode(rctx.read(failure))
-        else:
-            recording = ""
+        elif rctx.path(introspection + "/interface/complete").exists:
+            artifact = introspection + "/interface"
+    if not artifact:
+        # This builds the element.
+        built = _directory(rctx, rctx.attr.built)
+        artifact = built + "/artifact"
+        if element["type"] == "build" and not introspection:
+            recording = built + "/recording"
     dependencies, system_libraries = {}, []
     if recording:
         reads = json.decode(rctx.read(recording + "/reads.json"))
@@ -95,7 +100,7 @@ def _bst_element_impl(rctx):
     if element["type"] in ["compose", "filter"]:
         parents = [directory(name) for _, names in element["layout"] for name in names]
     options = {
-        "artifact": built + "/artifact",
+        "artifact": artifact,
         "artifact_label": rctx.attr.artifact_label,
         "converter": rctx.attr.converter,
         "dependencies": dependencies,

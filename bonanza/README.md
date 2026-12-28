@@ -89,15 +89,34 @@ which states what got converted, and why other parts did not. `bonanza_bazel bui
 With Bazel, [a separate project has to run the converters](../docs/architecture.md),
 and [elements of which the build gets traced](../docs/design/rendezvous.md) need
 that project to be built more than once. Here there is only one build graph, in
-which each element goes through these steps:
+which the kind of an element determines how it gets converted.
+
+Elements that use CMake, Meson, Cargo or Python get converted from their sources:
+
+1. The repository `narrowed_<element>` has the sources without their code, except for
+   files that the build system compiles or reads by itself. See `narrow.py`.
+2. The repository `introspected_<element>` runs the commands of the element, in the
+   sandbox that BuildStream would use, but with a converter in place of the build
+   system. Nothing gets compiled. For Meson this also yields an *interface*: what
+   the element installs, in which files that need to be built are empty.
+3. Other elements have that interface in their sandbox, by way of the repository
+   `interface_<element>`. Few projects need more while they get configured. If one
+   does, for example as it runs a program or checks that a library has a certain
+   function, `introspect.py` notices that. Only then does the dependency get built.
+   The same goes for commands that generate code, which run in the repository
+   `sandbox_<element>`: `introspect.py` finds out which programs these use.
+4. The repository `bst_<element>` adds the resulting build files to the sources.
+
+The others, which mostly use Make, can't tell what they would do. Neither can
+elements that a converter refuses, which `conversion/report.json` states:
 
 1. The repository `built_<element>` of `freedesktop_sdk` builds the element with its
-   own commands, in the sandbox that BuildStream would use. `build-tracer` records
-   what gets executed and read, and `record.py` stores that together with the
-   files that got generated. The elements in the sandbox are provided by the
-   repositories `artifact_<element>`, which only refer to the files that these
-   install. Recordings can differ if an element gets built again, even if what it
-   installs is identical. That doesn't affect others this way.
+   own commands. `build-tracer` records what gets executed and read, and
+   `record.py` stores that together with the files that got generated. The
+   elements in the sandbox are provided by the repositories `artifact_<element>`,
+   which only refer to the files that these install. Recordings can differ if an
+   element gets built again, even if what it installs is identical. That doesn't
+   affect others this way.
 2. The repository `bst_<element>` reads that recording. It tells which files of
    which other elements were used, so only the repositories of those get
    requested. As it is not the one that builds the element, changes to the
@@ -105,32 +124,24 @@ which each element goes through these steps:
 3. `rules/convert_element.py` applies the recorded changes to the sources, and has
    `convert-element-trace` create the build file.
 
-**This uses recordings for more than it should.** Converters that ask the build
-system what it would do are preferable where they exist: these only need sources,
-and preserve more of the project's structure. Recordings are for the build
-systems that can't tell, such as Make. Yet all elements currently get converted
-based on one, including the 137 that use Meson, the 76 that use CMake and the 124
-that are Python projects.
-
 Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
 them to dependents, so one element that can't be converted does not affect others.
 
-**Edits are not incremental yet, unlike [the design](../docs/architecture.md#edit-scenarios)
-promises.** That has an edit of a `.c` file only compile that file. Here it
-repeats the build of the entire element, as conversions use what that installs,
-and the builds and conversions of all elements that have it in their sandbox. An
-edit of one line in `libdrm` made building `libva` take 70 seconds instead of 10.
-Conversions themselves no longer depend on code: `narrow.py` drops it from
-sources, except for files that the build system compiles or reads by itself. For
-all 211 CMake and Meson elements this gives the same result as having all of it.
-What these rules still lack are dependencies that consist of headers,
-configuration and placeholders for libraries, which don't need to be built.
+**Edits are only incremental for Meson so far.** [The design](../docs/architecture.md#edit-scenarios)
+has an edit of a `.c` file only compile that file. With interfaces, that is the
+case: an edit of one line in `libdrm` changes neither its conversion nor that of
+`libva`, and compiles one file. This was measured with Bazel on a single machine,
+for these two elements. It has yet to be tried on a cluster, and for others.
+
+Interfaces don't exist yet for CMake and Python. An edit in one of those, or in
+one that uses a recording, repeats its build, and the conversions and builds of
+all elements that have it in their sandbox.
 
 ### Results
 
 All 991 elements that freedesktop-sdk's `make build` needs were attempted, on a
-cluster. As these all used recordings, the results are those of
+cluster. As these all used recordings at the time, the results are those of
 `convert-element-trace`. They don't tell how the converters for CMake, Meson and
 Python cope with freedesktop-sdk:
 

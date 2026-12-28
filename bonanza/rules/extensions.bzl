@@ -6,7 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "introspected_element", "introspected_name", "source_converter")
+load(":introspected_element.bzl", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "narrowed_name", "narrowed_sources")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
@@ -141,9 +141,20 @@ def _elements_impl(module_ctx):
                     for dependency in names
                 },
                 element = json.encode({key: value for key, value in element.items() if key != "sources"}),
+                interfaces = [
+                    dependency
+                    for _, names in element["layout"]
+                    for dependency in names
+                    if dependency in elements and has_interface(elements[dependency])
+                ],
                 repository = repository_name(name),
                 script = base + "introspection//:introspect.py",
             )
+            if has_interface(element):
+                element_interface(
+                    name = interface_name(repository_name(name)),
+                    repository = repository_name(name),
+                )
             conversion["converter"] = converter
             element_sandbox(
                 name = sandbox_name(name),
