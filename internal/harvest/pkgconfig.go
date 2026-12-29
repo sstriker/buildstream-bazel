@@ -9,8 +9,8 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
 
-// parsePkgConfig folds lib/pkgconfig/*.pc + share/pkgconfig/*.pc into
-// rows — the fallback channel for libraries that ship no cmake bundle.
+// parsePkgConfig folds the *.pc files in pkgconfig/ of each library
+// directory (see configDirs) into rows — the fallback channel for libraries that ship no cmake bundle.
 // Requires/Requires.private are the DIRECT dep edges, recorded as pc
 // names and resolved against other pc rows in resolveDeps.
 //
@@ -30,8 +30,8 @@ import (
 //     keys, as the sole describer.
 func (h *harvester) parsePkgConfig() error {
 	var files []string
-	for _, dir := range []string{"lib/pkgconfig", "share/pkgconfig"} {
-		files = append(files, walkFiles(filepath.Join(h.prefix, filepath.FromSlash(dir)), func(p string) bool {
+	for _, dir := range h.configDirs("pkgconfig") {
+		files = append(files, walkFiles(dir, func(p string) bool {
 			return strings.HasSuffix(p, ".pc")
 		})...)
 	}
@@ -56,6 +56,12 @@ func (h *harvester) parsePkgConfig() error {
 	// alias). The surviving row carries the pc's foreign references.
 	surviving := make([]*row, len(pendings))
 	for i, p := range pendings {
+		// The same module in the library directory of another ABI.
+		if prev := h.byName[p.r.cmakeTarget]; prev != nil {
+			h.mergeInto(prev, p.r)
+			surviving[i] = prev
+			continue
+		}
 		if claimant := h.sameLibraryClaimant(p.r); claimant != nil {
 			name := strings.TrimPrefix(p.r.cmakeTarget, "pkgconfig::")
 			h.warnf("pkgconfig %s: same library as %s (%s); channels merged", name, claimant.cmakeTarget, claimant.origin)
@@ -128,13 +134,24 @@ func (h *harvester) parsePC(name, pcdir, body string) (*row, []pcForeign) {
 		"pc_sysrootdir": "",
 	}
 	fields := map[string]string{}
+	builtPrefix := "" // what the file itself has as prefix
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if i := strings.IndexAny(line, ":="); i > 0 {
-			key, val := strings.TrimSpace(line[:i]), expandPCVars(strings.TrimSpace(line[i+1:]), vars)
+			key, raw := strings.TrimSpace(line[:i]), strings.TrimSpace(line[i+1:])
+			if key == "prefix" && line[i] == '=' {
+				builtPrefix = strings.TrimSuffix(raw, "/")
+			}
+			// Configured with --libdir=/usr/lib64, a file has libdir=/usr/lib64
+			// rather than ${prefix}/lib64. pkg-config relocates that as well.
+			if rel, ok := strings.CutPrefix(raw, builtPrefix); ok && line[i] == '=' &&
+				strings.HasPrefix(builtPrefix, "/") && (rel == "" || rel[0] == '/') {
+				raw = "${prefix}" + rel
+			}
+			val := expandPCVars(raw, vars)
 			if line[i] == '=' {
 				// The harvest-computed prefix seed WINS over the file's
 				// build-time `prefix=` line (pkg-config's --define-prefix
@@ -271,9 +288,24 @@ func pcSelfLib(pcName, lib string) bool {
 	return n == l || n == "lib"+l || l == "lib"+n
 }
 
+// toolchainLibs are the libraries of the C library and the compiler. The prefix
+// of a whole system has these too, but no .pc file or bundle describes them. The
+// first package that links one would own it, and all others would depend on that
+// package. They come from the consumer's cc_toolchain, so stay a -l<name>.
+var toolchainLibs = map[string]bool{
+	"BrokenLocale": true, "anl": true, "c": true, "dl": true, "m": true,
+	"mvec": true, "pthread": true, "resolv": true, "rt": true, "thread_db": true,
+	"util": true, "atomic": true, "gcc": true, "gcc_eh": true, "gcc_s": true,
+	"gomp": true, "quadmath": true, "ssp": true, "stdc++": true, "stdc++fs": true,
+	"supc++": true,
+}
+
 // appendProbedArtifacts appends the anchored path of lib<name>.{a,so}
 // (or the first versioned soname) under dir, when present.
 func (h *harvester) appendProbedArtifacts(paths []string, dir, lib string) []string {
+	if toolchainLibs[lib] {
+		return paths
+	}
 	for _, ext := range []string{".a", ".so"} {
 		cand := filepath.Join(dir, "lib"+lib+ext)
 		if _, err := os.Stat(cand); err == nil {

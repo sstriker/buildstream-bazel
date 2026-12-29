@@ -2,22 +2,25 @@ package harvest
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
 
-// parseBundles walks lib/cmake/*/ *.cmake files and folds every
+// parseBundles walks the *.cmake files below cmake/ in each library
+// directory (see configDirs) and folds every
 // IMPORTED-target declaration into rows. The grammar is cmake's export
 // format (the same one emit/cmakecfg synthesizes and cmake's
 // cmExportCMakeConfigGenerator writes): add_library/add_executable
 // (... IMPORTED), add_library(<alias> ALIAS <t>), set_target_properties /
 // set_property(TARGET ... PROPERTY ...).
 func (h *harvester) parseBundles() error {
-	files := walkFiles(filepath.Join(h.prefix, "lib", "cmake"), func(p string) bool {
-		return strings.HasSuffix(p, ".cmake")
-	})
+	var files []string
+	for _, dir := range h.configDirs("cmake") {
+		files = append(files, walkFiles(dir, func(p string) bool {
+			return strings.HasSuffix(p, ".cmake")
+		})...)
+	}
 	// Two passes so properties can reference targets declared in a
 	// sibling file (<Pkg>Targets-<config>.cmake sets locations for
 	// targets <Pkg>Targets.cmake declared).

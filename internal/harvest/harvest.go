@@ -3,15 +3,19 @@
 // CMAKE_PREFIX_PATH-shaped root. It parses what cmake itself trusts
 // when consuming the prefix:
 //
-//   - lib/cmake/<Pkg>/*Targets*.cmake — cmake's serialized export
+//   - <libdir>/cmake/<Pkg>/*Targets*.cmake — cmake's serialized export
 //     graph: IMPORTED targets (libraries AND executables, plus
 //     aliases), IMPORTED_LOCATION_<CONFIG> (→ anchored link_paths),
 //     INTERFACE_INCLUDE_DIRECTORIES, and INTERFACE_LINK_LIBRARIES —
 //     the DIRECT dependency edges;
-//   - lib/pkgconfig/*.pc + share/pkgconfig/*.pc — Libs/Cflags/Requires
-//     for libraries that ship no cmake bundle;
+//   - <libdir>/pkgconfig/*.pc — Libs/Cflags/Requires for libraries that
+//     ship no cmake bundle;
 //   - bin/* — executables no bundle exports, so genrule tool lifts
 //     still resolve them by path.
+//
+// <libdir> is each of the library directories that probeLibDirs lists, and
+// share/. A library that is in several of these, for different CPUs, is one
+// export that tells which of its files are for which (see platform.go).
 //
 // Deps stay DIRECT, never flattened: the harvested manifest is
 // wrapper-generator INPUT (internal/wrappergen), whose synthesized
@@ -89,6 +93,7 @@ func HarvestWithRegistry(prefixDir, element, labelPkg string, registry map[strin
 	h.resolveDeps()
 	h.markCyclicGroups()
 	h.breakDepCycles()
+	h.selectPlatforms()
 	return h.manifest(element), h.warnings, nil
 }
 
@@ -105,6 +110,9 @@ type row struct {
 	origin      string   // provenance for diagnostics ("bundle", "pkgconfig <name>", "bin")
 	kind        string   // "" (library) or manifest.KindExecutable
 	alwayslink  bool     // archive is a cyclic static-archive SCC member (repetition / LINK_GROUP)
+
+	// Constraints of linkPaths and includes, if these differ. See selectPlatforms.
+	linkPlatforms, includePlatforms map[string]string
 }
 
 // mergeInto folds a same-library row harvested from another channel
@@ -247,6 +255,9 @@ type harvester struct {
 	// for a harvester instance, so the ReadDir/stat work runs once, not per
 	// archive probe. nil until first computed.
 	libDirsMemo []string
+
+	// dirPlatforms caches dirPlatform.
+	dirPlatforms map[string]string
 
 	// cyclicGroups is the set of cmake target names named inside a
 	// $<LINK_GROUP:…> genex — a cyclic static-archive SCC cmake links with
@@ -495,6 +506,8 @@ func (h *harvester) manifest(element string) *manifest.Imports {
 			InterfaceIncludes: r.includes,
 			LinkLibraries:     r.linkLibs,
 			LinkPaths:         r.linkPaths,
+			LinkPathPlatforms: r.linkPlatforms,
+			IncludePlatforms:  r.includePlatforms,
 			Deps:              r.deps,
 		})
 	}

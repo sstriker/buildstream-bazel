@@ -654,3 +654,61 @@ func TestGenerate_AlwaysLinkCCImport(t *testing.T) {
 		t.Errorf("plain export must not get alwayslink:\n%s", s)
 	}
 }
+
+// TestGenerate_SelectsPlatform: of a library that is installed for several CPUs,
+// a consumer only gets the files for its own, and the build fails if there are
+// none. What has no platform stays unconditional.
+func TestGenerate_SelectsPlatform(t *testing.T) {
+	const cpu32, cpu64 = "@platforms//cpu:x86_32", "@platforms//cpu:x86_64"
+	im := &manifest.Imports{
+		Version: 1,
+		Elements: []*manifest.Element{{
+			Name: "sys",
+			Exports: []*manifest.Export{{
+				CMakeTarget:       "pkgconfig::foo",
+				BazelLabel:        "//old:foo",
+				LinkPaths:         []string{"/opt/prefix/lib/libfoo.so", "/opt/prefix/lib64/libfoo.so"},
+				InterfaceIncludes: []string{"include", "lib/foo/include", "lib64/foo/include"},
+				LinkPathPlatforms: map[string]string{
+					"/opt/prefix/lib/libfoo.so":   cpu32,
+					"/opt/prefix/lib64/libfoo.so": cpu64,
+				},
+				IncludePlatforms: map[string]string{"lib/foo/include": cpu32, "lib64/foo/include": cpu64},
+				Deps:             []string{"//other:bar"},
+			}},
+		}},
+	}
+	build, rewritten, err := Generate(im, "prebuilts/sys", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`    includes = [
+        "include",
+    ] + select({
+        "@platforms//cpu:x86_32": [
+            "lib/foo/include",
+        ],
+        "@platforms//cpu:x86_64": [
+            "lib64/foo/include",
+        ],
+        "//conditions:default": [],
+    }),
+`, `    deps = [
+        "//other:bar",
+    ] + select({
+        "@platforms//cpu:x86_32": [
+            ":foo_archive",
+        ],
+        "@platforms//cpu:x86_64": [
+            ":foo_archive2",
+        ],
+    }),
+`} {
+		if !strings.Contains(string(build), want) {
+			t.Errorf("missing:\n%s\nin:\n%s", want, build)
+		}
+	}
+	if ex := rewritten.Elements[0].Exports[0]; len(ex.LinkPathPlatforms) != 2 || len(ex.IncludePlatforms) != 2 {
+		t.Errorf("the rewritten manifest must keep the platforms: %+v", ex)
+	}
+}

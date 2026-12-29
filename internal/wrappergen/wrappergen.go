@@ -40,7 +40,10 @@ var headerGlobExts = []string{"h", "hh", "hpp", "hxx", "inc", "inl", "ipp", "def
 //     label remapped onto its wrapper when it names another export's
 //     OLD label (cross-element labels pass through verbatim);
 //     hdrs/includes from interface_includes (defaulting to include/
-//     when an archive exists, so the common layout resolves);
+//     when an archive exists, so the common layout resolves). Archives
+//     and includes with an entry in link_path_platforms or
+//     include_platforms go in a select(), whose keys need the module
+//     that uses the wrappers to have a bazel_dep on platforms;
 //   - exports with Kind == manifest.KindExecutable (protoc-shaped
 //     installed programs) get a `filegroup` over their prefix-relative
 //     link_paths instead — an ELF program is not a static_library, and
@@ -159,10 +162,16 @@ func renderExecutable(b *strings.Builder, name string, ex *manifest.Export) {
 // dep edges for LinkLibraries names the manifest owns.
 func renderLibrary(b *strings.Builder, name string, ex *manifest.Export, oldLabelToNew map[string]string, route linkRoute) {
 	archives := archivePaths(ex)
-	archiveNames := make([]string, len(archives))
+	var archiveNames []string // of those for any platform
+	archiveSelect := map[string][]string{}
 	for i, archiveRel := range archives {
-		archiveNames[i] = archiveTargetName(name, i)
-		fmt.Fprintf(b, "cc_import(\n    name = %q,\n", archiveNames[i])
+		archiveName := archiveTargetName(name, i)
+		if platform := ex.LinkPathPlatforms[manifest.PrefixAnchor+archiveRel]; platform != "" {
+			archiveSelect[platform] = append(archiveSelect[platform], ":"+archiveName)
+		} else {
+			archiveNames = append(archiveNames, archiveName)
+		}
+		fmt.Fprintf(b, "cc_import(\n    name = %q,\n", archiveName)
 		attr := "static_library"
 		if strings.Contains(path.Base(archiveRel), ".so") || strings.HasSuffix(archiveRel, ".dylib") {
 			attr = "shared_library"
@@ -206,20 +215,21 @@ func renderLibrary(b *strings.Builder, name string, ex *manifest.Export, oldLabe
 		fmt.Fprintf(b, "        ],\n        allow_empty = True,\n    ),\n")
 		sorted := append([]string(nil), incs...)
 		sort.Strings(sorted)
-		b.WriteString("    includes = [\n")
+		var common []string
+		includeSelect := map[string][]string{}
 		for _, inc := range sorted {
-			fmt.Fprintf(b, "        %q,\n", inc)
+			if platform := ex.IncludePlatforms[inc]; platform != "" {
+				includeSelect[platform] = append(includeSelect[platform], inc)
+			} else {
+				common = append(common, inc)
+			}
 		}
-		b.WriteString("    ],\n")
+		// A platform for which there are no such directories may still have
+		// the library itself, so that decides which platforms are supported.
+		renderList(b, "includes", common, includeSelect, `"//conditions:default": []`)
 	}
 	deps := wrapperDeps(ex, archiveNames, oldLabelToNew, route.deps)
-	if len(deps) > 0 {
-		b.WriteString("    deps = [\n")
-		for _, d := range deps {
-			fmt.Fprintf(b, "        %q,\n", d)
-		}
-		b.WriteString("    ],\n")
-	}
+	renderList(b, "deps", deps, archiveSelect, "")
 	// linkopts carry the harvested GENUINE system-lib fragments only — the
 	// leaf -l<name> the prebuilt needs (Threads::Threads → -lpthread,
 	// ${CMAKE_DL_LIBS} → -ldl, a bare m → -lm). Names the manifest owns (this
@@ -233,6 +243,46 @@ func renderLibrary(b *strings.Builder, name string, ex *manifest.Export, oldLabe
 		b.WriteString("    ],\n")
 	}
 	b.WriteString(")\n")
+}
+
+// renderList writes a list attribute, with the items for a specific platform in a
+// select(). fallback is its entry for all other platforms; if empty, the build
+// fails for these, which is what the lack of a library for a platform calls for.
+func renderList(b *strings.Builder, attr string, items []string, byPlatform map[string][]string, fallback string) {
+	if len(items) == 0 && len(byPlatform) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "    %s = ", attr)
+	if len(items) > 0 {
+		b.WriteString("[\n")
+		for _, item := range items {
+			fmt.Fprintf(b, "        %q,\n", item)
+		}
+		b.WriteString("    ]")
+	}
+	if len(byPlatform) > 0 {
+		if len(items) > 0 {
+			b.WriteString(" + ")
+		}
+		platforms := make([]string, 0, len(byPlatform))
+		for platform := range byPlatform {
+			platforms = append(platforms, platform)
+		}
+		sort.Strings(platforms)
+		b.WriteString("select({\n")
+		for _, platform := range platforms {
+			fmt.Fprintf(b, "        %q: [\n", platform)
+			for _, item := range byPlatform[platform] {
+				fmt.Fprintf(b, "            %q,\n", item)
+			}
+			b.WriteString("        ],\n")
+		}
+		if fallback != "" {
+			fmt.Fprintf(b, "        %s,\n", fallback)
+		}
+		b.WriteString("    })")
+	}
+	b.WriteString(",\n")
 }
 
 // linkRoute is the routed form of an export's LinkLibraries: the genuine

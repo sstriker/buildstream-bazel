@@ -200,6 +200,16 @@ type Export struct {
 	// rewrite them as the export's BazelLabel.
 	LinkPaths []string `json:"link_paths,omitempty"`
 
+	// LinkPathPlatforms and IncludePlatforms map entries of LinkPaths and
+	// InterfaceIncludes to the constraint_value that they are for, e.g.
+	// "@platforms//cpu:x86_64". Set for a library that is installed for
+	// several CPUs (lib/ and lib64/, or lib/<triplet>/), of which a
+	// consumer can only use one; the wrapper generator turns these into
+	// a select(). An entry without a constraint is for all platforms.
+	// Empty for the common case, of one platform.
+	LinkPathPlatforms map[string]string `json:"link_path_platforms,omitempty"`
+	IncludePlatforms  map[string]string `json:"include_platforms,omitempty"`
+
 	// ExportedHeaders lists the header include-path keys gazelle's cc
 	// header-scan resolver consults — each string as it would appear
 	// in a downstream `#include "..."` / `#include <...>` line, e.g.
