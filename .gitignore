@@ -69,3 +69,6 @@ converter/testdata/sample-projects/libdrm/
 
 # stray go-build artifact (built into build/bin/ normally)
 /compile-commands-diff
+
+# Python bytecode
+__pycache__/
