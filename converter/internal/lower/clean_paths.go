@@ -15,9 +15,10 @@ func finishGeneratorSources(pkg *ir.Package, sourceRoot string) {
 	addProtoImports(pkg, sourceRoot)
 }
 
-// cleanSourcePaths removes `..` from the paths of sources of generators, that
-// projects get by passing ${CMAKE_CURRENT_SOURCE_DIR}/../script.py. Labels can't
-// contain it, nor can the package that owns the file be told from it.
+// cleanSourcePaths removes `..` and empty components from the paths of sources of
+// generators, that projects get by passing ${CMAKE_CURRENT_SOURCE_DIR}/../script.py,
+// or from variables that end in a slash. Labels can't contain these, nor can the
+// package that owns the file be told from such a path.
 func cleanSourcePaths(pkg *ir.Package) {
 	for i := range pkg.Targets {
 		t := &pkg.Targets[i]
@@ -28,10 +29,7 @@ func cleanSourcePaths(pkg *ir.Package) {
 		for _, src := range t.Srcs {
 			if isUncleanPath(src) {
 				cleaned := path.Clean(src)
-				t.GenruleCmd = strings.NewReplacer(
-					"$(location "+src+")", "$(location "+cleaned+")",
-					"$(execpath "+src+")", "$(execpath "+cleaned+")",
-				).Replace(t.GenruleCmd)
+				t.GenruleCmd = strings.ReplaceAll(t.GenruleCmd, src, cleaned)
 				src = cleaned
 			}
 			if !slices.Contains(srcs, src) {
@@ -82,5 +80,8 @@ func findProtoImport(sourceRoot, importer, name string) string {
 }
 
 func isUncleanPath(src string) bool {
-	return strings.Contains(src, "/../") && !strings.HasPrefix(src, "//") && !strings.HasPrefix(src, "@")
+	if strings.HasPrefix(src, "//") || strings.HasPrefix(src, "@") {
+		return false
+	}
+	return strings.Contains(src, "/../") || strings.Contains(src, "//")
 }
