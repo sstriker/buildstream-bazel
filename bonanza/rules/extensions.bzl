@@ -9,7 +9,7 @@ load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":introspected_element.bzl", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "narrowed_name", "narrowed_sources")
-load(":partially_built_element.bzl", "partially_built_element")
+load(":partially_built_element.bzl", "needed_elements", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
@@ -124,6 +124,9 @@ def _partially_built(elements):
         result |= found
     return result
 
+# Errors have a limited size. update_needed.py has the same number.
+NEEDED_PARTS = 8
+
 def _elements_impl(module_ctx):
     # Repos of extensions are not visible under their own names, so form
     # canonical labels.
@@ -131,6 +134,7 @@ def _elements_impl(module_ctx):
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
+    needed = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:needed.json")))
     scripts_repo(name = SCRIPTS)
     partially_built = _partially_built(elements)
     prefixes = {name: own if name in partially_built else base for name in elements}
@@ -147,6 +151,8 @@ def _elements_impl(module_ctx):
                 element = json.encode(element),
                 element_name = name,
                 interfaces = interfaces if element["type"] == "build" else [],
+                known = name in needed,
+                needed = needed.get(name, []),
             )
             artifact(name = artifact_name(name), element_name = name)
             artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
@@ -237,6 +243,13 @@ def _elements_impl(module_ctx):
         layout = json.encode(layout),
         script = base + "rust_toolchain//:rust_toolchain.py",
     )
+    may_need = [name for name in partially_built if elements[name]["type"] == "build"]
+    for i in range(NEEDED_PARTS):
+        needed_elements(
+            name = "needed_{}".format(i),
+            elements = may_need[i::NEEDED_PARTS],
+            repository = "needed_{}".format(i),
+        )
     _elements_hub(
         name = "converted_sdk",
         repositories = {name: repository_name(name) for name in elements},

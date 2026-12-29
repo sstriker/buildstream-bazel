@@ -605,6 +605,14 @@ use_repo(
     "bst_components_brotli",
     "bst_components_libpng",
     "converted_sdk",
+    "needed_0",
+    "needed_1",
+    "needed_2",
+    "needed_3",
+    "needed_4",
+    "needed_5",
+    "needed_6",
+    "needed_7",
 )
 
 register_toolchains("@bonanza_rules//toolchains:all")

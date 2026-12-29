@@ -22,6 +22,9 @@ def _freedesktop_sdk_impl(mctx):
 
     # What builds elements in bonanza_rules without all that is in their sandbox.
     selected_files(name = "partial_driver", files = ["//:build_element.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
+
+    # Separate, so that a change doesn't repeat the builds that don't use it.
+    selected_files(name = "find_needed", files = ["//:find_needed.py"])
     selected_files(name = "narrowing", files = ["//:build_element.py", "//:namespaces.py", "//:narrow.py"])
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
     selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])

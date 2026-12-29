@@ -1,0 +1,511 @@
+{
+ "components/_private/apparmor-base.bst": [
+  "components/libeconf.bst",
+  "components/linux-pam-base.bst"
+ ],
+ "components/_private/avahi-base.bst": [
+  "components/expat.bst",
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/p11-kit.bst",
+  "components/pygobject.bst"
+ ],
+ "components/_private/bluez-base.bst": [
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/libical.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/bpf.bst": [],
+ "components/_private/cryptsetup-base.bst": [
+  "components/json-c.bst",
+  "components/libeconf.bst"
+ ],
+ "components/_private/cups-base.bst": [
+  "components/libeconf.bst",
+  "components/linux-pam-base.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/dbus-base.bst": [
+  "components/doxygen.bst",
+  "components/expat.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/flat-manager-client-base.bst": [
+  "components/composefs.bst",
+  "components/curl.bst",
+  "components/fuse3.bst",
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/llvm.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/freetype-stage1.bst": [
+  "components/brotli.bst",
+  "components/expat.bst"
+ ],
+ "components/_private/fwupd-efi.bst": [
+  "components/expat.bst"
+ ],
+ "components/_private/gamemode-base.bst": [
+  "components/expat.bst",
+  "components/inih.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/geoclue-base.bst": [
+  "components/brotli.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/glib-networking.bst",
+  "components/glib.bst",
+  "components/gsettings-desktop-schemas.bst",
+  "components/json-glib.bst",
+  "components/libeconf.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/libproxy.bst",
+  "components/libsoup.bst",
+  "components/modemmanager.bst",
+  "components/p11-kit.bst",
+  "components/pygobject.bst"
+ ],
+ "components/_private/git-minimal.bst": [
+  "components/expat.bst"
+ ],
+ "components/_private/glib-stage1.bst": [
+  "components/expat.bst"
+ ],
+ "components/_private/gobject-introspection-base.bst": [
+  "components/_private/glib-stage1.bst",
+  "components/expat.bst",
+  "components/python3-markupsafe.bst"
+ ],
+ "components/_private/libsmbios.bst": [],
+ "components/_private/lvm2-base.bst": [],
+ "components/_private/meson.bst": [],
+ "components/_private/ovmf.bst": [],
+ "components/_private/pipewire-base.bst": [
+  "components/abseil-cpp.bst",
+  "components/at-spi2-core.bst",
+  "components/brotli.bst",
+  "components/cairo.bst",
+  "components/doxygen.bst",
+  "components/expat.bst",
+  "components/fontconfig.bst",
+  "components/freetype.bst",
+  "components/fribidi.bst",
+  "components/gdk-pixbuf.bst",
+  "components/glib.bst",
+  "components/graphite2.bst",
+  "components/gsettings-desktop-schemas.bst",
+  "components/gstreamer-plugins-base.bst",
+  "components/gstreamer.bst",
+  "components/gtk3.bst",
+  "components/harfbuzz.bst",
+  "components/jpeg.bst",
+  "components/json-glib.bst",
+  "components/libcamera.bst",
+  "components/libdrm.bst",
+  "components/libebur128.bst",
+  "components/libeconf.bst",
+  "components/libepoxy.bst",
+  "components/libglvnd.bst",
+  "components/libglycin.bst",
+  "components/libical.bst",
+  "components/liblc3.bst",
+  "components/libldac.bst",
+  "components/libmysofa.bst",
+  "components/libogg.bst",
+  "components/libpulse.bst",
+  "components/libxkbcommon.bst",
+  "components/opus.bst",
+  "components/orc.bst",
+  "components/p11-kit.bst",
+  "components/pango.bst",
+  "components/pixman.bst",
+  "components/shared-mime-info.bst",
+  "components/sndfile.bst",
+  "components/svt-av1.bst",
+  "components/wayland.bst",
+  "components/webrtc-audio-processing.bst",
+  "components/xorg-data-xkeyboard-config.bst"
+ ],
+ "components/_private/polkit-base.bst": [
+  "components/expat.bst",
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/linux-pam-base.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/python3-build.bst": [],
+ "components/_private/python3-installer.bst": [],
+ "components/_private/python3-packaging.bst": [],
+ "components/_private/python3-pyproject-hooks.bst": [],
+ "components/_private/python3-setuptools.bst": [],
+ "components/_private/python3-wheel.bst": [],
+ "components/_private/rr.bst": [
+  "components/capnproto.bst",
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/_private/sbsigntools.bst": [
+  "components/_private/git-minimal.bst"
+ ],
+ "components/_private/shim.bst": [
+  "components/_private/git-minimal.bst"
+ ],
+ "components/_private/systemd-base.bst": [
+  "components/_private/git-minimal.bst",
+  "components/expat.bst",
+  "components/libfido2.bst",
+  "components/llvm.bst",
+  "components/p11-kit.bst",
+  "components/python3-markupsafe.bst",
+  "components/xorg-data-xkeyboard-config.bst"
+ ],
+ "components/_private/systemd-stage1.bst": [
+  "components/expat.bst",
+  "components/python3-markupsafe.bst"
+ ],
+ "components/_private/u-boot-qemu.bst": [
+  "components/p11-kit.bst"
+ ],
+ "components/_private/util-linux-base.bst": [
+  "components/_private/git-minimal.bst",
+  "components/expat.bst",
+  "components/libeconf.bst"
+ ],
+ "components/_private/vala-bootstrap.bst": [
+  "components/glib.bst",
+  "components/libeconf.bst"
+ ],
+ "components/_private/valgrind.bst": [],
+ "components/_private/xdg-desktop-portal-base.bst": [
+  "components/at-spi2-core.bst",
+  "components/brotli.bst",
+  "components/cairo.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/fontconfig.bst",
+  "components/freetype.bst",
+  "components/fribidi.bst",
+  "components/fuse3.bst",
+  "components/gdk-pixbuf.bst",
+  "components/git.bst",
+  "components/glib-networking.bst",
+  "components/glib.bst",
+  "components/graphene.bst",
+  "components/graphite2.bst",
+  "components/gsettings-desktop-schemas.bst",
+  "components/gstreamer-plugins-base.bst",
+  "components/gstreamer.bst",
+  "components/gtk3.bst",
+  "components/harfbuzz.bst",
+  "components/jpeg.bst",
+  "components/json-glib.bst",
+  "components/libdrm.bst",
+  "components/libeconf.bst",
+  "components/libepoxy.bst",
+  "components/libglvnd.bst",
+  "components/libglycin.bst",
+  "components/libgudev.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/libogg.bst",
+  "components/libproxy.bst",
+  "components/libxkbcommon.bst",
+  "components/opus.bst",
+  "components/orc.bst",
+  "components/p11-kit.bst",
+  "components/pango.bst",
+  "components/pixman.bst",
+  "components/shared-mime-info.bst",
+  "components/svt-av1.bst",
+  "components/wayland.bst"
+ ],
+ "components/aardvark-dns.bst": [
+  "components/curl.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/llvm.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/abseil-cpp.bst": [
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/acpica-tools.bst": [],
+ "components/alsa-lib.bst": [],
+ "components/alsa-plugins.bst": [
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/libogg.bst",
+  "components/libpulse.bst",
+  "components/opus.bst",
+  "components/sndfile.bst"
+ ],
+ "components/aom.bst": [
+  "components/_private/git-minimal.bst",
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/appstream-minimal.bst": [
+  "components/brotli.bst",
+  "components/cairo.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/fontconfig.bst",
+  "components/freetype.bst",
+  "components/fribidi.bst",
+  "components/gdk-pixbuf.bst",
+  "components/glib-networking.bst",
+  "components/glib.bst",
+  "components/graphite2.bst",
+  "components/gsettings-desktop-schemas.bst",
+  "components/harfbuzz.bst",
+  "components/json-glib.bst",
+  "components/libeconf.bst",
+  "components/libfyaml.bst",
+  "components/libglycin.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/libproxy.bst",
+  "components/libxmlb.bst",
+  "components/p11-kit.bst",
+  "components/pango.bst",
+  "components/pixman.bst",
+  "components/shared-mime-info.bst",
+  "components/wayland.bst"
+ ],
+ "components/appstream.bst": [
+  "components/brotli.bst",
+  "components/cairo.bst",
+  "components/curl.bst",
+  "components/dav1d.bst",
+  "components/expat.bst",
+  "components/fontconfig.bst",
+  "components/freetype.bst",
+  "components/fribidi.bst",
+  "components/gdk-pixbuf.bst",
+  "components/glib-networking.bst",
+  "components/glib.bst",
+  "components/graphite2.bst",
+  "components/gsettings-desktop-schemas.bst",
+  "components/harfbuzz.bst",
+  "components/json-glib.bst",
+  "components/libeconf.bst",
+  "components/libfyaml.bst",
+  "components/libglycin.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/libproxy.bst",
+  "components/librsvg.bst",
+  "components/libxmlb.bst",
+  "components/p11-kit.bst",
+  "components/pango.bst",
+  "components/pixman.bst",
+  "components/python3-markupsafe.bst",
+  "components/shared-mime-info.bst",
+  "components/wayland.bst"
+ ],
+ "components/asciidoc.bst": [],
+ "components/askalono.bst": [
+  "components/curl.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/llvm.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/at-spi2-core.bst": [
+  "components/expat.bst",
+  "components/glib.bst",
+  "components/libeconf.bst"
+ ],
+ "components/bison.bst": [
+  "components/_private/git-minimal.bst"
+ ],
+ "components/brotli.bst": [
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/btrfs-progs.bst": [
+  "components/expat.bst",
+  "components/libeconf.bst",
+  "components/python3-markupsafe.bst"
+ ],
+ "components/bubblewrap.bst": [
+  "components/expat.bst"
+ ],
+ "components/buildbox.bst": [
+  "components/_private/git-minimal.bst",
+  "components/abseil-cpp.bst",
+  "components/c-ares.bst",
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/fuse3.bst",
+  "components/grpc.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst",
+  "components/protobuf.bst"
+ ],
+ "components/buildstream-sbom.bst": [
+  "components/_private/git-minimal.bst"
+ ],
+ "components/buildstream2.bst": [
+  "components/_private/git-minimal.bst",
+  "components/cython.bst"
+ ],
+ "components/c-ares.bst": [
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/ca-certificates.bst": [],
+ "components/cairo.bst": [
+  "components/brotli.bst",
+  "components/expat.bst",
+  "components/fontconfig.bst",
+  "components/freetype.bst",
+  "components/glib.bst",
+  "components/graphite2.bst",
+  "components/harfbuzz.bst",
+  "components/libeconf.bst",
+  "components/pixman.bst"
+ ],
+ "components/capnproto.bst": [
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/cargo-c.bst": [
+  "components/curl.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/llvm.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/ccache.bst": [
+  "components/_private/git-minimal.bst",
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/fmtlib.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/ccid.bst": [
+  "components/expat.bst",
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/cmake.bst": [
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/colord.bst": [
+  "components/expat.bst",
+  "components/glib.bst",
+  "components/json-glib.bst",
+  "components/libeconf.bst",
+  "components/libgudev.bst",
+  "components/libgusb.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/composefs.bst": [
+  "components/expat.bst",
+  "components/fuse3.bst"
+ ],
+ "components/conmon.bst": [
+  "components/_private/git-minimal.bst",
+  "components/glib.bst",
+  "components/libeconf.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/cpio.bst": [],
+ "components/cracklib.bst": [
+  "components/p11-kit.bst"
+ ],
+ "components/crun.bst": [
+  "components/_private/git-minimal.bst",
+  "components/json-c.bst"
+ ],
+ "components/cunit.bst": [
+  "components/cmake.bst",
+  "components/curl.bst",
+  "components/expat.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst",
+  "components/lz4.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/cups-filters.bst": [
+  "components/brotli.bst",
+  "components/expat.bst",
+  "components/fontconfig.bst",
+  "components/freetype.bst",
+  "components/glib.bst",
+  "components/gpgmepp.bst",
+  "components/graphite2.bst",
+  "components/harfbuzz.bst",
+  "components/highway.bst",
+  "components/jpeg.bst",
+  "components/lerc.bst",
+  "components/libeconf.bst",
+  "components/libjxl.bst",
+  "components/p11-kit.bst"
+ ],
+ "components/curl.bst": [
+  "components/_private/git-minimal.bst",
+  "components/libnghttp3.bst",
+  "components/libngtcp2.bst"
+ ],
+ "components/cython.bst": [],
+ "components/dav1d.bst": [
+  "components/expat.bst"
+ ],
+ "components/dbus-broker.bst": [
+  "components/expat.bst",
+  "components/p11-kit.bst"
+ ]
+}
