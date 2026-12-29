@@ -1,7 +1,6 @@
 """The sources of an element, without the code that conversions don't depend on."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment")
 
 def narrowed_name(repository):
     """Returns the name of the narrowed_sources(), given that of the bst_element()."""
@@ -15,9 +14,8 @@ def _narrowed_sources_impl(rctx):
     rootfs = rctx.path(rctx.attr._enter)
     python = rootfs_python(rootfs)
     scripts = str(rctx.path(rctx.attr.script).dirname)
-    element = json.decode(rctx.attr.element)
     rctx.file("options.json", json.encode({
-        "element": element,
+        "element": json.decode(rctx.attr.element),
         "keep_code": rctx.attr.keep_code,
     }))
     result = rctx.execute(
@@ -29,7 +27,7 @@ def _narrowed_sources_impl(rctx):
             str(rootfs.dirname),
             str(rctx.path(".")) + "/narrowed",
         ],
-        environment = python.environment | action_environment(element) | {
+        environment = python.environment | rctx.attr.environment | {
             "PYTHONPATH": ":".join([scripts] + [str(rctx.path(m).dirname) for m in rctx.attr.modules]),
         },
         timeout = 3600,
@@ -47,6 +45,7 @@ narrowed_sources = repository_rule(
 An edit of code leaves this as it is, so doesn't repeat the conversion. See narrow.py.""",
     attrs = {
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "environment": attr.string_dict(doc = "The action_environment() of the element."),
         "keep_code": attr.bool(doc = "Whether to leave all code in place, for projects that read it themselves."),
         "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),

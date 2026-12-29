@@ -1,6 +1,6 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "rust_layout", "stage_of")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
@@ -163,6 +163,7 @@ def _elements_impl(module_ctx):
                 narrowed_sources(
                     name = sources_repository(repository_name(name)),
                     element = json.encode({key: element[key] for key in ["build-root", "sources"]}),
+                    environment = action_environment(element),
                     keep_code = keep_code,
                     modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
                     script = base + "narrowing//:narrow.py",
