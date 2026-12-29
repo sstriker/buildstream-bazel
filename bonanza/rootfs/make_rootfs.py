@@ -2,22 +2,18 @@
 """Assemble the rootfs described by a lockfile written by lock_rootfs.py.
 
 Runs on a Bonanza worker as part of the `ubuntu_rootfs` repository rule, so it
-may only use what the worker's base system provides: python3 and dpkg-deb.
+may only use what the worker's base system provides: python3 and dpkg-deb. That
+rule has downloaded the packages.
 
 Packages are unpacked without running their maintainer scripts. The few effects
 of those scripts that builds depend on are reproduced by finish().
 """
 import argparse
-import concurrent.futures
 import fnmatch
-import hashlib
 import os
 import shutil
 import subprocess
 import tarfile
-import tempfile
-import time
-import urllib.request
 
 # Never read by a build, but responsible for most of the files.
 PRUNE = [
@@ -54,24 +50,6 @@ ALTERNATIVES = {
     "usr/bin/yacc": "bison.yacc",
     "usr/bin/lex": "flex",
 }
-
-
-def fetch(url, sha256, out):
-    for attempt in range(5):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                data = r.read()
-            break
-        except OSError:
-            if attempt == 4:
-                raise
-            time.sleep(2 ** attempt)
-    got = hashlib.sha256(data).hexdigest()
-    if got != sha256:
-        raise SystemExit(f"{url}: SHA-256 is {got}, want {sha256}")
-    with open(out, "wb") as f:
-        f.write(data)
-    return out
 
 
 def unpack(deb, root):
@@ -161,35 +139,26 @@ def finish(root):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("lock")
+    ap.add_argument("packages", help="directory of the packages; each gets removed once it is unpacked")
     ap.add_argument("root")
-    ap.add_argument("--mirror", default="https://snapshot.ubuntu.com/ubuntu")
     args = ap.parse_args()
 
-    debs, snapshot = [], None
+    debs = []
     with open(args.lock) as f:
         for line in f:
             fields = line.split()
-            if not fields or line.startswith("#"):
-                continue
-            if fields[0] == "snapshot":
-                snapshot = fields[1]
-            else:
-                debs.append((fields[0], fields[1]))
+            if fields and not line.startswith("#") and fields[0] != "snapshot":
+                debs.append(fields[1])
     # base-files provides the /bin -> usr/bin links that the paths inside of
     # other packages are resolved through.
-    debs.sort(key=lambda d: (not os.path.basename(d[1]).startswith("base-files_"), d[1]))
+    debs.sort(key=lambda d: (not os.path.basename(d).startswith("base-files_"), d))
 
     os.makedirs(args.root)
     root = os.path.realpath(args.root)
-    with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(16) as pool:
-        futures = [
-            pool.submit(fetch, f"{args.mirror}/{snapshot}/{path}", sha256, os.path.join(tmp, sha256))
-            for sha256, path in debs
-        ]
-        for future in futures:
-            deb = future.result()
-            unpack(deb, root)
-            os.unlink(deb)
+    for path in debs:
+        deb = os.path.join(args.packages, os.path.basename(path))
+        unpack(deb, root)
+        os.unlink(deb)
     finish(root)
 
 

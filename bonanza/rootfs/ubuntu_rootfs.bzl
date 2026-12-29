@@ -8,6 +8,8 @@ an OCI image. This repository rule stands in for one. It provides:
 - `:cc_toolchain`: a toolchain that invokes the rootfs's GCC directly.
 """
 
+_MIRROR = "https://snapshot.ubuntu.com/ubuntu"
+
 _PROOT_URL = "https://github.com/proot-me/proot/releases/download/v5.3.0/proot-v5.3.0-x86_64-static"
 _PROOT_SHA256 = "d1eb20cb201e6df08d707023efb000623ff7c10d6574839d7bb42d0adba6b4da"
 
@@ -139,13 +141,40 @@ toolchain(
 )
 """
 
+def _download_packages(rctx, output):
+    """Downloads the packages in the lockfile, all at the same time.
+
+    Letting make_rootfs.py do this would be simpler, but every package would
+    then be downloaded again whenever anything that it uses changes. These
+    downloads are pinned by their hash, so they are cached one by one.
+    """
+    snapshot = None
+    downloads = []
+    for line in rctx.read(rctx.attr.lock).splitlines():
+        if not line or line.startswith("#"):
+            continue
+        key, value = line.split(" ")
+        if key == "snapshot":
+            snapshot = value
+            continue
+        downloads.append(rctx.download(
+            url = "{}/{}/{}".format(_MIRROR, snapshot, value),
+            output = "{}/{}".format(output, value.split("/")[-1]),
+            sha256 = key,
+            block = False,
+        ))
+    for download in downloads:
+        download.wait()
+
 def _ubuntu_rootfs_impl(rctx):
+    _download_packages(rctx, "packages")
     result = rctx.execute(
-        ["python3", rctx.path(rctx.attr._make_rootfs), rctx.path(rctx.attr.lock), "root"],
+        ["python3", rctx.path(rctx.attr._make_rootfs), rctx.path(rctx.attr.lock), "packages", "root"],
         timeout = 1800,
     )
     if result.return_code != 0:
         fail("Failed to assemble rootfs: " + result.stderr)
+    rctx.delete("packages")
     rctx.download(url = _PROOT_URL, output = "proot.bin", sha256 = _PROOT_SHA256, executable = True)
     rctx.file("enter.sh", rctx.read(rctx.attr._enter), executable = True)
     rctx.file("proot", rctx.read(rctx.attr._proot_sh), executable = True)
