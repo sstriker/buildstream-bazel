@@ -96,17 +96,28 @@ def _elements_hub_impl(rctx):
     rctx.file("BUILD.bazel", "")
     for name, repository in rctx.attr.repositories.items():
         package = name.removesuffix(".bst").replace(":", "/")
-        rctx.file(package + "/BUILD.bazel", """\
+        rctx.file(package + "/BUILD.bazel", ("""\
+load("@bonanza_rules//:analyzed.bzl", "analyzed")
+
+analyzed(
+    name = "{}",
+    target = "@{}//:all_converted_targets",
+    visibility = ["//visibility:public"],
+)
+""" if rctx.attr.analyze_only else """\
 alias(
     name = "{}",
     actual = "@{}//:all_converted_targets",
     visibility = ["//visibility:public"],
 )
-""".format(package.rpartition("/")[2], repository))
+""").format(package.rpartition("/")[2], repository))
 
 _elements_hub = repository_rule(
     implementation = _elements_hub_impl,
-    attrs = {"repositories": attr.string_dict()},
+    attrs = {
+        "analyze_only": attr.bool(doc = "Whether targets only tell if there are errors in the converted build files."),
+        "repositories": attr.string_dict(),
+    },
 )
 
 def _partially_built(elements):
@@ -252,6 +263,11 @@ def _elements_impl(module_ctx):
         )
     _elements_hub(
         name = "converted_sdk",
+        repositories = {name: repository_name(name) for name in elements},
+    )
+    _elements_hub(
+        name = "analyzed_sdk",
+        analyze_only = True,
         repositories = {name: repository_name(name) for name in elements},
     )
 

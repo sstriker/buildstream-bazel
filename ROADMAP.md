@@ -69,7 +69,9 @@ transition cleanly.
   - Convert code for NASM.
   - Build all elements at once with a single version of the converter, and have
     that report which ones fail. So far, that took groups of 50 elements. With all
-    at once, Bonanza only reports one failure, even with `--keep_going`.
+    at once, Bonanza only reports one failure, even with `--keep_going`, and doesn't
+    compile anything if one of them can't be loaded. `@analyzed_sdk` finds the latter
+    without compiling.
   - Run what gets built, for example the tests that elements have.
   - Convert shared libraries as such, with their version scripts.
   - Convert static libraries that consist of others, which Linux creates for

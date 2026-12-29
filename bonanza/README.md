@@ -84,6 +84,10 @@ This compiles OpenSSL, and all that it uses, by way of regular `cc_library()` an
 which states what got converted, and why other parts did not. `bonanza_bazel build
 //smoke/elements:run` builds and runs a program that uses several elements.
 
+To only find out whether what got converted can be loaded, use `@analyzed_sdk`
+instead of `@converted_sdk`. That converts elements if needed, but compiles nothing.
+Bonanza reports one error per build, so leave out what fails to find the next.
+
 ### How it works
 
 With Bazel, [a separate project has to run the converters](../docs/architecture.md),
