@@ -48,16 +48,21 @@ def _partially_built_element_impl(rctx):
             # LLVM takes more than an hour.
             timeout = 6 * 3600,
         )
-        if result.return_code != 0:
+        if result.return_code != 0 and not interfaces:
             fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
 
         # The sandbox would become part of the repository.
         rctx.delete("stage")
-        needed = rctx.path("artifact/needed.json")
-        if not needed.exists:
-            break
-        for dependency in json.decode(rctx.read(needed)):
-            interfaces.pop(dependency)
+        if result.return_code != 0:
+            # Commands may depend on files that an interface doesn't list, which
+            # can't be told from any other failure. So let all elements be built.
+            interfaces.clear()
+        else:
+            needed = rctx.path("artifact/needed.json")
+            if not needed.exists:
+                break
+            for dependency in json.decode(rctx.read(needed)):
+                interfaces.pop(dependency)
         for output in outputs:
             rctx.delete(output)
     rctx.delete("element.json")
@@ -68,7 +73,8 @@ partially_built_element = repository_rule(
     doc = """Like built_element(), but only gets the elements built that the commands use.
 
 The others are in the sandbox as an element_interface(). See partial_build.py for how
-it finds out which ones these are.""",
+it finds out which ones these are. If the build fails with any of these, it's done
+again without them.""",
     attrs = {
         "base": attr.string(mandatory = True, doc = "What the labels of repositories with sources and scripts start with."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
