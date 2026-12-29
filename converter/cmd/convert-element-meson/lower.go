@@ -306,8 +306,8 @@ type namedTarget struct {
 	Target
 	// original is the name that meson has for it.
 	original string
-	// duplicate is set for the static one of `both_libraries()`: a
-	// cc_library provides either.
+	// duplicate is set for the static one of `both_libraries()`, or of two
+	// with the same sources: a cc_library provides either.
 	duplicate bool
 }
 
@@ -338,10 +338,10 @@ func (l *lowerer) uniqueName(t Target) string {
 // nameTargets gives targets the names that they have in the package. Names in
 // Meson are unique per directory and type only.
 func (l *lowerer) nameTargets(targets []Target) []namedTarget {
-	shared := map[string]bool{}
+	shared := map[string]Target{}
 	for _, t := range targets {
 		if t.Type == "shared library" {
-			shared[t.DefinedIn+"\x00"+t.Name] = true
+			shared[t.DefinedIn+"\x00"+t.Name] = t
 		}
 	}
 	// The project itself takes precedence over its subprojects.
@@ -355,13 +355,34 @@ func (l *lowerer) nameTargets(targets []Target) []namedTarget {
 			continue
 		}
 		named := namedTarget{Target: t, original: t.Name}
-		named.duplicate = t.Type == "static library" && shared[t.DefinedIn+"\x00"+t.Name]
+		if twin, ok := shared[t.DefinedIn+"\x00"+t.Name]; ok {
+			named.duplicate = t.Type == "static library" && hasSourcesOf(twin, t)
+		}
 		if !named.duplicate && t.Type != "run" && t.Type != "alias" {
 			named.Name = l.uniqueName(t)
 		}
 		result = append(result, named)
 	}
 	return result
+}
+
+// hasSourcesOf returns whether a library gets compiled from all sources of
+// another. If not, it may consist of the other, by way of `link_whole`.
+func hasSourcesOf(t, other Target) bool {
+	sources := map[string]bool{}
+	for _, src := range t.TargetSources {
+		for _, path := range slices.Concat(src.Sources, src.GeneratedSources) {
+			sources[path] = true
+		}
+	}
+	for _, src := range other.TargetSources {
+		for _, path := range slices.Concat(src.Sources, src.GeneratedSources) {
+			if !sources[path] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func subprojectDepth(t Target) int {

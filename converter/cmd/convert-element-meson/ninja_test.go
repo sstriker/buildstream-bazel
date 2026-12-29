@@ -271,3 +271,26 @@ func TestLower_CommandUsesCopies(t *testing.T) {
 		t.Errorf("GenruleCmd = %s, want it to contain %s", rule.GenruleCmd, want)
 	}
 }
+
+// TestLower_SharedOfStatic has a shared library that consists of a static one with
+// the same name, like in libsrtp2 and systemd.
+func TestLower_SharedOfStatic(t *testing.T) {
+	opts := project(t, map[string]string{"main.c": "", "b/build.ninja": customRule})
+	static := compiled("a", "static library", opts)
+	static.Filename = []string{opts.BuildDir + "/liba.a"}
+	shared := compiled("a", "shared library", opts)
+	shared.TargetSources = []TargetSource{{
+		Linker:     []string{"cc"},
+		Parameters: []string{"-shared", "-Wl,--whole-archive", "liba.a", "-Wl,--no-whole-archive"},
+	}}
+	pkg, err := Lower(&Introspect{Targets: []Target{static, shared}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rules(pkg)["a"].Srcs; !slices.Equal(got, []string{"main.c"}) {
+		t.Errorf("Srcs of the static library = %v", got)
+	}
+	if got := rules(pkg)["liba.so"].Deps; !slices.Equal(got, []string{":a"}) {
+		t.Errorf("Deps of the shared library = %v", got)
+	}
+}
