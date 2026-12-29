@@ -509,7 +509,7 @@ def finish_build_file(options, report, rules):
         loads.append('load("@rules_python//python:defs.bzl", "py_library")\n')
     rules.append("""\
 filegroup(
-    name = "everything",
+    name = "all_converted_targets",
     srcs = [
         "conversion/report.json",
 %s    ],

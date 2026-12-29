@@ -56,9 +56,9 @@ transition cleanly.
       would prevent that for elements that don't load it. Python's build does.
     - `needed.json` has what elements that get built as a whole use of others, as
       finding that out by starting again took 42% of the time of a build of all
-      elements. It is missing for 10 elements, such as `ffmpeg` and `glycin`. The build
-      of all elements has yet to be repeated with it. A new project still builds each
-      element with everything first. Actions that Bonanza reuses if nothing that
+      elements. A build of all elements that starts from nothing has yet to be
+      repeated with it. A new project still builds each element with everything
+      first. Actions that Bonanza reuses if nothing that
       they read changed would make this file, and placeholders, unnecessary.
   - Build what the converters for CMake (76 elements), Meson (137), Python (124)
     and Cargo yield for all elements. So far, all have been converted, but only
@@ -68,7 +68,8 @@ transition cleanly.
     missing.
   - Convert code for NASM.
   - Build all elements at once with a single version of the converter, and have
-    that report which ones fail. So far, that took groups of 50 elements.
+    that report which ones fail. So far, that took groups of 50 elements. With all
+    at once, Bonanza only reports one failure, even with `--keep_going`.
   - Run what gets built, for example the tests that elements have.
   - Convert shared libraries as such, with their version scripts.
   - Convert static libraries that consist of others, which Linux creates for

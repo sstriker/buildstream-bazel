@@ -138,6 +138,12 @@ type inputs struct {
 	tools map[string]string
 	// libraries are of the project itself, which the command loads or reads.
 	libraries map[string]string
+	// copies are the sources that Meson also has in the build directory.
+	copies map[string]bool
+}
+
+func newInputs() inputs {
+	return inputs{srcs: map[string]bool{}, tools: map[string]string{}, libraries: map[string]string{}, copies: map[string]bool{}}
 }
 
 // place adds a file that a command refers to, unless it isn't of the project.
@@ -158,6 +164,10 @@ func (b *buildFile) place(in *inputs, path string) error {
 		}
 		if label, ok := b.libraries[rel]; ok {
 			in.libraries[rel] = label
+			return nil
+		}
+		if b.byOutput[rel] != nil && b.copyOf([]string{rel}) != "" {
+			in.srcs[rel], in.copies[rel] = true, true
 			return nil
 		}
 		if b.finder.generated[rel] || b.finder.configure(path, rel) {
@@ -274,7 +284,7 @@ func (b *buildFile) lowerCommand(name string, outs []string) (ir.Target, error) 
 	if err != nil {
 		return ir.Target{}, err
 	}
-	in := inputs{srcs: map[string]bool{}, tools: map[string]string{}, libraries: map[string]string{}}
+	in := newInputs()
 	for _, path := range slices.Concat(build.Inputs, build.ImplicitInputs, build.OrderOnly) {
 		if err := b.place(&in, path); err != nil {
 			return ir.Target{}, err
@@ -292,6 +302,7 @@ func (b *buildFile) lowerCommand(name string, outs []string) (ir.Target, error) 
 	}
 	for _, out := range outs {
 		delete(in.srcs, out)
+		delete(in.copies, out)
 	}
 	return ir.Target{
 		Name:         name,
@@ -333,7 +344,7 @@ func (b *buildFile) suffices(t Target, rule ir.Target) bool {
 			}
 		}
 	}
-	declared := inputs{srcs: map[string]bool{}, tools: map[string]string{}, libraries: map[string]string{}}
+	declared := newInputs()
 	for _, path := range slices.Concat(build.Inputs, build.ImplicitInputs) {
 		if b.place(&declared, path) != nil {
 			return false
@@ -400,6 +411,11 @@ func (b *buildFile) render(command *wrappedCommand, in inputs, outs []string) st
 			`for f in $(SRCS); do case "$$f" in "$$gen"*) to="`+buildDirectory+`/$${f#"$$gen"}" ;; `+
 				`*) to="$${f#"$$pkg"}" ;; esac; `+
 				`mkdir -p "$$src/$$(dirname "$$to")"; cp -L "$$f" "$$src/$$to"; done`)
+	}
+	// Scripts may look for others next to them, so in the build directory.
+	for _, rel := range slices.Sorted(maps.Keys(in.copies)) {
+		lines = append(lines, fmt.Sprintf(`mkdir -p "$$src/%[1]s/%[2]s" && cp "$$src/%[3]s" "$$src/%[1]s/%[3]s"`,
+			buildDirectory, filepath.Dir(rel), rel))
 	}
 	for _, rel := range slices.Sorted(maps.Keys(in.tools)) {
 		lines = append(lines, fmt.Sprintf(`mkdir -p "$$src/%[1]s/%[2]s" && ln -s "$$root/$(execpath %[3]s)" "$$src/%[1]s/%[4]s"`,

@@ -3,7 +3,8 @@
 The repository contains the sources of the element, with a BUILD.bazel file for
 them. Its targets include:
 
-    everything           all libraries and programs that got converted
+    all_converted_targets
+                         all libraries and programs that got converted
     installed_headers    a library with the headers that the element installs
 
 In addition it has the directory conversion, which convert_element.py describes.

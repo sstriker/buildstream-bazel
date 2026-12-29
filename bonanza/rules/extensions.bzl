@@ -99,7 +99,7 @@ def _elements_hub_impl(rctx):
         rctx.file(package + "/BUILD.bazel", """\
 alias(
     name = "{}",
-    actual = "@{}//:everything",
+    actual = "@{}//:all_converted_targets",
     visibility = ["//visibility:public"],
 )
 """.format(package.rpartition("/")[2], repository))

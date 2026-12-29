@@ -245,3 +245,29 @@ func TestLower_CopyToSamePlace(t *testing.T) {
 		t.Errorf("rule = %+v", tool)
 	}
 }
+
+// TestLower_CommandUsesCopies has a command whose script finds a copied module
+// next to itself, like gdbus-codegen of glib does.
+func TestLower_CommandUsesCopies(t *testing.T) {
+	opts := project(t, map[string]string{
+		"gen/module.py": "",
+		"b/gen/tool":    "",
+		"b/build.ninja": customRule + "build gen/module.py: CUSTOM_COMMAND ../gen/module.py\n" +
+			" COMMAND = /usr/bin/meson --internal copy ../gen/module.py gen/module.py\n\n" +
+			"build out.c: CUSTOM_COMMAND | gen/tool gen/module.py\n" +
+			" COMMAND = /usr/bin/python3 gen/tool --output out.c\n",
+	})
+	module := custom("module.py", opts, []string{"meson", "--internal", "copy", "@INPUT@", "@OUTPUT@"}, "gen/module.py")
+	out := custom("out.c", opts, []string{opts.BuildDir + "/gen/tool", "--output", "@OUTPUT@"}, "out.c")
+	pkg, err := Lower(&Introspect{Targets: []Target{module, out}}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := rules(pkg)["generate_out.c"]
+	if !slices.Contains(rule.Srcs, "gen/module.py") || !slices.Contains(rule.Srcs, "gen/tool") {
+		t.Errorf("Srcs = %v", rule.Srcs)
+	}
+	if want := `cp "$$src/gen/module.py" "$$src/_build/gen/module.py"`; !strings.Contains(rule.GenruleCmd, want) {
+		t.Errorf("GenruleCmd = %s, want it to contain %s", rule.GenruleCmd, want)
+	}
+}

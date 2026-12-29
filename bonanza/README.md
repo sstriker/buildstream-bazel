@@ -177,7 +177,9 @@ Python cope with freedesktop-sdk:
 | Not possible, as the sources of `components/libabigail` can't be downloaded | 1 |
 
 What got converted compiles for all of these but `components/networkmanager`, for
-the reason given [below](#differences-with-what-buildstream-builds). That does not
+the reason given [below](#differences-with-what-buildstream-builds), and
+`components/_private/gobject-introspection-base`, because of a
+[limitation of Bonanza](#differences-between-bonanza-and-bazel). That does not
 mean that it works: nothing runs tests, or compares it to what BuildStream
 builds. Conversions and compilations took place in groups, while the converter
 was still being improved. There hasn't been a build of everything with its final
@@ -243,7 +245,9 @@ Bonanza differs:
 - `BUILD.bazel` files can be 1 MiB at most. Lists move to `.bzl` files if one is
   larger, as is the case for VTK. If that doesn't suffice, targets do as well.
 - `$(GENDIR)` does not exist. `$(BINDIR)` has the same value.
-- `tools` of a `genrule()` have to be executable.
+- `tools` of a `genrule()` have to be executable. That is why
+  `components/_private/gobject-introspection-base` doesn't build: some of its
+  commands load a library of the project itself.
 - Workers have few programs, so commands run in the rootfs if they need others.
 - C++ code cannot be compiled by aspects, which `cc_proto_library()` does.
   Projects using protobuf depend on the converted one.
