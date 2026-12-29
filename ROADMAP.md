@@ -1200,6 +1200,17 @@ trees, optional-feature deps, codegen instances). Each member's
   any-order resolution — a define-after-use `.pc` mis-expands to empty), and `$$`
   isn't unescaped to a literal `$`.
 
+- **Harvester: library directories other than `lib/`, and choosing one per
+  platform.** `probeLibDirs` finds archives in `lib`, `lib64`, `lib32`, `libx32`
+  and `lib/<triplet>`, but `parsePkgConfig` and `parseBundles` only read
+  `lib/pkgconfig`, `share/pkgconfig` and `lib/cmake`. So a prefix that keeps these
+  in `lib64/` or `lib/<triplet>/` gives no libraries at all, which includes all of
+  freedesktop-sdk. A library that is in several of these directories gets the paths
+  of all, and `wrappergen` writes a `cc_import` for each, so that consumers link
+  every ABI. Needed: read these files in each library directory, keep the paths per
+  ABI in the manifest, and let the wrapper `select()` on the platform. This is what
+  harvesting a previous release of a system as prebuilts needs first.
+
 - **cmake-bundle harvester: `-framework Foo` two-token link flags.**
   `applyLinkEntry` (`internal/harvest/cmake_bundle.go`) now routes bare linker
   flags (`-pthread`, `-Wl,…`, `-rdynamic`, `-framework`) verbatim into the
