@@ -11,11 +11,16 @@ time, partial_build.py can then use the interfaces of all others.
 
 import json
 import os
+import re
 import sys
 
 import build_element
 import interfaces
 import partial_build
+
+
+# Paths don't get escaped, other than quotes and characters that aren't printable.
+EXECUTED = re.compile(r'^(?:cwd:"([^"]*)" +)?execve\("([^"]*)"', re.M)
 
 
 class Artifact(interfaces.Interface):
@@ -24,6 +29,8 @@ class Artifact(interfaces.Interface):
     def __init__(self, path, interface):
         super().__init__(interface)
         build_element.Artifact.__init__(self, path)
+        # As libraries are there, those that they need get read as well, if at all.
+        self.uses = []
 
 
 class Build(partial_build.PartialBuild):
@@ -51,6 +58,27 @@ class Build(partial_build.PartialBuild):
 
     def is_placeholder(self, path):
         return False
+
+    def run(self, command, environment, directory, wrapper=()):
+        super().run(command, environment, directory, wrapper)
+        if self.files:
+            inside = wrapper[wrapper.index("--out") + 1] if wrapper else self.DIRECTORY + "/trace"
+            executed = self.tmp + "/executed.json"
+            build_element.write(executed, json.dumps(self.executed(self.tmp + inside.removeprefix("/tmp"))))
+            self.check(self.read(executed))
+
+    def executed(self, trace):
+        """Returns the paths of executed programs. The kernel opens these, so build-tracer doesn't list them as read."""
+        with open(trace, encoding="utf-8", errors="replace") as f:
+            result = {os.path.join(directory or "/", path) for directory, path in EXECUTED.findall(f.read())}
+        for path in list(result):
+            full = "%s/%s" % (self.stage.root, partial_build.follow(self.stage.root, path))
+            if os.path.isfile(full):
+                with open(full, "rb") as f:
+                    script = re.match(rb"#! *(/\S+)", f.read(256))
+                if script:
+                    result.add(os.fsdecode(script[1]))
+        return sorted(result)
 
     def check(self, elements):
         self.found |= elements

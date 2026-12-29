@@ -57,39 +57,39 @@ def _partially_built_element_impl(rctx):
         rctx.delete("stage")
         return result
 
-    needed = None
-    if interfaces and not rctx.attr.known:
-        # Finding out what is needed by starting again each time takes far longer
-        # than to wait for everything, like BuildStream does.
+    # Normally, the first attempt is the only one. The others are for if what is known
+    # is out of date. After the second, it takes less time to wait for everything, like
+    # BuildStream does, than to start again each time that a command needs more.
+    complete = False
+    for attempt in range(2 if rctx.attr.known or not interfaces else 0):
+        result = build(driver + "/partial_build.py", [])
+        file = rctx.path("artifact/needed.json")
+        if result.return_code == 0 and not file.exists:
+            complete = True
+            if attempt > 0:
+                rctx.file("needed.json", json.encode(sorted(actual)))
+                outputs.append("needed.json")
+            break
+
+        # Commands may depend on files that an interface doesn't list, which can't
+        # be told from any other failure. So let all elements be built in that case.
+        if result.return_code != 0:
+            if not [d for d in interfaces if d not in actual]:
+                fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
+            break
+        actual |= {dependency: None for dependency in json.decode(rctx.read(file))}
+        for output in outputs:
+            rctx.delete(output)
+    if not complete:
+        for output in outputs:
+            rctx.delete(output)
+        actual = interfaces
         rctx.file("interfaces.json", json.encode(interfaces))
         result = build(directory("find_needed") + "/find_needed.py", ["interfaces.json", "needed.json"])
         rctx.delete("interfaces.json")
         if result.return_code != 0:
             fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
         outputs.append("needed.json")
-    else:
-        # Normally, the first attempt is the only one. The others are for if what is
-        # known is out of date. Each may find that more is missing, so rather than to
-        # repeat most of a build many times, the last has everything.
-        for attempt in range(3):
-            result = build(driver + "/partial_build.py", [])
-            if result.return_code != 0 and not [d for d in interfaces if d not in actual]:
-                fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
-            file = rctx.path("artifact/needed.json")
-            if result.return_code == 0 and not file.exists:
-                break
-            if result.return_code == 0 and attempt == 0:
-                actual |= {dependency: None for dependency in json.decode(rctx.read(file))}
-            else:
-                # Commands may depend on files that an interface doesn't list, which
-                # can't be told from any other failure. So let all elements be built.
-                actual |= {dependency: None for dependency in interfaces}
-            needed = sorted(actual)
-            for output in outputs:
-                rctx.delete(output)
-        if needed != None:
-            rctx.file("needed.json", json.encode(needed))
-            outputs.append("needed.json")
     rctx.delete("element.json")
     rctx.file("BUILD.bazel", "exports_files({}, visibility = [\"//visibility:public\"])\n".format(json.encode(outputs)))
 
@@ -102,9 +102,9 @@ only has a placeholder for, partial_build.py notices, and the build starts again
 the actual files. That's costly, so needed.json of the project has the elements that
 this is known to happen for.
 
-If it doesn't have the element, everything gets built first. If that's the case, or the
-build had to start again, the repository has a file needed.json with what to add. See
-needed_elements().""",
+If it doesn't have the element, everything gets built first, and find_needed.py finds out
+what is needed. If that's the case, or the build had to start again, the repository has a
+file needed.json with what to add. See needed_elements().""",
     attrs = {
         "base": attr.string(mandatory = True, doc = "What the labels of repositories with sources and scripts start with."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),

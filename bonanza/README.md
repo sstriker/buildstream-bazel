@@ -119,10 +119,18 @@ elements that a converter refuses, which `conversion/report.json` states:
    that these install. Recordings can differ if an element gets built again, even if
    what it installs is identical. That doesn't affect others this way.
 
-   Of elements that have an interface, the sandbox has that at first. If a command
-   reads any of the files that are empty in it, the build starts again after that
-   command, with the actual artifacts of these elements. That way, only what an
-   element uses gets built, and an edit in anything else doesn't repeat its build.
+   Of elements that have an interface, the sandbox has that instead, unless
+   `freedesktop_sdk/needed.json` lists them as needed. If a command still reads a file
+   that is empty, the build starts again with the actual artifacts of what it read,
+   and after that with all. That way, an edit in an element that others only have the
+   interface of doesn't repeat their builds. An element that isn't in this file gets
+   built with everything, and any edit in what it uses repeats that. To update the
+   file, run this in the directory `bonanza` after a build of all elements:
+
+   ```sh
+   python3 update_needed.py
+   ```
+
    See `partial_build.py`. `@freedesktop_sdk` still builds elements with all of the
    actual artifacts, so has other repositories for elements that this applies to.
 2. The repository `bst_<element>` reads that recording. It tells which files of

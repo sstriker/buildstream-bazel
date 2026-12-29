@@ -54,9 +54,12 @@ transition cleanly.
       most, as many sandboxes have it: an edit in `components/expat` takes four
       minutes because of it. Linking to a stub with just the symbols of a library
       would prevent that for elements that don't load it. Python's build does.
-    - Elements that get built as a whole start again if they turn out to use
-      something that only had an interface. Pass the artifacts of what they
-      declare as build dependencies right away, if that turns out to be slow.
+    - `needed.json` has what elements that get built as a whole use of others, as
+      finding that out by starting again took 42% of the time of a build of all
+      elements. It is missing for 10 elements, such as `ffmpeg` and `glycin`. The build
+      of all elements has yet to be repeated with it. A new project still builds each
+      element with everything first. Actions that Bonanza reuses if nothing that
+      they read changed would make this file, and placeholders, unnecessary.
   - Build what the converters for CMake (76 elements), Meson (137), Python (124)
     and Cargo yield for all elements. So far, all have been converted, but only
     some have been built, including 88 of those that use Python.
