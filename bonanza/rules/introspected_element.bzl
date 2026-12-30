@@ -1,7 +1,7 @@
 """Asks the build system of an element what it would build."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "load_together")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name")
@@ -101,13 +101,13 @@ def configure_headers_name(repository, attempt):
 
 def interface_paths(rctx, prefix, names, repository_of = interface_name):
     """Returns the paths of the interfaces of elements, by name, for those that have one."""
-    result = {}
-    for name in names:
-        repository = Label("@@{}{}//:BUILD.bazel".format(prefix, repository_of(repository_name(name))))
-        interface = rctx.path(repository).dirname.get_child("interface")
-        if interface.exists:
-            result[name] = str(interface.realpath)
-    return result
+    interfaces = {
+        name: rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, repository_of(repository_name(name))))).dirname.get_child("interface")
+        for name in names
+    }
+    if len(interfaces) > 1:
+        load_together(rctx)
+    return {name: str(interface.realpath) for name, interface in interfaces.items() if interface.exists}
 
 def _element_interface_impl(rctx):
     prefix = rctx.name.removesuffix(interface_name(rctx.attr.repository))

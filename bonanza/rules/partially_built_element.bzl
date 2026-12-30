@@ -1,7 +1,7 @@
 """Builds elements with their own commands, without all that is in their sandbox."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "built_name", "has_downloads", "refers_to_project", "source_modules", "sources_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "built_name", "has_downloads", "load_together", "refers_to_project", "source_modules", "sources_name")
 load(":introspected_element.bzl", "interface_paths")
 load(":names.bzl", "repository_name")
 
@@ -11,6 +11,8 @@ _IMAGES = ["collect_integration", "compose", "flatpak_image"]
 def _partially_built_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     name = rctx.attr.element_name
+    prefix = rctx.name.removesuffix(built_name(name))
+    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
 
     def directory(repository):
         # The repository gets evaluated at this point.
@@ -29,8 +31,6 @@ def _partially_built_element_impl(rctx):
         modules.append(directory("driver_images"))
     sources = directory(sources_name(name)) + "/sources" if has_downloads(element) else "none"
     project = directory("project") + "/project" if refers_to_project(element) else "none"
-    prefix = rctx.name.removesuffix(built_name(name))
-    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
     rctx.file("element.json", json.encode(element))
 
     def build(script, arguments, actual, integration):
@@ -104,8 +104,12 @@ def _partially_built_element_impl(rctx):
 
         # The result could differ with an interface that isn't accurate.
         differences = {}
-        for dependency in unknown:
-            compared = rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, compared_name(dependency)))).dirname
+        comparisons = {
+            dependency: rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, compared_name(dependency)))).dirname
+            for dependency in unknown
+        }
+        load_together(rctx)
+        for dependency, compared in comparisons.items():
             paths = json.decode(rctx.read(compared.get_child("differences.json")))
             if paths:
                 differences[dependency] = paths[:3]

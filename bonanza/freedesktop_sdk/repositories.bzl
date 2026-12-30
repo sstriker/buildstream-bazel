@@ -146,11 +146,24 @@ def action_environment(element):
     epoch = element["public"]["environment"].get("SOURCE_DATE_EPOCH")
     return {"SOURCE_DATE_EPOCH": epoch} if epoch else {}
 
+def load_together(rctx):
+    """Has Bonanza evaluate all repositories at the same time that rctx.path() refers to so far.
+
+    It does so for those that a command may need. If a rule accesses these one by one, for
+    example to tell if a file exists, Bonanza evaluates them one after the other. As these
+    in turn depend on others, hardly anything would happen at the same time."""
+    rctx.execute(["true"])
+
 def artifact_path(rctx, build_file):
     """Returns the path of an artifact, given the BUILD file of its artifact()."""
 
-    # Commands may run in a sandbox that doesn't have what the symlink refers to.
-    return str(rctx.path(build_file).dirname.get_child("artifact").realpath)
+    # Commands may run in a sandbox that doesn't have what the symlink of artifact()
+    # refers to. Don't use realpath to follow it, as load_together() describes.
+    external, _, repository = str(rctx.path(build_file).dirname).rpartition("/")
+    extension, plus, name = repository.rpartition("+")
+    if not name.startswith("artifact_"):
+        fail("{} is not an artifact()".format(repository))
+    return "{}/{}{}built_{}/artifact".format(external, extension, plus, name.removeprefix("artifact_"))
 
 def _built_element_impl(rctx):
     element = json.decode(rctx.attr.element)
