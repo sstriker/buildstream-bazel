@@ -24,9 +24,9 @@ Elements still get built as a whole for three reasons:
 | B. `filter` elements have no interface, so what these pick files from gets built | Conversions, and whole builds, that have one in their sandbox | Conversion |
 | C. A command runs a program, or links to a library | `configure` scripts that check for functions, code generators, elements without a converter | Conversion |
 
-Conversions are repository rules, and these can't depend on what targets build. That is
-by design, in Bazel as well as Bonanza, and this doesn't try to change it. So A can go
-away completely, B can too, and C can only get smaller.
+Conversions are repository rules, and these can't depend on what targets build. That is by
+design, in Bazel as well as Bonanza, and this doesn't try to change it. So A can go away
+completely, B can too, and C can only get smaller.
 
 `elements.json` and `needed.json` tell how much there is to gain. Of the 789 elements that
 build something, these are built as a whole for the sake of conversions:
@@ -36,11 +36,11 @@ build something, these are built as a whole for the sake of conversions:
 | Before whole builds used interfaces of Autotools and Make elements | 346 |
 | Now, if all of these interfaces suffice | 218 |
 | If `filter` elements have an interface as well | 159 |
-| If `components/os-release` isn't converted either, see step 5 | 106 |
+| If `components/os-release` isn't converted either, see step 6 | 106 |
 
 Of the last 106, 39 are build tools that at least 30% of all elements have in their
-sandbox, and 15 have no converter. On top of that come the elements that images consist of: 411,
-of which 400 have a converter.
+sandbox, and 15 have no converter. On top of that come the elements that images consist
+of: 411, of which 400 have a converter.
 
 For a single edit, this is how many whole builds it can repeat at most, for conversions
 only. If the result of one is the same as before, those that depend on it don't repeat:
@@ -69,8 +69,8 @@ Everything that is needed is a node in the graph, and every use an edge:
 
 For whole builds, `needed.json` declares which edges to `artifact_<element>` there are.
 For `configure`, there is no such declaration: a rule starts with interfaces, and requests
-the artifact once a command turns out to need it. Bonanza records that as a dependency,
-so it is as precise, but only known afterwards.
+the artifact once a command turns out to need it. Bonanza records that as a dependency, so
+it is as precise, but only known afterwards.
 
 The third kind is finer than an element, and the second can't be: a repository rule can
 only depend on repositories. So `configure` of file depends on all of xz, even though it
@@ -78,28 +78,24 @@ only checks for a function in one library.
 
 ## Design
 
-### 1. Filter interfaces like artifacts
+### 1. Filters are filesets
 
-A `filter` element picks files of another by their path. That is an operation on a Merkle
-tree: it takes a tree and yields a smaller one, without looking at what is in any file.
-It still makes the other element get built, as the tree of an artifact has the digests of
-the libraries in it. An interface is a tree too, in which these are placeholders. So the
-same operation, applied to that instead, yields the interface of the `filter` element.
+A `filter` element picks files of another by their path, using the split rules of that
+element. So it is a fileset, and shouldn't need anything to be built, copied or run. This
+is what `cmd/write-a` has in mind as well, with a label for each domain of an element.
 
-Of the elements in the sandbox of one that gets built, 40 are of this kind. For others
-there is nothing to do:
+It does get the other element built now, as a repository rule that gets the artifact. That
+is a directory with the actual libraries. The interface has the same names, so:
 
-- `stack` elements have no files. `resolve.py` already replaces them with what they
-  depend on.
-- Most `compose` elements aren't such an operation: 10 of 12 run integration commands of
-  what they consist of, like `ldconfig`, and these do read files. The only ones in the
-  sandbox of others are two binary seeds, which don't get converted, and
-  `components/flatpak-minimal-image`. That one does just merge the trees of 125 elements,
-  but the only one that uses it, `components/os-release`, runs programs that are in there.
+- **In conversions**, the interface of a `filter` element is the same selection from the
+  interface of the other one. This solves B.
+- **In targets**, it is a selection from what `:artifact` of the other one has. As step 4
+  has that as a map from paths to files, the selection happens in analysis, without any
+  action. An image with only the libraries of an element doesn't build its programs.
 
-This solves B. The operation doesn't need the contents of files, but a repository rule
-that runs a script has its inputs downloaded to a worker anyway. If that turns out to
-matter, it could create symlinks, or be something that Bonanza provides.
+A `filter` keeps symlinks, empty directories and, if it says so, integration commands,
+which `filegroup()` can't express. `stack` elements have no files: `resolve.py` already
+replaces them with what they depend on.
 
 ### 2. Which target builds what
 
@@ -113,8 +109,8 @@ library that gets installed has a target. The other is pcre2, whose libraries do
 converted for a known reason (see `ROADMAP.md`).
 
 Placeholders for documentation, such as manual pages that help2man writes, need a rule
-that creates these. Dry runs already convert such rules if a stand-in took their place.
-If there is none, the element isn't complete, and its artifact comes from a whole build.
+that creates these. Dry runs already convert such rules if a stand-in took their place. If
+there is none, the element isn't complete, and its artifact comes from a whole build.
 
 ### 3. Libraries as they get installed
 
@@ -136,37 +132,89 @@ the flags of the original:
 original. That way there is one copy of GLib's global variables in a process, plugins
 work, and code of xz isn't part of its dependents. For an edit in xz not to link these
 again, their link actions get a stub as input: a library with only the names, versions,
-types and sizes of symbols. That doesn't change unless the ABI does.
-In the experiment, adding an internal function changed the library, but not the list of
-symbols that a stub would be made from.
+types and sizes of symbols. That doesn't change unless the ABI does. In the experiment,
+adding an internal function changed the library, but not the list of symbols that a stub
+would be made from.
 
-### 4. Assembling the artifact
+### 4. What an element installs
 
-`@bst_<element>//:artifact` is a directory in the same format as that of
-`artifact_<element>`: `files`, `tree.json` with links and empty directories, and
-`public.json`. Separate actions create it:
+`@bst_<element>//:artifact` provides a map from each path to what is there: a file, a
+symlink, or an empty directory. Files that aren't compiled are those of the interface.
+Others are the output of their target, stripped by an action of its own, the way that the
+strip commands of the element do. Nothing puts these together yet. `rules_pkg` has a
+provider like this, `PackageFilesInfo`, which may suffice.
 
-1. Strip each program and library, the way that the strip commands of the element do.
-2. Copy the interface, and replace each placeholder with the output of its target.
-
-If an element isn't complete, `:artifact` is an alias for the one from a whole build. So
+If an element isn't complete, the map refers to the artifact of a whole build. So
 consumers needn't know which it is, and conversion of the last element isn't a condition
 for any of this to be of use.
 
 There is no debug information, like now. Compiling with it is an option for later, for
 those who want the images that have it.
 
-### 5. Images as actions
+### 5. Integration commands
 
-`compose`, `flatpak_image`, `collect_integration`, `script` and `filter` elements now run
-as repository rules. Run the same scripts as actions, with `:artifact` of the elements
-that they consist of. `in_sandbox.py` already does so for programs that generate code, for
-which it needs user namespaces.
+A `compose` element merges what others install, and most also run the integration commands
+of these on the result. BuildStream does so one after the other, on the entire tree. There
+are only 28 different ones in freedesktop-sdk:
+
+| Kind | Commands | Number |
+| --- | --- | --- |
+| Create an index of files | `update-ca-trust`, `glib-compile-schemas`, `gio-querymodules`, `fc-cache`, `update-mime-database`, `gtk-query-immodules`, `gtk-update-icon-cache`, `update-desktop-database`, `install-info`, `create-cracklib-dict`, `localedef`, `ldconfig` (twice) | 13 |
+| Add to `/etc/xml/catalog`, in turn | `xmlcatalog` | 5 |
+| Move files, or create symlinks | Shell, for documentation, locales, Vulkan | 6 |
+| Append to a file | Shell, for `/etc/gitconfig` | 1 |
+| No output | `hotdoc --version`, and one that has Python read metadata | 2 |
+| Compare all licenses | `fdsdk-lic-dedup` | 1 |
+
+So treat these like commands that generate code: recognize what they do, and have an
+action for each, with inputs and outputs:
+
+- **Indexes.** The inputs are a fileset, such as `usr/share/glib-2.0/schemas/*.xml` of all
+  elements, and the program with what it uses. The output is a file, or a directory. It
+  doesn't matter to it whether anything else changes. That was the case for the four
+  outputs of three of them that this was tried with: `gschemas.compiled`, `mime.cache`, `magic` and
+  `icon-theme.cache` are identical if these commands only have their inputs.
+- **The catalog.** One action has all of its commands, in order.
+- **Moves and symlinks** don't look at contents, so are changes to the map of paths.
+- **Anything else**, such as commands of other projects, runs in an action with the merged
+  tree. That is always correct, and what happens now.
+
+The inputs must be patterns, not the files that a trace has, as another element may add
+one. `build-tracer` can check that a command doesn't read anything else.
+
+`ldconfig` reads each library, but only what a stub has as well. So with stubs, it only
+runs again if a library gets added or has another soname. `gio-querymodules` and
+`gtk-query-immodules` load theirs, so these need the actual ones.
+
+A `compose` element then consists of the maps of its elements, without the domains that it
+excludes, and the outputs of these actions. An action only puts files together if
+something needs these in one place, such as `flatpak_image`.
+
+**This also matters to conversions.** Of 789 builds, 286 run integration commands, before
+their own. These need actual programs. `needed.json` lists p11-kit for all 186 of the
+elements in it that run `update-ca-trust`, and GLib for all 128 that run
+`glib-compile-schemas`. Few would read the result. So have a placeholder for each output,
+and only run the command if a placeholder gets used. The result is then a repository of
+its own, that all sandboxes with the same inputs share, instead of each running the
+command.
+
+Leaving out the elements that these commands appear to need shortens `needed.json` from
+2887 to 1705 entries. It hardly changes how many elements get built as a whole, which goes
+from 106 to 103, as most are needed for another reason as well. The gain is in which
+elements these builds, and `configure`, wait for and repeat with.
+
+### 6. Images as actions
+
+`flatpak_image`, `collect_integration` and `script` elements now run as repository rules.
+Run the same scripts as actions, with the maps of the elements that they consist of.
+`in_sandbox.py` already does so for programs that generate code, for which it needs user
+namespaces.
 
 The same goes for elements that run commands, but don't compile anything, and that no
 conversion has in its sandbox. `components/os-release` is one: it creates a few text files
 with `m4` and `appstreamcli`. There is nothing to convert, yet as a repository rule it
-causes 53 elements to be built as a whole. As an action, it uses their `:artifact`.
+causes 53 elements to be built as a whole, as its sandbox is a `compose` element with 125
+others.
 
 Repository rules for these remain for where a conversion has one in its sandbox and needs
 more than its interface. Only what gets requested is evaluated.
@@ -183,6 +231,7 @@ For an edit of a function in xz, with an image as what gets built:
 | Compile xz | One file, and all of it as part of a whole build | One file |
 | Elements that link to xz | Whole build of all, as the image has these | None |
 | Conversions that link to xz | `configure` of file, and the like | Same |
+| Integration commands | All of them, for each image | Those that load the library. With a stub, that excludes `ldconfig` |
 | Images | Put together again | Same, as actions |
 
 ## Verification
@@ -199,13 +248,15 @@ end-to-end test.
 
 ## Order
 
-1. Interfaces for `filter` elements. By itself this
-   avoids over a quarter of the whole builds that conversions need, and it doesn't depend on the rest.
-2. `targets.json`, and shared libraries for Autotools and Make elements.
-3. `:artifact`, with the comparison. Try this for the 12 projects of the dry runs.
-4. Stubs, and have dependents link to these.
-5. Shared libraries of Meson, and use those of CMake.
-6. Images as actions.
+1. Interfaces for `filter` elements. By itself this avoids over a quarter of the whole
+   builds that conversions need, and it doesn't depend on the rest.
+2. Placeholders for what integration commands create, in conversions.
+3. `targets.json`, and shared libraries for Autotools and Make elements.
+4. `:artifact`, with the comparison. Try this for the 12 projects of the dry runs.
+5. Stubs, and have dependents link to these.
+6. Shared libraries of Meson, and use those of CMake.
+7. Integration commands as actions, starting with the generic one.
+8. Images as actions.
 
 All but the last can be developed on a single machine. Whether `cc_shared_library()` and
 directories as outputs work in Bonanza has to be tried on a cluster, as does the size of
