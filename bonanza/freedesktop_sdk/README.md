@@ -19,7 +19,8 @@ files, using the `elements.json` of this directory.
 1. `resolve.py` uses BuildStream to load the project, and writes what it needs
    to know about each element to `elements.json`: commands with all variables
    expanded, sources, and the layout of the sandbox. BuildStream is not needed
-   after this.
+   after this. In the sandbox of a build, `compositions.py` replaces `compose`
+   elements that only merge others by a `filter` element for each of these.
 2. `repositories.bzl` declares a repository that has the sources of an element,
    for each element that has any. [`fetch.py`](../sources/fetch.py) downloads
    them. The mirrors of freedesktop-sdk are tried first, then upstream. It is

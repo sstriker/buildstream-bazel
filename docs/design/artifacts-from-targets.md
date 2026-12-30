@@ -99,6 +99,23 @@ A `filter` keeps symlinks, empty directories and, if it says so, integration com
 which `filegroup()` can't express. `stack` elements have no files: `resolve.py` already
 replaces them with what they depend on.
 
+The same goes for a `compose` element that doesn't run integration commands: it is a
+`filter` element for each of its parts. So `compositions.py` replaces it by these in the
+sandbox of elements that build something. `components/os-release` has one with 125 parts as
+its sandbox, of which it uses two programs. As estimated from `elements.json`, this lowers how
+many elements get built as a whole:
+
+| | Before | After |
+| --- | --- | --- |
+| To convert all elements | 223 | 150 |
+| For the image `oci/layers/minimal` | 174 | 89 |
+| Repeated by an edit in `components/glib` | 20 | 2 |
+| Repeated by an edit in `components/openssl` | 79 | 33 |
+| Repeated by an edit in `bootstrap/zlib-ng` | 145 | 72 |
+
+These assume that interfaces suffice for conversions. If conversions need all that whole
+builds need, the image takes 129 instead of 89.
+
 ### 2. Which target builds what
 
 An interface lists its placeholders, with what kind of file each is. Add the label of the
@@ -247,8 +264,8 @@ namespaces.
 The same goes for elements that run commands, but don't compile anything, and that no
 conversion has in its sandbox. `components/os-release` is one: it creates a few text files
 with `m4` and `appstreamcli`. There is nothing to convert, yet as a repository rule it
-causes 53 elements to be built as a whole, as its sandbox is a `compose` element with 125
-others.
+needs these to be built as a whole, with the libraries that they use. (It took 53 elements
+when it still needed all of its sandbox, see step 1.)
 
 Repository rules for these remain for where a conversion has one in its sandbox and needs
 more than its interface. Only what gets requested is evaluated.
@@ -312,6 +329,20 @@ as the harvester does for a system that already exists:
 
 It would have to be a choice of the user, for iterating on an edit, and not the default.
 The design doesn't depend on it.
+
+This is about the 89 whole builds that `oci/layers/minimal` still takes. They are:
+
+- 71 for compilers, shells and the like. The project bootstraps itself: 27 only exist to
+  build others, and then there are 31 in `bootstrap` and 13 in `components`. Recordings of 64
+  of these tell that this isn't because of how rules decide what is needed: with only what
+  commands ran or linked to, it would be 70. Of these, 7 only strip debug information.
+- 18 for Python, Rust and CMake, with what these use. Meson and its projects need Python.
+  Rust and LLVM are for the `configure` step of two elements, `git` and `libglycin`.
+
+Of the 71, 63 have a converter. They get built as a whole only because the commands of
+repository rules can't use outputs of targets. If converters were actions, they could.
+Bazel has `ctx.actions.map_directory()`, with which an action's output determines what
+other actions there are. Bonanza doesn't have it.
 
 **Alternatives that this doesn't choose:**
 

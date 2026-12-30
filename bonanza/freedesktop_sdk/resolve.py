@@ -19,6 +19,8 @@ from buildstream import BuildElement, Element, ScriptElement
 from buildstream._frontend.app import App
 from buildstream.types import _PipelineSelection, _Scope
 
+import compositions
+
 COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
 # The number of jobs of elements that hundreds of others wait for, so that there
@@ -360,6 +362,7 @@ def main():
             if value not in values:
                 values.append(value)
             element["public"][key] = values.index(value)
+    compositions.expand(elements)
     with open(output, "w", encoding="utf-8") as f:
         f.write('{"commit": %s,\n' % json.dumps(commit))
         for key, values in shared.items():

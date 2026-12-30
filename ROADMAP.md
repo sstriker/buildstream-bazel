@@ -59,6 +59,8 @@ transition cleanly.
     - Programs of the project that generate code get compiled by the dry run, and
       again by Bazel. Stand-ins exist for Bison, Flex, gperf, help2man and makeinfo.
       Add these for other tools, such as msgfmt and protoc, if profiles show a need.
+      `components/os-release` only runs `m4` and `appstreamcli`. With stand-ins for
+      these, `oci/layers/minimal` needs up to 23 fewer whole builds.
     - Compare the interfaces of all these elements to what they install. So far
       only `libdrm`, `libva` and 88 Python elements have been built this way on a
       cluster. The other 35 need more elements to be built as a whole.

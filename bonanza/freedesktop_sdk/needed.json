@@ -2121,7 +2121,6 @@
   "components/orc.bst": [
    "components/expat.bst"
   ],
-  "components/os-release.bst": [],
   "components/ostree-minimal.bst": [
    "components/_private/git-minimal.bst",
    "components/curl.bst",
@@ -4075,7 +4074,6 @@
   "components/opus.bst",
   "components/opusfile.bst",
   "components/orc.bst",
-  "components/os-release.bst",
   "components/ostree-minimal.bst",
   "components/ostree.bst",
   "components/p11-kit.bst",

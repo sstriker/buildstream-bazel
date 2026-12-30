@@ -155,6 +155,9 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   mention, and of what these include. See `headers.py`. So an edit of any other header
   doesn't run `configure` again either, unless it needs the actual library.
   [The design](../docs/design/configure-step.md) has more on this.
+- A `compose` element without integration commands is the same as a `filter` element for
+  each of its parts. `resolve.py` puts these in the sandbox of elements that build something
+  instead, so that these only need the parts that they use.
 - An element of type `filter` picks files of another by their path. Its interface is the
   same selection of the other's interface, so neither has to be built.
 - Many elements have *integration commands*, for others to run on a sandbox that has
