@@ -11,6 +11,10 @@ its sandbox of which it needs what these build, rather than just their interface
 An element that isn't in there gets built with everything, so gets built again if
 anything in its sandbox changes. One that needs more than what is in there has to be
 built twice. Rules find out about both, but can only tell in the form of an error.
+
+Elements in partly_known are ones that this hasn't been done for since interfaces of
+elements that use Autotools, Make or scripts are there as well. This also prints which
+interfaces aren't accurate, and don't get used for that reason.
 """
 
 import json
@@ -31,21 +35,24 @@ def parse(output):
     return json.loads(match[1]) if match else None
 
 
-def merge(needed, found, elements):
+def merge(known, found, elements):
     """Returns the new contents of needed.json, without elements that are gone."""
     return {
-        name: [other for other in names if other in elements]
-        for name, names in sorted((needed | found).items()) if name in elements}
+        "needed": {
+            name: [other for other in names if other in elements]
+            for name, names in sorted((known["needed"] | found).items()) if name in elements},
+        "partly_known": [name for name in known["partly_known"] if name in elements and name not in found],
+    }
 
 
 def main():
     command = sys.argv[1:] or ["bonanza_bazel", "build"]
     path = DIRECTORY + "/needed.json"
     with open(path, encoding="utf-8") as f:
-        needed = json.load(f)
+        known = json.load(f)
     with open(DIRECTORY + "/elements.json", encoding="utf-8") as f:
         elements = json.load(f)["elements"]
-    found = {}
+    found, differences = {}, {}
     for i in range(PARTS):
         result = subprocess.run(
             command + ["@needed_%d//:needed" % i], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -53,11 +60,15 @@ def main():
         part = parse(result.stdout)
         if part is None:
             sys.exit("%s\nCould not build @needed_%d" % (result.stdout[-4000:], i))
-        found |= part
-    result = merge(needed, found, elements)
+        found |= part["needed"]
+        differences |= part["differences"]
+    result = merge(known, found, elements)
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(result, indent=1) + "\n")
-    print("%d elements, of which %d changed" % (len(result), sum(needed.get(n) != v for n, v in result.items())))
+    for name, paths in sorted(differences.items()):
+        print("The interface of %s differs: %s" % (name, " ".join(paths)))
+    print("%d elements, of which %d changed" % (
+        len(result["needed"]), sum(known["needed"].get(n) != v for n, v in result["needed"].items())))
 
 
 if __name__ == "__main__":

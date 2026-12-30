@@ -148,6 +148,18 @@ class PartialBuild(interfaces.Build):
         super().collect(root)
 
 
+def execute(build):
+    """Builds the element. Returns whether that didn't need more than an interface of others."""
+    try:
+        build.execute()
+    except Needed as needed:
+        build_element.log("Needs to be built: %s" % " ".join(needed.args[0]))
+        build.write_needed(needed.args[0])
+        shutil.rmtree(build.tmp, ignore_errors=True)
+        return False
+    return True
+
+
 def main():
     arguments, recording = sys.argv[1:], None
     if arguments[0].startswith("--record="):
@@ -160,13 +172,7 @@ def main():
     for directory in [paths[-1]] + (recording[1:] if recording else []):
         os.makedirs(directory, exist_ok=True)
     with build_element.limited_output():
-        build = PartialBuild(spec, *paths, interfaces.load_all(arguments[5:]), recording)
-        try:
-            build.execute()
-        except Needed as needed:
-            build_element.log("Needs to be built: %s" % " ".join(needed.args[0]))
-            build.write_needed(needed.args[0])
-            shutil.rmtree(build.tmp, ignore_errors=True)
+        execute(PartialBuild(spec, *paths, interfaces.load_all(arguments[5:]), recording))
 
 
 if __name__ == "__main__":

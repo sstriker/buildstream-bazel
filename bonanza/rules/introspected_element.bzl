@@ -83,13 +83,6 @@ def has_interface(name, element):
     """Whether the converter of an element can tell what it installs."""
     return source_converter(name, element) in ["cmake", "make", "meson", "pyproject"]
 
-def is_for_builds(name, element):
-    """Whether a partially_built_element() gets the interface of an element.
-
-    It is only for these that needed.json of the project tells whether that suffices.
-    """
-    return source_converter(name, element) in ["cmake", "meson", "pyproject"]
-
 def configure_interface_name(repository):
     """Returns the name of the configure_interface(), given that of the bst_element()."""
     return "configure_interface_" + repository.removeprefix("bst_")

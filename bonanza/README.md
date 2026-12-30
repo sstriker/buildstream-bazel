@@ -180,9 +180,15 @@ built to find out how. So do the compilers themselves, which mostly use what the
    `freedesktop_sdk/needed.json` lists them as needed. If a command still reads a file
    that is empty, the build starts again with the actual artifacts of what it read,
    and after that with all. That way, an edit in an element that others only have the
-   interface of doesn't repeat their builds. An element that isn't in this file gets
-   built with everything, and any edit in what it uses repeats that. To update the
-   file, run this in the directory `bonanza` after a build of all elements:
+   interface of doesn't repeat their builds, and it needn't be built for these either.
+
+   If the file doesn't tell about an element yet, it gets built with the artifacts of
+   others, and `find_needed.py` finds out what it uses of these. `compare.py` then also
+   checks that the interfaces of these have the same as what they install, other than
+   placeholders. Neither happens for what the file does tell about. For those that it
+   lists as `partly_known`, it lacks which elements that use Autotools, Make or scripts
+   they need. To update it, run this in the directory `bonanza` after a build of all
+   elements:
 
    ```sh
    python3 update_needed.py

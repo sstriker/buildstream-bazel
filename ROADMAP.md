@@ -42,21 +42,18 @@ transition cleanly.
       elements that use Autotools, Make or scripts without building them, on a
       cluster. So far, that has only been done for 12 projects on a single machine.
       Find out which elements still need a recording, and how often attempts repeat.
-    - `partially_built_element()` doesn't use the interfaces of these elements yet.
-      Do so once `needed.json` tells for which of these that suffices.
+    - `needed.json` doesn't tell yet of which elements that use Autotools, Make or
+      scripts others need more than an interface. Run `bonanza/update_needed.py` after
+      a build of all elements, which also tells which interfaces aren't accurate.
       Judging by `elements.json`, half of the elements can only be converted after 25
       builds of whole elements in a row, up to 48. With only actual artifacts that would
-      be 29 and 57. If these interfaces suffice, it becomes 15 and 32. The rest is the
-      bootstrap, and tools like Python and CMake with what these use.
+      be 29 and 57. If all of these interfaces suffice, it becomes 15 and 32. The rest is
+      the bootstrap, and tools like Python and CMake with what these use.
     - Have `compiler-stand-in` support Fortran, for which it would have to create
       `.mod` files, and Clang, which compiles without running another program. Code
       in other languages gets compiled, as before.
     - `convert-element-trace` doesn't follow links with an absolute path in the sandbox.
       It refuses the libraries of pcre2, as `pcre2_chartables.c` is one.
-    - If the interface of a dependency has a header that declares a function, linking
-      to it needn't build that. Until then, `configure` scripts that check for a function
-      in a library, as opposed to using `pkg-config`, need that to be built. So these run
-      again after any edit of it.
     - Linking with Libtool starts over 80 processes, of which three link. `libtool.sh`
       only does so for compiling. This mostly matters to libevent, which links 28 times.
     - Programs of the project that generate code get compiled by the dry run, and

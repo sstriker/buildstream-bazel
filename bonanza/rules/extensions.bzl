@@ -6,10 +6,10 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "is_for_builds", "kept_name", "kept_sources", "profiled_name", "source_converter")
+load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
-load(":partially_built_element.bzl", "needed_elements", "partially_built_element")
+load(":partially_built_element.bzl", "compared_element", "compared_name", "needed_elements", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
 
@@ -121,7 +121,7 @@ _elements_hub = repository_rule(
     },
 )
 
-def _partially_built(elements):
+def _partially_built(elements, interfaces):
     """Returns the names of elements that have any in their sandbox with an interface, or that use such an element."""
     result = {}
     layouts = {name: [d for _, names in element["layout"] for d in names] for name, element in elements.items()}
@@ -129,12 +129,21 @@ def _partially_built(elements):
         found = {
             name: None
             for name, dependencies in layouts.items()
-            if name not in result and [d for d in dependencies if d in result or is_for_builds(d, elements[d])]
+            if name not in result and [d for d in dependencies if d in result or d in interfaces]
         }
         if not found:
             break
         result |= found
     return result
+
+def _used_interfaces(elements):
+    """Returns the names of elements of which others can have the interface in their sandbox."""
+    build_tools = _build_tools(elements)
+    return {
+        name: None
+        for name, element in elements.items()
+        if has_interface(name, element) and (source_converter(name, element) != "make" or name not in build_tools)
+    }
 
 def _build_tools(elements):
     """Returns the names of elements that many others use to build, such as shells and Make.
@@ -157,30 +166,37 @@ def _elements_impl(module_ctx):
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
-    needed = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:needed.json")))
+
+    # What is there for elements in partly_known only takes others into account that get
+    # converted from their sources.
+    known = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:needed.json")))
+    needed = known["needed"]
+    partly_known = {name: None for name in known["partly_known"]}
     scripts_repo(name = SCRIPTS)
-    partially_built = _partially_built(elements)
-    build_tools = _build_tools(elements)
+    used_interfaces = _used_interfaces(elements)
+    partially_built = _partially_built(elements, used_interfaces)
     profiled = {}
     prefixes = {name: own if name in partially_built else base for name in elements}
     artifacts = {name: "{}{}//:BUILD.bazel".format(prefix, artifact_name(name)) for name, prefix in prefixes.items()}
     for name, element in elements.items():
         dependencies = {d: artifacts[d] for _, names in element["layout"] for d in names}
         artifact_label = "@freedesktop_sdk" + target_name(name)
+        interfaces = [d for d in dependencies if d in used_interfaces]
         if name in partially_built:
+            offered = interfaces if element["type"] == "build" else []
             partially_built_element(
                 name = built_name(name),
                 base = base,
                 dependencies = dependencies,
                 element = json.encode(element),
                 element_name = name,
-                interfaces = [
-                    d
-                    for d in dependencies
-                    if is_for_builds(d, elements[d])
-                ] if element["type"] == "build" else [],
-                known = name in needed,
+                interfaces = offered,
                 needed = needed.get(name, []),
+                unknown = [
+                    d
+                    for d in offered
+                    if name not in needed or name in partly_known and source_converter(d, elements[d]) == "make"
+                ],
             )
             artifact(name = artifact_name(name), element_name = name)
             artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
@@ -214,11 +230,7 @@ def _elements_impl(module_ctx):
                 ),
                 dependencies = dependencies,
                 element = json.encode({key: value for key, value in element.items() if key != "sources"}),
-                interfaces = [
-                    d
-                    for d in dependencies
-                    if has_interface(d, elements[d]) and (is_for_builds(d, elements[d]) or d not in build_tools)
-                ],
+                interfaces = interfaces,
                 repository = repository_name(name),
                 script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
             )
@@ -275,6 +287,13 @@ def _elements_impl(module_ctx):
                     name = interface_name(repository_name(name)),
                     repository = repository_name(name),
                 )
+                if name in used_interfaces:
+                    compared_element(
+                        name = compared_name(name),
+                        artifact = artifacts[name],
+                        element_name = name,
+                        script = base + "comparison//:compare.py",
+                    )
                 configure_interface(
                     name = configure_interface_name(repository_name(name)),
                     element_name = name,

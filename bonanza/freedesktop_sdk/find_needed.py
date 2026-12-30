@@ -1,12 +1,14 @@
-"""Builds an element with all that is in its sandbox, and finds out what it needs.
+"""Builds an element, and finds out which others it needs more than an interface of.
 
     find_needed.py [--record=...] <interfaces.json> <needed.json> <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
 
-This is for elements that needed.json doesn't have yet. partial_build.py could find
-out as well, but has to start again each time that a placeholder gets used. Here,
-nothing is a placeholder. The build only keeps track of which files would have been,
-if the elements that interfaces.json has the interfaces of were there as such. Next
-time, partial_build.py can then use the interfaces of all others.
+This is for elements that needed.json doesn't tell all about yet. partial_build.py could
+find out as well, but has to start again each time that a placeholder gets used. Here,
+the elements that interfaces.json has the interfaces of are there as built. The build
+only keeps track of which files would have been a placeholder. Next time,
+partial_build.py can then use the interfaces of those that needed.json doesn't get.
+
+Others may be there as an interface. This does the same as partial_build.py for these.
 """
 
 import json
@@ -37,10 +39,16 @@ class Build(partial_build.PartialBuild):
     def __init__(self, *arguments):
         super().__init__(*arguments)
         self.found = set()
+        self.tracked = {name for name, artifact in self.artifacts.items() if isinstance(artifact, Artifact)}
 
     def stage_placeholders(self):
-        result = {}
-        for name, path, _ in self.placeholders():
+        all_placeholders = list(self.placeholders())
+        self.placeholders = lambda: [p for p in all_placeholders if p[0] not in self.tracked]
+        result = super().stage_placeholders()
+        self.placeholders = lambda: all_placeholders
+        for name, path, _ in all_placeholders:
+            if name not in self.tracked:
+                continue
             full = self.stage.locate(path)
             # Another element may have replaced it.
             if os.path.isfile(full) and self.provides(name, full):
@@ -57,7 +65,8 @@ class Build(partial_build.PartialBuild):
         return False
 
     def is_placeholder(self, path):
-        return False
+        full = "%s/%s" % (self.stage.root, partial_build.follow(self.stage.root, path))
+        return super().is_placeholder(path) and self.files[partial_build.identity(full)] not in self.tracked
 
     def run(self, command, environment, directory, wrapper=()):
         super().run(command, environment, directory, wrapper)
@@ -81,7 +90,8 @@ class Build(partial_build.PartialBuild):
         return sorted(result)
 
     def check(self, elements):
-        self.found |= elements
+        self.found |= elements & self.tracked
+        super().check(elements - self.tracked)
 
 
 def main():
@@ -101,10 +111,11 @@ def main():
     for name, path in (argument.split("=", 1) for argument in arguments[7:]):
         path = os.path.abspath(path)
         interface = interface_paths.get(name)
-        artifacts[name] = Artifact(path, os.path.abspath(interface)) if interface else build_element.Artifact(path)
+        artifacts[name] = Artifact(path, os.path.abspath(interface)) if interface else interfaces.load(path)
     with build_element.limited_output():
         build = Build(spec, *paths, artifacts, recording)
-        build.execute()
+        if not partial_build.execute(build):
+            return
     build_element.write(needed, json.dumps(sorted(build.found)))
 
 

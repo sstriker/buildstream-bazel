@@ -3,6 +3,7 @@
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "built_name", "has_downloads", "refers_to_project", "source_modules", "sources_name")
 load(":introspected_element.bzl", "interface_paths")
+load(":names.bzl", "repository_name")
 
 # Types of elements that images.py builds.
 _IMAGES = ["collect_integration", "compose", "flatpak_image"]
@@ -28,11 +29,11 @@ def _partially_built_element_impl(rctx):
         modules.append(directory("driver_images"))
     sources = directory(sources_name(name)) + "/sources" if has_downloads(element) else "none"
     project = directory("project") + "/project" if refers_to_project(element) else "none"
-    interfaces = interface_paths(rctx, rctx.name.removesuffix(built_name(name)), rctx.attr.interfaces)
-    actual = {dependency: None for dependency in (rctx.attr.needed if rctx.attr.known else interfaces)}
+    prefix = rctx.name.removesuffix(built_name(name))
+    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
     rctx.file("element.json", json.encode(element))
 
-    def build(script, arguments):
+    def build(script, arguments, actual):
         # Those that are in actual are there as built, others as an interface.
         result = rctx.execute(
             python.command + [script] + options + arguments + [
@@ -57,38 +58,52 @@ def _partially_built_element_impl(rctx):
         rctx.delete("stage")
         return result
 
-    # Normally, the first attempt is the only one. The others are for if what is known
-    # is out of date. After the second, it takes less time to wait for everything, like
-    # BuildStream does, than to start again each time that a command needs more.
-    complete = False
-    for attempt in range(2 if rctx.attr.known or not interfaces else 0):
-        result = build(driver + "/partial_build.py", [])
+    # Normally, the first attempt is the only one. The second is for if what is known is out
+    # of date. After that it takes less time to wait for everything, like BuildStream does,
+    # than to start again each time that a command needs more.
+    needed = {dependency: None for dependency in rctx.attr.needed}
+    unknown = {dependency: interfaces[dependency] for dependency in rctx.attr.unknown if dependency in interfaces}
+    failed = False
+    for attempt in range(3):
+        if attempt == 2 or failed:
+            needed, unknown = {}, interfaces
+        if unknown:
+            rctx.file("interfaces.json", json.encode(unknown))
+            script, arguments = directory("find_needed") + "/find_needed.py", ["interfaces.json", "found.json"]
+        else:
+            script, arguments = driver + "/partial_build.py", []
+        result = build(script, arguments, needed | unknown)
         file = rctx.path("artifact/needed.json")
         if result.return_code == 0 and not file.exists:
-            complete = True
-            if attempt > 0:
-                rctx.file("needed.json", json.encode(sorted(actual)))
-                outputs.append("needed.json")
             break
 
         # Commands may depend on files that an interface doesn't list, which can't
         # be told from any other failure. So let all elements be built in that case.
         if result.return_code != 0:
-            if not [d for d in interfaces if d not in actual]:
+            if not [d for d in interfaces if d not in needed and d not in unknown]:
                 fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
-            break
-        actual |= {dependency: None for dependency in json.decode(rctx.read(file))}
+            failed = True
+        else:
+            needed |= {dependency: None for dependency in json.decode(rctx.read(file))}
         for output in outputs:
             rctx.delete(output)
-    if not complete:
-        for output in outputs:
-            rctx.delete(output)
-        actual = interfaces
-        rctx.file("interfaces.json", json.encode(interfaces))
-        result = build(directory("find_needed") + "/find_needed.py", ["interfaces.json", "needed.json"])
+    if unknown:
+        needed |= {dependency: None for dependency in json.decode(rctx.read("found.json"))}
+
+        # The result could differ with an interface that isn't accurate.
+        differences = {}
+        for dependency in unknown:
+            compared = rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, compared_name(dependency)))).dirname
+            paths = json.decode(rctx.read(compared.get_child("differences.json")))
+            if paths:
+                differences[dependency] = paths[:3]
+        needed |= {dependency: None for dependency in differences}
+        rctx.file("differences.json", json.encode(differences))
+        outputs.append("differences.json")
         rctx.delete("interfaces.json")
-        if result.return_code != 0:
-            fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
+        rctx.delete("found.json")
+    if unknown or attempt > 0:
+        rctx.file("needed.json", json.encode(sorted(needed)))
         outputs.append("needed.json")
     rctx.delete("element.json")
     rctx.file("BUILD.bazel", "exports_files({}, visibility = [\"//visibility:public\"])\n".format(json.encode(outputs)))
@@ -102,28 +117,70 @@ only has a placeholder for, partial_build.py notices, and the build starts again
 the actual files. That's costly, so needed.json of the project has the elements that
 this is known to happen for.
 
-If it doesn't have the element, everything gets built first, and find_needed.py finds out
-what is needed. If that's the case, or the build had to start again, the repository has a
-file needed.json with what to add. See needed_elements().""",
+Those that it doesn't tell about get built first, and find_needed.py finds out which of
+them are needed. That includes the ones with an interface that isn't accurate. If there
+are any, or the build had to start again, the repository has a file needed.json with what
+to add. See needed_elements().""",
     attrs = {
         "base": attr.string(mandatory = True, doc = "What the labels of repositories with sources and scripts start with."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
-        "known": attr.bool(doc = "Whether it is known what is needed."),
         "needed": attr.string_list(doc = "Those of interfaces that are known not to suffice."),
+        "unknown": attr.string_list(doc = "Those of interfaces of which it isn't known whether these suffice."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+    },
+)
+
+def compared_name(name):
+    """Returns the name of the compared_element() of an element."""
+    return "compared_" + repository_name(name).removeprefix("bst_")
+
+def _compared_element_impl(rctx):
+    name = rctx.attr.element_name
+    python = rootfs_python(rctx.path(rctx.attr._enter))
+    differences = "[]"
+    for path in interface_paths(rctx, rctx.name.removesuffix(compared_name(name)), [name]).values():
+        result = rctx.execute(
+            python.command + [
+                rctx.path(rctx.attr.script),
+                path,
+                artifact_path(rctx, rctx.attr.artifact),
+                str(rctx.path("output.json")),
+            ],
+            environment = python.environment | {"PYTHONPATH": str(rctx.path(rctx.attr.script).dirname)},
+        )
+        if result.return_code != 0:
+            fail("Failed to compare {}:\n{}".format(name, result.stderr[-4000:]))
+        differences = rctx.read("output.json")
+        rctx.delete("output.json")
+    rctx.file("differences.json", differences)
+    rctx.file("BUILD.bazel", "")
+
+compared_element = repository_rule(
+    implementation = _compared_element_impl,
+    doc = """Which files of an element_interface() aren't as the element installs them, in differences.json.
+
+This builds the element, so partially_built_element() only uses it for those that it lets
+be built anyway. See compare.py.""",
+    attrs = {
+        "artifact": attr.label(mandatory = True, doc = "BUILD file of the artifact()."),
+        "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+        "script": attr.label(mandatory = True, doc = "The script compare.py, in a repository with what it uses."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 
 def _needed_elements_impl(rctx):
     prefix = rctx.name.removesuffix(rctx.attr.repository)
-    result = {}
+    result = {"differences": {}, "needed": {}}
     for name in rctx.attr.elements:
-        file = rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, built_name(name)))).dirname.get_child("needed.json")
-        if file.exists:
-            result[name] = json.decode(rctx.read(file))
+        directory = rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, built_name(name)))).dirname
+        if directory.get_child("needed.json").exists:
+            result["needed"][name] = json.decode(rctx.read(directory.get_child("needed.json")))
+        if directory.get_child("differences.json").exists:
+            result["differences"] |= json.decode(rctx.read(directory.get_child("differences.json")))
     fail("NEEDED<{}>".format(json.encode(result)))
 
 needed_elements = repository_rule(
