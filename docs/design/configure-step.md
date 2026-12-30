@@ -1,8 +1,7 @@
 # Configuring as a step of its own
 
 Status: implemented by `configure.py` and `configured_element()`, and tried with eight
-projects on a single machine, but not on a cluster yet. The section on dependencies is a
-proposal. For how conversions work, see
+projects on a single machine, but not on a cluster yet. For how conversions work, see
 [`bonanza/README.md`](../../bonanza/README.md#how-it-works).
 
 ## Why
@@ -57,7 +56,7 @@ These are repository rules, like the other steps.
 | The converter or the stand-ins | All | All but `configure` |
 | The tracer, `configure.py` and what it uses | All | All |
 | `configure.ac`, `Makefile.am` | All | All |
-| Header that a dependency installs | All | All, see below |
+| Header that a dependency installs | All | All but `configure`, unless it reads that header or needs the library, see below |
 | Compiler, C library | All | All |
 
 ## Risks
@@ -68,7 +67,7 @@ of these is a header. If it does read others, this has to be noticed, or the out
 would silently be wrong. That doesn't take ptrace, which is what makes tracing slow:
 `build-tracer --out-marked` receives notifications from the kernel when files get opened,
 and looks for the marker. The files that it finds get added for another attempt, up to
-three in total. The same goes for files that commands add something to.
+four in total. The same goes for files that commands add something to.
 
 Most of what a project does with such files is making a copy. `configure` of libffi copies
 `src/x86/ffitarget.h` to where code includes it, for example. As the marker is followed by
@@ -85,20 +84,31 @@ namespaces, as `build-tracer` can't receive notifications with proot.
 
 ## Dependencies
 
-An edit of a header that an element installs still repeats `configure` of all that use it,
-as Bonanza looks at all files that a repository rule has access to. Of 285 to 531 system
-files that `configure` opens, 143 to 234 are headers, mostly of the C library.
-Two ways to improve this, to be decided separately:
+Bonanza repeats a repository rule if any file that it has access to changes, so an edit of
+a header that an element installs would repeat `configure` of all that use it. Yet it opens
+few of these, and none if it uses `pkg-config` to find a dependency. So these get the same
+treatment as sources:
 
-- Give it interfaces in which headers have no comments. That is sound, but only covers
-  edits of comments.
-- Only provide headers that it opens. Many projects use `pkg-config` to find a
-  dependency, and then don't open any of its headers. This can work like it does for
-  sources: a header consists of a marker at first, and if anything opens it, the next
-  attempt has its contents. That is sound as well, without having to store a list that
-  can become outdated. It costs elements that do open such headers another attempt.
+1. `configure_interface_<element>` is the interface of an element, in which headers and
+   documentation consist of a marker with their name.
+2. `configure_headers_<element>` has the contents of the headers that the project's
+   `configure`, `configure.ac` or `*.m4` files mention, and of what these include in turn.
+   This runs for each edit of a header, but only takes a moment.
+3. `configured_<element>` has the former, with the markers replaced by the latter. If it
+   opens or copies any other header, there is another attempt that has it. The fourth and
+   last attempt has all.
 
-The second one covers far more edits, so is preferable.
+There is no list to store that can become outdated. If the scripts don't mention a header
+under its own name, or it gets included by way of a macro, that takes one more attempt.
+
+This doesn't cover all of the headers in a sandbox:
+
+- Those of the C library, compilers, and elements that at least 30% of the others use come
+  from actual artifacts, which are the same as before unless one of these changes.
+- If `configure` links a program to check for a function, which `AC_CHECK_LIB` does, it
+  needs the actual library. The element is then built, and its artifact takes the place
+  of the interface. Any edit that changes that artifact repeats `configure`. That is the
+  case for file, which looks for functions of xz.
 
 ## Verification
 

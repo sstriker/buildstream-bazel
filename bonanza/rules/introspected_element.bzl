@@ -6,6 +6,9 @@ load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC"
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name")
 
+# The same for configure.py, which can also ask for headers of other elements.
+_CONFIGURE_ATTEMPTS = 4
+
 # How often dry_run.py can ask for more of the code of an element. After that it gets all.
 _ATTEMPTS = 3
 
@@ -33,6 +36,10 @@ def source_converter(name, element):
     if element["kind"] in ["autotools", "make", "makemaker", "manual", "modulebuild"] and not is_toolchain(name, []):
         return "make"
     return None
+
+def configure_attempts():
+    """Returns how many configured_element() repositories there are for an element that has any."""
+    return _CONFIGURE_ATTEMPTS
 
 def attempts(converter):
     """Returns how many introspected_element() repositories there are for an element."""
@@ -83,11 +90,19 @@ def is_for_builds(name, element):
     """
     return source_converter(name, element) in ["cmake", "meson", "pyproject"]
 
-def interface_paths(rctx, prefix, names):
+def configure_interface_name(repository):
+    """Returns the name of the configure_interface(), given that of the bst_element()."""
+    return "configure_interface_" + repository.removeprefix("bst_")
+
+def configure_headers_name(repository, attempt):
+    """Returns the name of the configure_headers() that an attempt uses."""
+    return "configure_headers{}_{}".format(attempt or "", repository.removeprefix("bst_"))
+
+def interface_paths(rctx, prefix, names, repository_of = interface_name):
     """Returns the paths of the interfaces of elements, by name, for those that have one."""
     result = {}
     for name in names:
-        repository = Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository_name(name))))
+        repository = Label("@@{}{}//:BUILD.bazel".format(prefix, repository_of(repository_name(name))))
         interface = rctx.path(repository).dirname.get_child("interface")
         if interface.exists:
             result[name] = str(interface.realpath)
@@ -109,6 +124,71 @@ one don't depend on anything else that its introspected_element() has.""",
     attrs = {
         "attempts": attr.int(default = 1, doc = "How many introspected_element() repositories there are."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
+    },
+)
+
+def _run_headers(rctx, *arguments):
+    python = rootfs_python(rctx.path(rctx.attr._enter))
+    result = rctx.execute(
+        python.command + [rctx.path(rctx.attr.script)] + list(arguments),
+        environment = python.environment | {"PYTHONPATH": str(rctx.path(rctx.attr.script).dirname)},
+    )
+    if result.return_code != 0:
+        fail("Failed to copy headers for {}:\n{}".format(rctx.name, result.stderr[-4000:]))
+
+def _configure_interface_impl(rctx):
+    prefix = rctx.name.removesuffix(configure_interface_name(repository_name(rctx.attr.element_name)))
+    for name, path in interface_paths(rctx, prefix, [rctx.attr.element_name]).items():
+        _run_headers(rctx, "omit", name, path, str(rctx.path("interface")))
+    rctx.file("BUILD.bazel", "")
+
+configure_interface = repository_rule(
+    implementation = _configure_interface_impl,
+    doc = """The part of an element_interface() that configured_element() uses.
+
+It tells which headers there are, but not what is in them. See headers.py.""",
+    attrs = {
+        "element_name": attr.string(mandatory = True, doc = "The name of the element."),
+        "script": attr.label(mandatory = True, doc = "The script headers.py, in a repository with what it uses."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+    },
+)
+
+def _configure_headers_impl(rctx):
+    attempt = rctx.attr.attempt
+    prefix = rctx.name.removesuffix(configure_headers_name(rctx.attr.repository, attempt))
+
+    def directory(name):
+        return rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, name))).dirname
+
+    previous, needed = "", ""
+    if attempt:
+        previous = str(directory(configure_headers_name(rctx.attr.repository, attempt - 1))) + "/headers"
+        missing = directory(configured_name(rctx.attr.repository, attempt - 1)).get_child("configuration").get_child("needed_headers.json")
+        needed = str(missing) if missing.exists else ""
+    _run_headers(
+        rctx,
+        "select",
+        str(rctx.path("headers")),
+        str(directory(configure_sources_name(rctx.attr.repository))) + "/narrowed/tree",
+        previous,
+        needed,
+        *["{}={}".format(name, path) for name, path in interface_paths(rctx, prefix, rctx.attr.interfaces).items()]
+    )
+    rctx.file("BUILD.bazel", "")
+
+configure_headers = repository_rule(
+    implementation = _configure_headers_impl,
+    doc = """Headers of other elements that an attempt to configure an element gets, in the directory headers.
+
+As with kept_sources(), this gets evaluated for each edit of a header, but the
+configured_element() only if one of these changes.""",
+    attrs = {
+        "attempt": attr.int(doc = "The attempt that uses it."),
+        "interfaces": attr.string_list(doc = "Names of the elements that may have an element_interface()."),
+        "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
+        "script": attr.label(mandatory = True, doc = "The script headers.py, in a repository with what it uses."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 
@@ -138,8 +218,10 @@ def _kept_sources_impl(rctx):
             _COPY,
             str(directory(complete_name)) + "/narrowed/tree",
             str(rctx.path(".")) + "/kept",
-            str(previous.get_child("kept.json")),
-            str(previous.get_child("needed_sources.json")),
+        ] + [
+            str(previous.get_child(name))
+            for name in ["kept.json", "needed_sources.json"]
+            if previous.get_child(name).exists
         ],
         environment = python.environment,
     )
@@ -186,9 +268,13 @@ def _configured_element_impl(rctx):
     if attempt:
         previous = directory(configured_name(rctx.attr.repository, attempt - 1))
         built = {name: None for name in json.decode(rctx.read(previous.get_child("built.json")))}
-    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
+
+    # The last attempt has all headers.
+    has_headers = attempt == _CONFIGURE_ATTEMPTS - 1
+    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces, interface_name if has_headers else configure_interface_name)
     rctx.file("options.json", json.encode({
         "element": element,
+        "headers": "" if has_headers else str(directory(configure_headers_name(rctx.attr.repository, attempt))) + "/headers",
         "kept": str(directory(kept_name(rctx.attr.repository, attempt, configures = True))) + "/kept" if attempt else "",
         "repositories": _repositories(rctx.attr.dependencies),
     }))
@@ -198,7 +284,7 @@ def _configured_element_impl(rctx):
         needed = rctx.path("configuration/needed.json")
         if needed.exists:
             built |= {name: None for name in json.decode(rctx.read(needed))}
-        if not needed.exists or rctx.path("configuration/needed_sources.json").exists:
+        if not needed.exists or _needs_contents(rctx.path("configuration")):
             break
         rctx.delete("configuration")
     rctx.delete("options.json")
@@ -211,7 +297,8 @@ configured_element = repository_rule(
 
 The format is that of configure.py. This is apart from introspected_element(), as it
 takes most of the time, while it only uses few of the sources. If it turns out to need
-more of these, the next attempt gets them as kept_sources().""",
+more of these, the next attempt gets them as kept_sources(). The same goes for headers
+of other elements, by way of configure_headers().""",
     attrs = {
         "attempt": attr.int(doc = "How many others precede this one."),
         "converter": attr.label(mandatory = True, doc = "The program build-tracer."),
@@ -224,14 +311,18 @@ more of these, the next attempt gets them as kept_sources().""",
     },
 )
 
+def _needs_contents(configuration):
+    """Whether configure.py turned out to need files that lacked their contents."""
+    return configuration.get_child("needed_sources.json").exists or configuration.get_child("needed_headers.json").exists
+
 def _configured(directory, repository):
     """Returns what the last configured_element() of an element wrote, or None if that failed.
 
     The other result is the names of elements for which it needed the artifact."""
-    for attempt in range(_ATTEMPTS):
+    for attempt in range(_CONFIGURE_ATTEMPTS):
         configured = directory(configured_name(repository, attempt))
         output = configured.get_child("configuration")
-        if not output.get_child("needed_sources.json").exists:
+        if not _needs_contents(output):
             break
     return (
         output if output.get_child("changes.json").exists else None,

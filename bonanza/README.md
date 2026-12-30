@@ -150,6 +150,10 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   attempt, as above. Making a copy doesn't count: the dry run fills that in. So an edit
   of a header, or of the converter, doesn't run `configure` again. If its commands build
   something as well, or change files elsewhere, the dry run runs these after all.
+- The same goes for headers of other elements, by way of `configure_interface_<element>`.
+  `configure_headers_<element>` has the contents of those that the scripts of the project
+  mention, and of what these include. See `headers.py`. So an edit of any other header
+  doesn't run `configure` again either, unless it needs the actual library.
   [The design](../docs/design/configure-step.md) has more on this.
 - Interfaces of elements that at least 30% of the others have in their sandbox, such as
   shells and Make, don't get used: these need to be built anyway.

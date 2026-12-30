@@ -30,6 +30,7 @@ func TestBuildTracer_OutMarked(t *testing.T) {
 		{"read and write", "exec 5<>a.h", `["a.h"]`},
 		{"only write", "echo x > a.h; echo x >> sub/b.h", `[]`},
 		{"other system calls", "python3 -c 'import ctypes; l = ctypes.CDLL(None); l.syscall(2, b\"a.h\", 0); h = (ctypes.c_uint64 * 3)(); l.syscall(437, -100, b\"sub/b.h\", h, 24)'", `["a.h","sub/b.h"]`},
+		{"path that needs symlinks to be followed first", "ln -s sub/deep/er l; cat l/../../b.h", `["sub/b.h"]`},
 		{"ordinary file", "cat plain missing sub", `[]`},
 		{"marker elsewhere", "echo; cat later", `[]`},
 		{"background", "(sleep 0.2; cat a.h) >/dev/null 2>&1 &", `["a.h"]`},
@@ -38,7 +39,7 @@ func TestBuildTracer_OutMarked(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			if err := os.Mkdir(root+"/sub", 0o755); err != nil {
+			if err := os.MkdirAll(root+"/sub/deep/er", 0o755); err != nil {
 				t.Fatal(err)
 			}
 			for name, content := range map[string]string{

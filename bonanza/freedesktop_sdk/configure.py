@@ -11,6 +11,10 @@ else with one, the output just has needed_sources.json. The option "kept" is a d
 with those that turned out to be needed earlier, and the output always has kept.json with
 their names. If the interface of a dependency doesn't suffice, it has needed.json.
 
+Headers in these interfaces also consist of a marker, unless the option "headers" is a
+directory with their contents. See headers.py. If commands use others, or copy one, the
+output has needed_headers.json with the names that follow the markers.
+
 Nothing takes the place of the compiler, as checks need an actual one. So this refuses
 elements of which these commands also build something that remains. The same goes for
 those that change files elsewhere than below the root of the sources. The output then
@@ -45,11 +49,38 @@ class Refused(Exception):
     pass
 
 
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 class Configuration(introspect.Introspection):
     @property
     def root(self):
         """Where the sources are."""
         return "%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"]))
+
+    def stage_dependencies(self):
+        super().stage_dependencies()
+        if not self.options["headers"]:
+            return
+        with open(self.options["headers"] + "/index.json", encoding="utf-8") as f:
+            headers = json.load(f)
+        for name, file in headers.items():
+            _, element, path = name.split("//", 2)
+            for location in [location for location, names in self.spec["layout"] if element in names]:
+                full = self.stage.locate("%s/%s" % (location.rstrip("/"), path))
+                # Another element may have replaced it, or this has the actual artifact.
+                if os.path.isfile(full) and read(full) == os.fsencode(narrow.MARKER + name + "\n"):
+                    os.unlink(full)
+                    shutil.copyfile("%s/%s" % (self.options["headers"], file), full)
+
+    def run(self, command, environment, directory, wrapper=()):
+        """Records which files with a marker the command uses."""
+        self.commands += 1
+        super().run(command, environment, directory, [
+            introspect.DIRECTORY + "/build-tracer", "--marker", narrow.MARKER,
+            "--out-marked", "%s/%d.marked" % (introspect.DIRECTORY, self.commands), "--", *wrapper])
 
     def add_kept_sources(self, root):
         kept = self.options["kept"]
@@ -66,6 +97,9 @@ class Configuration(introspect.Introspection):
             self.refuse("the worker doesn't support user namespaces")
             return
         directory, error = self.directory, None
+        # Integration commands of other elements could use some as well.
+        self.commands = 0
+        shutil.copy(self.converter, directory + "/build-tracer")
         self.stage_for_commands()
         self.before = self.snapshot()
         build_element.write(directory + "/started", "")
@@ -78,7 +112,7 @@ class Configuration(introspect.Introspection):
         try:
             changes = self.changes()
             # Either is why commands may fail, but don't need to.
-            needs_sources = self.report_needed_sources()
+            needs_sources = self.report_needed_contents()
             if self.report_needed(directory) or needs_sources:
                 return
             if error:
@@ -96,25 +130,25 @@ class Configuration(introspect.Introspection):
         spec = self.spec
         os.mkdir(self.directory + "/ld")
         self.wrap_linkers(self.directory)
-        shutil.copy(self.converter, self.tmp + "/build-tracer")
         environment = spec["public"]["environment"] | {"COMPILER_PATH": introspect.DIRECTORY + "/ld"}
-        for i, command in enumerate(spec["commands"][:spec["configure"]]):
-            self.run(command, environment, spec["directory"], [
-                "/tmp/build-tracer", "--marker", narrow.MARKER, "--out-marked", "/tmp/%d.marked" % i, "--"])
+        for command in spec["commands"][:spec["configure"]]:
+            self.run(command, environment, spec["directory"])
 
     def finished(self):
         # A command that fails always matters.
         return False
 
-    def report_needed_sources(self):
-        """Writes the names of sources that commands did more with than copying these."""
-        for name in os.listdir(self.tmp):
+    def report_needed_contents(self):
+        """Writes the names of files that commands did more with than copying these."""
+        for name in os.listdir(self.directory):
             if name.endswith(".marked"):
-                with open("%s/%s" % (self.tmp, name), encoding="utf-8") as f:
-                    self.needed_sources.update(json.load(f))
-        if self.needed_sources:
-            build_element.write(self.output + "/needed_sources.json", json.dumps(sorted(self.needed_sources)))
-        return bool(self.needed_sources)
+                with open("%s/%s" % (self.directory, name), encoding="utf-8") as f:
+                    self.needed.update(json.load(f))
+        headers = {name for name in self.needed if name.startswith("//")}
+        for kind, names in (("headers", headers), ("sources", self.needed - headers)):
+            if names:
+                build_element.write("%s/needed_%s.json" % (self.output, kind), json.dumps(sorted(names)))
+        return bool(self.needed)
 
     def snapshot(self):
         """Like that of record.py, and tells which files are executable."""
@@ -125,7 +159,7 @@ class Configuration(introspect.Introspection):
     def changes(self):
         """Returns what commands changed."""
         root, after = self.root, self.snapshot()
-        self.needed_sources = set()
+        self.needed = set()
         result = {"copies": {}, "deleted": [], "directories": [], "files": [], "links": {}}
         result["deleted"] = sorted(path for path in self.before if path not in after)
         for path, (kind, content, executable) in sorted(after.items()):
@@ -134,14 +168,14 @@ class Configuration(introspect.Introspection):
             if kind == "link":
                 result["links"][path] = content
                 continue
-            with open("%s/%s" % (root, path), "rb") as f:
-                data = f.read()
+            data = read("%s/%s" % (root, path))
             copy = MARKED.fullmatch(data)
-            if copy and not executable:
+            # The result can't refer to files of other elements.
+            if copy and not executable and not copy[1].startswith(b"//"):
                 result["copies"][path] = os.fsdecode(copy[1])
             else:
                 # Commands don't need to read one to append to it, or to make it executable.
-                self.needed_sources.update(map(os.fsdecode, MARKED.findall(data)))
+                self.needed.update(map(os.fsdecode, MARKED.findall(data)))
                 result["files"].append(path)
         for directory, directories, _ in os.walk(root):
             directories[:] = [d for d in directories if d != ".git"]

@@ -552,16 +552,23 @@ func resolveOpenPath(pid int, dirfd int32, path string) string {
 	if path == "" || filepath.IsAbs(path) {
 		return path
 	}
-	dir := ""
-	if dirfd == atFdcwd {
-		dir = readCwd(pid)
-	} else if target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, dirfd)); err == nil {
-		dir = target
-	}
+	dir := openDirectory(pid, dirfd)
 	if !filepath.IsAbs(dir) {
 		return path
 	}
 	return filepath.Join(dir, path)
+}
+
+// openDirectory returns the path of what a file descriptor of a process refers to.
+func openDirectory(pid int, dirfd int32) string {
+	if dirfd == atFdcwd {
+		return readCwd(pid)
+	}
+	target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", pid, dirfd))
+	if err != nil {
+		return ""
+	}
+	return target
 }
 
 // readMemory reads memory of the tracee at addr, up to the end of the page

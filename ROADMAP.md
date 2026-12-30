@@ -51,13 +51,12 @@ transition cleanly.
     - Have `compiler-stand-in` support Fortran, for which it would have to create
       `.mod` files, and Clang, which compiles without running another program. Code
       in other languages gets compiled, as before.
-    - An edit of a header that a dependency installs still runs `configure` again.
-      [`docs/design/configure-step.md`](docs/design/configure-step.md#dependencies)
-      has two ways to prevent that for headers that it doesn't read.
     - `convert-element-trace` doesn't follow links with an absolute path in the sandbox.
       It refuses the libraries of pcre2, as `pcre2_chartables.c` is one.
     - If the interface of a dependency has a header that declares a function, linking
-      to it needn't build that.
+      to it needn't build that. Until then, `configure` scripts that check for a function
+      in a library, as opposed to using `pkg-config`, need that to be built. So these run
+      again after any edit of it.
     - Linking with Libtool starts over 80 processes, of which three link. `libtool.sh`
       only does so for compiling. This mostly matters to libevent, which links 28 times.
     - Programs of the project that generate code get compiled by the dry run, and

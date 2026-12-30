@@ -19,25 +19,35 @@ import (
 var copiers = map[string]bool{"cp": true, "install": true, "mv": true}
 
 // systemDirectories don't have files with markers.
-var systemDirectories = []string{"/bin/", "/dev/", "/lib/", "/lib64/", "/proc/", "/sys/", "/usr/"}
+var systemDirectories = []string{"/bin/", "/dev/", "/proc/", "/sys/", "/usr/bin/", "/usr/libexec/"}
 
 // markedRecorder records which files that lack their contents get used.
 type markedRecorder struct {
 	marker string
 	lock   sync.Mutex
 	names  map[string]struct{}
+	// Files of the system get opened often, but don't change.
+	system sync.Map
 }
 
 // opened gets called before a process opens a file for reading.
 func (r *markedRecorder) opened(pid int, path string) {
-	path = filepath.Clean(path)
-	if !strings.HasPrefix(path, "/") || slices.ContainsFunc(systemDirectories, func(d string) bool { return strings.HasPrefix(path, d) }) {
+	clean := filepath.Clean(path)
+	if !strings.HasPrefix(clean, "/") || slices.ContainsFunc(systemDirectories, func(d string) bool { return strings.HasPrefix(clean, d) }) {
 		return
 	}
 	// The process may have another root directory than this one. Absolute
 	// symlinks are relative to that, so this can't leave it to the kernel.
-	name, ok := r.name("/proc/"+strconv.Itoa(pid)+"/root", path)
-	if !ok {
+	var name string
+	if cached, ok := r.system.Load(path); ok {
+		name = cached.(string)
+	} else {
+		name = r.name("/proc/"+strconv.Itoa(pid)+"/root", path)
+		if strings.HasPrefix(clean, "/usr/") {
+			r.system.Store(path, name)
+		}
+	}
+	if name == "" {
 		return
 	}
 	program, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
@@ -49,21 +59,24 @@ func (r *markedRecorder) opened(pid int, path string) {
 	r.names[name] = struct{}{}
 }
 
-// name returns the name in a file, if it has a marker.
-func (r *markedRecorder) name(root, path string) (string, bool) {
+// name returns the name in a file. It is empty if that doesn't have a marker.
+func (r *markedRecorder) name(root, path string) string {
 	fd, err := openInRoot(root, path)
 	if err != nil {
-		return "", false
+		return ""
 	}
 	defer syscall.Close(fd)
 	// Names are paths, which have a limited length.
 	buffer := make([]byte, len(r.marker)+syscall.PathMax+1)
 	n, err := syscall.Pread(fd, buffer, 0)
 	if err != nil {
-		return "", false
+		return ""
 	}
 	line, _, _ := strings.Cut(string(buffer[:n]), "\n")
-	return strings.CutPrefix(line, r.marker)
+	if name, ok := strings.CutPrefix(line, r.marker); ok {
+		return name
+	}
+	return ""
 }
 
 // runMarked runs a command, and only records which files that have a marker it
@@ -111,7 +124,12 @@ func traceMarked(marker string, args []string) (int, []string, error) {
 				directory, path = atFdcwd, n.args[0]
 			}
 			pid := int(n.pid)
-			recorder.opened(pid, resolveOpenPath(pid, directory, readCString(pid, uintptr(path), 4096)))
+			name := readCString(pid, uintptr(path), 4096)
+			if !filepath.IsAbs(name) {
+				// This doesn't simplify the path, as it can have symlinks.
+				name = openDirectory(pid, directory) + "/" + name
+			}
+			recorder.opened(pid, name)
 		})
 	}
 	// If there is no listener, the process that failed to create it tells why.

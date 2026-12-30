@@ -6,7 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "attempts", "configured_element", "configured_name", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "is_for_builds", "kept_name", "kept_sources", "profiled_name", "source_converter")
+load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "is_for_builds", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "needed_elements", "partially_built_element")
@@ -229,7 +229,14 @@ def _elements_impl(module_ctx):
                     **introspection
                 )
                 profiled[name] = repository_name(name)
-            for attempt in range(count if configures else 0):
+            for attempt in range(configure_attempts() if configures else 0):
+                configure_headers(
+                    name = configure_headers_name(repository_name(name), attempt),
+                    attempt = attempt,
+                    interfaces = introspection["interfaces"],
+                    repository = repository_name(name),
+                    script = base + "configure_headers//:headers.py",
+                )
                 configured_element(
                     name = configured_name(repository_name(name), attempt),
                     attempt = attempt,
@@ -267,6 +274,11 @@ def _elements_impl(module_ctx):
                     attempts = count,
                     name = interface_name(repository_name(name)),
                     repository = repository_name(name),
+                )
+                configure_interface(
+                    name = configure_interface_name(repository_name(name)),
+                    element_name = name,
+                    script = base + "configure_headers//:headers.py",
                 )
             conversion["converter"] = converter
             element_sandbox(
