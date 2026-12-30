@@ -105,6 +105,12 @@ transition cleanly.
   - Assemble the artifacts of elements from what the converted targets build, for images
     to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md).
     What is next is `targets.json`, and shared libraries for Autotools and Make elements.
+  - Run conversions as actions, so that the programs that these run, like Perl and Python,
+    come from converted targets as well. By estimate, that leaves 8 to 10 of the 89 whole
+    builds that `oci/layers/minimal` takes. See
+    [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
+    has an experiment and the order of steps. It needs `ctx.actions.map_directory()`, which
+    Bazel 9 has and Bonanza lacks.
   - Try interfaces of `filter` elements, and the stand-ins for integration commands, on a
     cluster, and compare images with `@integrated_sdk`. Whether Bonanza supports the
     directories that these actions create is unknown.

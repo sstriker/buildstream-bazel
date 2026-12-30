@@ -1,0 +1,19 @@
+# Conversions as actions, with `map_directory()`
+
+An experiment for [this design](../../../docs/design/conversions-as-actions.md), which has the
+results. It converts the build of flex, and of two small projects that each need a program
+from the previous one, as actions of a single build with plain Bazel 9.
+
+    ./run.sh /tmp/new-directory
+
+This builds everything, makes some edits to copies of the sources, and lists which actions
+run after each. It needs Go, GCC, m4 and `unshare`, as actions run in a namespace of their
+own. It takes about a minute. If the environment variable `FLEX` is set, that directory has
+the sources of flex, instead of it being downloaded.
+
+- `element.bzl`: the rule `element()`. `_run_units()` creates the actions for compiling and
+  linking.
+- `element.py`: the commands of all actions.
+- `gen`, `prog`: the small projects.
+
+Nothing else uses this.
