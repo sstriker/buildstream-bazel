@@ -315,6 +315,7 @@ same one, as built by `freedesktop_sdk`. `freedesktop_sdk/toolchains.bzl` lists 
 | `bootstrap_build_gcc-stage2_2`, `bootstrap_build_gcc-stage2` | The second cross compiler. The latter has the actual `libgcc_s` as well. |
 | `bootstrap_gcc` | `bootstrap/gcc.bst` |
 | `components_gcc` | `components/gcc.bst`, which nearly all elements use |
+| `…-i686.bst_bootstrap_build_gcc-stage1_x86_32` | The first cross compiler for i686, before there is a C library |
 
 `update_toolchains.py` writes that file. It finds out by asking the compilers, instead
 of by names of elements, see
@@ -327,8 +328,9 @@ python3 update_toolchains.py
 
 This inspects enough elements to have seen all dependencies, so builds nearly everything.
 With `--elements=components/ninja.bst`, it starts from that one and only follows what
-builds the compilers that it finds. That suffices to find the ones above, together
-with an element of the junction for i686.
+builds the compilers that it finds. Together with
+`cross-compilers/freedesktop-sdk-i686.bst:bootstrap/glibc.bst`, separated by a comma, that
+suffices to find the ones above.
 
 Each stage has a toolchain in `@sdk_toolchains` and an execution platform in
 `stages`. Targets have the constraint of their stage in `exec_compatible_with`, so
@@ -338,7 +340,7 @@ outside of its sandbox. Only the compilers that a build needs get assembled.
 To see which flags targets have, without compiling anything:
 
 ```sh
-bonanza_bazel query --output=build @converted_sdk//components/zlib-ng:all
+bonanza_bazel query --output=build 'kind("cc_.* rule", deps(@converted_sdk//components/libffi))'
 ```
 
 ### Differences with what BuildStream builds

@@ -110,11 +110,12 @@ analyzed(
 alias(
     name = "{}",
     actual = "@{}//:{}",
+    tags = {},
     visibility = ["//visibility:public"],
 )
 """)
         rctx.file(package + "/BUILD.bazel", "\n".join([
-            build_file.format(target_name, repository, target)
+            build_file.format(target_name, repository, target, ["manual"] if target in rctx.attr.others else [])
             for target_name, target in ({package.rpartition("/")[2]: rctx.attr.target} | {t: t for t in rctx.attr.others}).items()
         ]))
 
@@ -122,7 +123,7 @@ _elements_hub = repository_rule(
     implementation = _elements_hub_impl,
     attrs = {
         "analyze_only": attr.bool(doc = "Whether targets only tell if there are errors in the converted build files."),
-        "others": attr.string_list(doc = "Names of targets to provide under their own name as well."),
+        "others": attr.string_list(doc = "Names of targets to provide under their own name as well, for when these get asked for."),
         "repositories": attr.string_dict(),
         "target": attr.string(default = "all_converted_targets", doc = "Name of the target of each repository."),
     },

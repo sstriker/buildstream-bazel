@@ -61,8 +61,9 @@ as the names did, without exceptions. The two others are for i686, which has no 
 ### Results for freedesktop-sdk
 
 `@toolchains_sdk//components/ninja` has the toolchains in the sandbox of that element. On a
-cluster, 19 sandboxes for 19 of the 22 sets have been inspected. The others need the first
-GCC for i686 or what leads to it, which hadn't been built.
+cluster, a sandbox for each of 19 of the 22 sets has been inspected. A later run started at
+that element and one of the junction for i686, and followed what these lead to. That took 15
+inspections, with the same results and the compilers for i686.
 
 | Compiler | Sandboxes | Other elements that it uses |
 | --- | --- | --- |
@@ -73,6 +74,7 @@ GCC for i686 or what leads to it, which hadn't been built.
 | `bootstrap/gcc` | 1 | Binutils, elfutils, glibc, `linux-headers`, `zlib-ng`, Zstandard |
 | `components/gcc` | 8 | The same, `components/gcc-libs` |
 | Seed for i686 | 1 | |
+| `gcc-stage1` for i686, before there is a C library | 1 | Those of the junction, like above |
 
 Each file has a known element, and each toolchain has the same files in all of its sandboxes.
 Compared to the eleven names that `stages.bzl` had:
@@ -113,15 +115,16 @@ There are three ways in which toolchains can be the same, each with another answ
 
 | The same | Known | Answer |
 | --- | --- | --- |
-| Elements, at the same paths | Before the build | One `cc_toolchain()`: 22 become 7 |
+| Elements, at the same paths | Before the build | One `cc_toolchain()`: 22 become 9 |
 | Files, from other elements | After building them | Use the first. Record it in the file, and have an action check it |
 | Sources, built by another compiler | Before the build | One set of targets, with the stage as setting |
 
-`recognize-toolchain converge` does the first, and reports the second.
+`recognize-toolchain converge` does the first and the second. For the latter, the rules don't
+have an action that checks it yet. That leaves 8 compilers for freedesktop-sdk.
 
 **The same files.** Actions only have the same key if the paths are the same too. Toolchains
-of two stages have a repository each now, so compiling something with either is never a cache
-hit, not even if both are identical. After convergence, elements of both stages use one.
+of two stages have a repository each, so compiling something with either is never a cache hit,
+not even if both are identical. So elements of both stages use one, as those with either seed.
 
 GCC checks its own build this way: the compilers of the second and third stage have to be
 the same. Here `bootstrap/gcc` and `gcc-base` have the same sources, prefix and `--host`, but
@@ -158,7 +161,8 @@ sysroot for the same architecture.
 
 What the rules in `bonanza/` lack:
 
-- **Platforms.** Only x86_64 and the stages exist, and i686 is a stage. An element should get
+- **Platforms.** Only x86_64 and the stages exist, and the compiler for i686 is a stage, though
+  `toolchains.bzl` has its architecture. An element should get
   a target platform from its toolchain, with the stage in addition to that.
 - **Programs that run during the build.** Bazel compiles these for the execution platform, so
   that needs a toolchain too. These are the 4 elements above. If the architectures differ, a
@@ -177,11 +181,8 @@ project allows it. This is for later, as it changes what gets built.
 
 ## Order
 
-1. Inspect the 3 sandboxes for i686 that are left, which builds a GCC. Then write the file,
-   and have `stages.bzl` use that instead of names. This repeats what the converted targets
-   compile, as their toolchains change.
-2. Compare `bootstrap/gcc` with `gcc-base` file by file, to see what convergence can give.
-3. Platforms for targets, and a toolchain for programs that only run during the build. The
+1. Compare `bootstrap/gcc` with `gcc-base` file by file, to see what convergence can give.
+2. Platforms for targets, and a toolchain for programs that only run during the build. The
    junction for i686 can test this.
-4. Toolchains from converted targets, with GCC's libraries as a stage.
-5. Rust and Go.
+3. Toolchains from converted targets, with GCC's libraries as a stage.
+4. Rust and Go.

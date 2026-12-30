@@ -35,6 +35,29 @@ TOOLCHAINS = [
         "providers": ["cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/binary-seed.bst"],
     },
     {
+        "name": "cross-compilers_freedesktop-sdk-i686.bst_bootstrap_build_gcc-stage1_x86_32",
+        "family": "gcc",
+        "version": "16.2.0",
+        "exec_cpu": "x86_64",
+        "target_cpu": "x86_32",
+        "sysroot": "/cross-installation",
+        "links": [],
+        "depth": 1,
+        "built_by": ["cross-compilers_freedesktop-sdk-i686.bst_bootstrap_base-sdk_binary-seed"],
+        "driver_providers": ["cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst"],
+        "program_providers": [
+            "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/binutils-stage1.bst",
+            "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst",
+        ],
+        "implicit_providers": ["cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst"],
+        "providers": [
+            "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/binary-seed.bst",
+            "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/zstd.bst",
+            "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/binutils-stage1.bst",
+            "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst",
+        ],
+    },
+    {
         "name": "bootstrap_build_gcc-stage1",
         "family": "gcc",
         "version": "16.2.0",
@@ -241,6 +264,7 @@ COMPILER_ELEMENTS = {
     "components/gcc-libs.bst": False,
     "components/gcc.bst": False,
     "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/binary-seed.bst": False,
+    "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/binutils-stage1.bst": True,
     "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst": False,
     "cross-compilers/gcc-i686.bst": False,
 }
