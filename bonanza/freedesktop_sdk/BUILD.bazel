@@ -19,6 +19,7 @@ exports_files([
     "images.py",
     "in_sandbox.py",
     "introspect.py",
+    "libtool.sh",
     "namespaces.py",
     "narrow.py",
     "needed.json",

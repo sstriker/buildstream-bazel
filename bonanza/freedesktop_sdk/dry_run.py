@@ -17,6 +17,9 @@ the interface has a placeholder for it. The option "kept" is a directory with th
 use others in turn, so it can take a few attempts to know all of them. The output
 always has kept.json, with the names of files for which that was done.
 
+Libtool, which is a shell script, takes longer than anything else that compiles. So
+libtool.sh does part of what it does.
+
 The same goes for input of tools like Bison. Compiler-stand-in takes the place of
 those in internal/recognize as well: these don't write actual code either. Targets
 that use such files get a rule that runs the commands which create them. If there
@@ -62,6 +65,8 @@ RUNS = {"bison": {"m4"}, "flex": {"m4"}, "help2man": {"perl"}, "lex": {"m4"}, "y
 HEADER = re.compile(r".*\.(?:h|hh|hpp|hxx|inc)")
 # Programs that do the same for any contents.
 COPIES = ("cp", "gzip", "install")
+# Where the settings of a script that Libtool generated end.
+LIBTOOL_SETTINGS = b"\n# ### END LIBTOOL CONFIG\n"
 PROGRAM_OF_PROJECT = re.compile(r"\$\(execpath :(?!generate_)")
 COMPILED = re.compile(r".*\.(?:o|os|lo|a|ko|so(?:\.[\d.]+)?)")
 
@@ -146,6 +151,7 @@ class DryRun(introspect.Introspection):
         shutil.copy(self.converter, directory + "/stand-in")
         build_element.write(directory + "/root", spec["build-root"])
         build_element.write(directory + "/narrowed", "\n".join(sorted(self.narrowed)))
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "libtool.sh"), directory + "/libtool.sh")
         for name in SUBPROGRAMS:
             os.symlink("../stand-in", "%s/ld/%s" % (directory, name))
         self.wrap_linkers(directory)
@@ -180,7 +186,19 @@ class DryRun(introspect.Introspection):
         if wrapper:
             trace = wrapper[wrapper.index("--out") + 1]
             wrapper = [*wrapper[:-1], "--out-processes", trace.removesuffix(".trace") + ".processes", wrapper[-1]]
+        self.change_libtool(LIBTOOL_SETTINGS, LIBTOOL_SETTINGS + self.LIBTOOL_LINE)
         super().run(command, environment, directory, wrapper)
+        self.change_libtool(self.LIBTOOL_LINE, b"")
+
+    # Scripts that got installed may still have it.
+    LIBTOOL_LINE = b"[ ! -e %s/libtool.sh ] || . %s/libtool.sh\n" % ((introspect.DIRECTORY.encode(),) * 2)
+
+    def change_libtool(self, former, replacement):
+        """Has scripts that Libtool generated use libtool.sh, or no longer do so."""
+        for directory, _, names in os.walk(self.root):
+            path = directory + "/libtool"
+            if "libtool" in names and os.path.isfile(path) and not os.path.islink(path):
+                replace_in_file(path, former, replacement)
 
     def collect_messages(self, directory):
         """Has the messages of failures where report_needed() looks for them."""
@@ -432,6 +450,7 @@ class DryRun(introspect.Introspection):
         for path in list(build_element.Artifact(self.output).files()):
             full = "%s/files/%s" % (self.output, path)
             if not record.is_compiled(full):
+                replace_in_file(full, self.LIBTOOL_LINE, b"")
                 if lacks_contents(full, lacking):
                     placeholders[path] = "file"
                     os.truncate(full, 0)
@@ -456,6 +475,17 @@ class DryRun(introspect.Introspection):
                     needed[path].append(other)
         self.finish_interface(placeholders, {}, needed, build_files)
         self.output = output
+
+
+def replace_in_file(path, former, replacement):
+    """Changes the contents of a file, but not its modification time, which Make looks at."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if former in data:
+        status = os.stat(path)
+        with open(path, "wb") as f:
+            f.write(data.replace(former, replacement))
+        os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
 
 
 def lacks_contents(path, lacking):

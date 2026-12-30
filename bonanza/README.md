@@ -134,6 +134,8 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   states which files these would write. The result has a `genrule()` that runs the
   actual tool, so an edit of a grammar doesn't repeat the conversion. Other programs
   that generate code just run, and the conversion has what these wrote.
+- Libtool is a shell script that starts about 30 processes to compile a file. `libtool.sh`
+  has it start only the compiler, except for unusual options. Linking is up to Libtool.
 - Data of tests and documentation is empty as well. That doesn't matter to commands
   that install it: the interface has a placeholder.
 - The code of a program that the build runs isn't among the narrowed sources. The dry

@@ -47,10 +47,13 @@ transition cleanly.
     - Have `compiler-stand-in` support Fortran, for which it would have to create
       `.mod` files, and Clang, which compiles without running another program. Code
       in other languages gets compiled, as before.
-    - Make dry runs faster. According to `@profiled_sdk`, `configure` takes the most
-      time for all projects that were tried, half of it to compile tests. Libtool,
-      which is a shell script, is second. If the interface of a dependency has a header
-      that declares a function, linking to it needn't build that.
+    - Make running `configure` a step of its own, that is cached and not traced. See
+      [`docs/design/configure-step.md`](docs/design/configure-step.md). It takes the
+      most time for all projects that were tried.
+    - If the interface of a dependency has a header that declares a function, linking
+      to it needn't build that.
+    - Linking with Libtool starts over 80 processes, of which three link. `libtool.sh`
+      only does so for compiling. This mostly matters to libevent, which links 28 times.
     - Programs of the project that generate code get compiled by the dry run, and
       again by Bazel. Stand-ins exist for Bison, Flex, gperf, help2man and makeinfo.
       Add these for other tools, such as msgfmt and protoc, if profiles show a need.
