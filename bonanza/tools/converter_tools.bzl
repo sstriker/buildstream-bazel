@@ -16,6 +16,7 @@ _TOOLS = {
     "convert-element-meson": "./converter/cmd/convert-element-meson",
     "convert-element-pyproject": "./converter/cmd/convert-element-pyproject",
     "convert-element-trace": "./cmd/convert-element-trace",
+    "recognize-toolchain": "./converter/cmd/recognize-toolchain",
 }
 
 def _converter_tools_impl(rctx):

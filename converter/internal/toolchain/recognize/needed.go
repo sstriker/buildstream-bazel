@@ -49,7 +49,9 @@ func (i *inspection) addNeeded(path, root string) error {
 		if program.Type == elf.PT_INTERP {
 			name := make([]byte, program.Filesz)
 			if _, err := program.ReadAt(name, 0); err == nil {
-				i.add(root + strings.TrimRight(string(name), "\x00"))
+				path := root + strings.TrimRight(string(name), "\x00")
+				i.addLinks(path)
+				i.add(path)
 			}
 		}
 	}
@@ -68,6 +70,17 @@ func (i *inspection) addNeeded(path, root string) error {
 		}
 	}
 	return nil
+}
+
+// addLinks adds symbolic links among the directories of a path. Other files are known
+// by their actual path, but programs have that of their interpreter built in, such as
+// one in /lib64.
+func (i *inspection) addLinks(path string) {
+	for directory := filepath.Dir(path); directory != filepath.Dir(directory); directory = filepath.Dir(directory) {
+		if info, err := os.Lstat(directory); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			i.files[clean(directory)] = true
+		}
+	}
 }
 
 // searchPath returns where the dynamic linker looks for libraries, if the root was

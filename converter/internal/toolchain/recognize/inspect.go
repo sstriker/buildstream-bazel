@@ -2,6 +2,7 @@ package recognize
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -135,6 +136,16 @@ func Inspect(drivers []Compiler) ([]*Toolchain, error) {
 	return result, nil
 }
 
+// Runnable leaves out drivers that don't run. When these are all that a system has,
+// rather than what a build runs, that may include links to nothing, or scripts for a
+// compiler that isn't there.
+func Runnable(drivers []Compiler) []Compiler {
+	return slices.DeleteFunc(slices.Clone(drivers), func(c Compiler) bool {
+		_, err := c.run("-v")
+		return err != nil
+	})
+}
+
 func newInspection(c *candidate, directory string) *inspection {
 	return &inspection{
 		toolchain: &Toolchain{
@@ -182,7 +193,19 @@ func withCounterparts(drivers []Compiler) []Compiler {
 			result = append(result, Compiler{counterpart, c.Options})
 		}
 	}
+	// Scripts such as c89 run another driver, which is the actual one.
+	slices.SortStableFunc(result, func(a, b Compiler) int {
+		return cmp.Compare(isScript(a.Path), isScript(b.Path))
+	})
 	return result
+}
+
+// isScript returns 1 for programs that aren't ELF files, and 0 for others.
+func isScript(path string) int {
+	if cpu(final(path)) == "" {
+		return 1
+	}
+	return 0
 }
 
 // identifyDriver returns what a driver is, or nil if its family isn't known.
@@ -306,7 +329,11 @@ func (i *inspection) addUsed(driver Compiler, lang string) error {
 	if err := os.WriteFile(source, []byte(body.String()), 0o666); err != nil {
 		return err
 	}
-	// Without a C library, some headers of the compiler refer to absent ones.
+	// Without a C library, some headers of the compiler refer to absent ones. This
+	// then doesn't write any.
+	if err := os.RemoveAll(i.directory + "/main.d"); err != nil {
+		return err
+	}
 	rule, _ := driver.run("-v", "-E", "-M", "-MF", i.directory+"/main.d", source)
 	i.toolchain.IncludeDirectories[lang] = searched(rule)
 	if dependencies, err := os.ReadFile(i.directory + "/main.d"); err == nil {

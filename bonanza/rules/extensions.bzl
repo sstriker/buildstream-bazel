@@ -6,6 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
+load(":inspected_toolchains.bzl", "inspected_name", "inspected_toolchains")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
 load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "filtered_interface", "filtered_name", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
@@ -230,6 +231,12 @@ def _elements_impl(module_ctx):
             )
         attributes = {}
         if element["type"] == "build":
+            inspected_toolchains(
+                name = inspected_name(repository_name(name)),
+                dependencies = dependencies,
+                element = json.encode({"environment": element["public"]["environment"], "layout": element["layout"]}),
+                script = base + "toolchain_inspection//:inspect_toolchains.py",
+            )
             if has_downloads(element):
                 attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
             if refers_to_project(element):
@@ -416,6 +423,11 @@ def _elements_impl(module_ctx):
         others = ["compared"],
         repositories = integrated,
         target = "integrated",
+    )
+    _elements_hub(
+        name = "toolchains_sdk",
+        repositories = {name: inspected_name(repository_name(name)) for name, element in elements.items() if element["type"] == "build"},
+        target = "toolchains.json",
     )
     _elements_hub(
         name = "analyzed_sdk",

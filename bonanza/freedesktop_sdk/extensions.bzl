@@ -17,6 +17,9 @@ def _freedesktop_sdk_impl(mctx):
     selected_files(name = "toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:toolchain.py"])
     selected_files(name = "rust_toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:rust_toolchain.py"])
 
+    # What tells which toolchains there are.
+    selected_files(name = "toolchain_inspection", files = ["//:build_element.py", "//:inspect_toolchains.py", "//:namespaces.py", "@converter_tools//:bin/recognize-toolchain"])
+
     # What converts elements in bonanza_rules without building them.
     selected_files(name = "introspection", files = ["//:build_element.py", "//:interfaces.py", "//:introspect.py", "//:namespaces.py", "//:narrow.py"])
 

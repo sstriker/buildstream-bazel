@@ -616,6 +616,7 @@ use_repo(
     "needed_6",
     "needed_7",
     "profiled_sdk",
+    "toolchains_sdk",
 )
 
 register_toolchains("@bonanza_rules//toolchains:all")

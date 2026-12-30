@@ -1,8 +1,9 @@
 # Recognizing toolchains, and having these converge
 
 Status: `recognize-toolchain` does what "Recognize" has for GCC and Clang, and part of
-"Converge". Nothing uses it yet. This is about `bonanza/`, and tools that conversions of any
-project can use. [Conversions as actions](conversions-as-actions.md) builds on it.
+"Converge". `@toolchains_sdk` runs it for elements of freedesktop-sdk, but the rules don't use
+the results yet. This is about `bonanza/`, and tools that conversions of any project can use.
+[Conversions as actions](conversions-as-actions.md) builds on it.
 
 A project like freedesktop-sdk builds its own compilers, several times over. Elements that
 do so aren't like others: what they install becomes the `cc_toolchain()` of the next ones.
@@ -57,6 +58,35 @@ Bazel has target and execution platforms for that. `stages.bzl` only has the fir
 
 For those 92 elements, what ran and which elements that was from gives the same 5 compilers
 as `stages.bzl`, without exceptions. The two others are for i686, which has no recordings.
+
+### Results for freedesktop-sdk
+
+`@toolchains_sdk//components/ninja` has the toolchains in the sandbox of that element. On a
+cluster, 19 sandboxes for 19 of the 22 sets have been inspected. The others need the first
+GCC for i686 or what leads to it, which hadn't been built.
+
+| Compiler | Sandboxes | Other elements that it uses |
+| --- | --- | --- |
+| Seed | 9 | |
+| `gcc-stage1`, before there is a C library | 1 | Seed, its Zstandard, `binutils-stage1` |
+| `gcc-stage1` | 1 | The same, `bootstrap/glibc`, `linux-headers` |
+| `gcc-stage2` | 3 | The same |
+| `bootstrap/gcc` | 1 | Binutils, elfutils, glibc, `linux-headers`, `zlib-ng`, Zstandard |
+| `components/gcc` | 8 | The same, `components/gcc-libs` |
+| Seed for i686 | 1 | |
+
+Each file has a known element, and each toolchain has the same files in all of its sandboxes.
+Compared to the eleven names in `stages.bzl`:
+
+- **Not needed:** GMP, MPFR, MPC and ISL, and `symlinks`. GCC runs in sandboxes that don't
+  have GMP. These names are the reason for most of the 22 sets.
+- **Missing:** elfutils, of which the last two compilers use a library.
+- **A duplicate:** the seed for i686 has the same files as the other one, so both can use one
+  toolchain. This is an example of the second way to converge.
+- **Two for one compiler:** `gcc-stage1` gets a C library in its sysroot after its first use.
+  That's what `STAGES_WITHOUT_LIBC` and `has_libc()` are for.
+- **Two at once:** all 5 sandboxes with a cross compiler have that of the seed as well, so a
+  toolchain for programs that run during the build is there.
 
 Bazel has to know toolchains before anything runs. So a tool writes them to a file, as for
 `needed.json`, and the build fails if that is outdated.
@@ -131,9 +161,9 @@ project allows it. This is for later, as it changes what gets built.
 
 ## Order
 
-1. Run `recognize-toolchain` in the sandboxes on the cluster, one for each set of elements
-   above, and write the file. It should have the 7 compilers. The names then can go from
-   `stages.bzl`.
+1. Inspect the 3 sandboxes for i686 that are left, which builds a GCC. Then write the file,
+   and have `stages.bzl` use that instead of names. This repeats what the converted targets
+   compile, as their toolchains change.
 2. Compare `bootstrap/gcc` with `gcc-base` file by file, to see what convergence can give.
 3. Platforms for targets, and a toolchain for programs that only run during the build. The
    junction for i686 can test this.

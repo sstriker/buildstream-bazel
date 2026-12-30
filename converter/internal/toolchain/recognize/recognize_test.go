@@ -106,7 +106,11 @@ func TestInspectOtherNames(t *testing.T) {
 	if err := os.Symlink(gcc, link); err != nil {
 		t.Fatal(err)
 	}
-	both, err := Inspect([]Compiler{{Path: compiler(t, "gcc")}, {Path: link}})
+	script := filepath.Join(t.TempDir(), "c89")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec "+gcc+" \"$@\"\n"), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	both, err := Inspect([]Compiler{{Path: script}, {Path: compiler(t, "gcc")}, {Path: link}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +119,7 @@ func TestInspectOtherNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(both) != 1 || both[0].Digest != one[0].Digest {
-		t.Errorf("a symbolic link to a compiler made a difference")
+		t.Errorf("another name of a compiler made a difference")
 	}
 }
 
@@ -234,6 +238,43 @@ func TestInspectTarget(t *testing.T) {
 	}
 	if len(toolchains) != 2 || toolchains[0].TargetCPU == "riscv64" || toolchains[1].TargetCPU != "riscv64" {
 		t.Errorf("got %+v", toolchains)
+	}
+}
+
+// A compiler that has to build the C library first can't build programs, or find
+// most headers.
+func TestInspectWithoutLibrary(t *testing.T) {
+	gcc := Compiler{compiler(t, "gcc"), []string{"--sysroot=" + t.TempDir()}}
+	directory := t.TempDir()
+	c, err := identifyDriver(gcc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := newInspection(c, directory)
+	// The one of another language.
+	if err := os.WriteFile(filepath.Join(directory, "main.d"), []byte("main.o: "+gcc.Path+"\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.addUsed(Compiler{Path: "/nonexistent/gcc"}, "c"); err != nil {
+		t.Fatal(err)
+	}
+	if len(i.files) != 0 || len(i.toolchain.Links) != 0 {
+		t.Errorf("got files %v", i.files)
+	}
+}
+
+func TestAddLinks(t *testing.T) {
+	root := final(t.TempDir())
+	if err := os.MkdirAll(root+"/usr/lib64", 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("usr/lib64", root+"/lib64"); err != nil {
+		t.Fatal(err)
+	}
+	i := &inspection{files: map[string]bool{}}
+	i.addLinks(root + "/lib64/ld-linux-x86-64.so.2")
+	if want := map[string]bool{root + "/lib64": true}; !reflect.DeepEqual(i.files, want) {
+		t.Errorf("got %v", i.files)
 	}
 }
 

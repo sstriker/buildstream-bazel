@@ -44,6 +44,19 @@ func TestInspectAndConverge(t *testing.T) {
 	}
 }
 
+func TestRunnable(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "a.json")
+	if err := run([]string{"inspect", "--out", out, "/nonexistent/gcc"}); err == nil {
+		t.Error("a compiler that doesn't run has to be an error")
+	}
+	if err := run([]string{"inspect", "--runnable", "--out", out, "/nonexistent/gcc"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(out); err != nil || string(data) != "[]\n" {
+		t.Errorf("got %q, %v", data, err)
+	}
+}
+
 func TestArguments(t *testing.T) {
 	for _, args := range [][]string{nil, {"other"}, {"inspect"}, {"converge"}, {"converge", "--out", "x", "a.bst"}} {
 		if err := run(args); err == nil {
