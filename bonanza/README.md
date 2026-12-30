@@ -180,9 +180,11 @@ case: an edit of one line in `libdrm` changes neither its conversion nor that of
 `libva`. On a cluster, building both takes 9 to 10 seconds after such an edit, and
 7 if nothing changed. For C code of `python3-markupsafe` that is 8 seconds and 6.
 Dry runs have yet to be tried on a cluster, and for elements of freedesktop-sdk. On
-a single machine, they yield the same build files and interfaces as actual builds for
-12 projects: curl, expat, file, flex, jq, libevent, libffi, lz4, ncurses, pcre2, xz
-and zstd. These take from 5 to about 100% of the processor time that building takes,
+a single machine, they yield the same targets as actual builds for 12 projects, and
+install the same files: curl, expat, file, flex, jq, libevent, libffi, lz4, ncurses,
+pcre2, xz and zstd. The targets only list some more headers, as `compiler-stand-in`
+ignores conditions. With Bazel in place of Bonanza, and the compiler of that machine,
+these rules convert file, flex and xz, and the results work. Dry runs take from 5 to about 100% of the processor time that building takes,
 depending on how much a build does other than compiling.
 
 A new commit has the same effect, as `narrow.py` leaves out the Git repository.
