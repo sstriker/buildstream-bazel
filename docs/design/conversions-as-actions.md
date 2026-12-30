@@ -305,8 +305,36 @@ this should first be discussed with those who develop Bonanza.
 5. The base chain of freedesktop-sdk, which are the 71 elements above, on a cluster.
 6. CMake and Meson, for Python, LLVM and the like.
 
+## What the Bazel Central Registry has
+
+Looked up on 2026-12-30:
+
+- **GCC and glibc: no modules that build these.** `gcc_toolchain` downloads a compiler.
+- **`llvm`** builds Clang in stages, each with the previous one as `cc_toolchain`. It has one
+  set of targets, and a transition that sets the stage. That suits what several stages build
+  from the same sources, such as the libraries of GCC. It links to stubs of glibc.
+- **`binutils`, `gmp`, `mpfr`, `mpc`, `isl`, `m4`, `bison`, `sed`, `bash`, `coreutils`** and more
+  do build from source, with a target for each library and an action for each file. Of the 59
+  elements in `bootstrap` that build something, 29 have a module by that name. Most have the
+  same version, as GMP 6.3.0 and M4 1.4.21 do. Flex, xz and elfutils don't.
+- **`rules_cc_autoconf`** does what `configure` does as an action for each check, using the
+  selected `cc_toolchain`. It has a converter from `configure.ac` and `Makefile.am`, which
+  asks a person about what it can't translate. For GCC, glibc and Binutils it only converts
+  the configuration.
+
+M4 built here with Bazel 9.4: 41 s for 1893 checks and 344 compilations, including programs
+that the build itself uses. Binutils wasn't tried, as its sources can't be downloaded here.
+
+A module has its `BUILD` files already, so it needs neither a dry run nor `map_directory()`.
+What it builds isn't what the element declares, though: options, patches and installed files
+can differ. That makes it an option for tools that only the build uses, and not a default. A
+project would have to list which elements a module replaces. The first candidates are the
+two builds of Binutils in `bootstrap`, which are two of the eight.
+
 ## To decide
 
 - **Whether Bonanza should get this**, and who does it.
+- **Whether modules of the Bazel Central Registry may replace elements** that only the build
+  uses, see above.
 - **Where the list of libraries and programs comes from.** The proposal is a file that a tool
   updates, as for `needed.json`.
