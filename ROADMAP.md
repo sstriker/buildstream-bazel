@@ -111,8 +111,9 @@ transition cleanly.
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
     has an experiment and the order of steps. It needs `ctx.actions.map_directory()`, which
     Bazel 9 has and Bonanza lacks.
-  - Recognize toolchains from what runs, instead of from names of elements, and use one
-    where several are the same. See [`docs/design/toolchains.md`](docs/design/toolchains.md).
+  - Use `recognize-toolchain` instead of the names of elements in `stages.bzl`, and one
+    toolchain where several are the same. See
+    [`docs/design/toolchains.md`](docs/design/toolchains.md).
   - Try interfaces of `filter` elements, and the stand-ins for integration commands, on a
     cluster, and compare images with `@integrated_sdk`. Whether Bonanza supports the
     directories that these actions create is unknown.

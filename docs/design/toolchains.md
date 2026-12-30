@@ -1,7 +1,8 @@
 # Recognizing toolchains, and having these converge
 
-Status: proposal. This is about `bonanza/`, and tools that conversions of any project can
-use. [Conversions as actions](conversions-as-actions.md) builds on it.
+Status: `recognize-toolchain` does what "Recognize" has for GCC and Clang, and part of
+"Converge". Nothing uses it yet. This is about `bonanza/`, and tools that conversions of any
+project can use. [Conversions as actions](conversions-as-actions.md) builds on it.
 
 A project like freedesktop-sdk builds its own compilers, several times over. Elements that
 do so aren't like others: what they install becomes the `cc_toolchain()` of the next ones.
@@ -36,10 +37,26 @@ Names don't tell what a toolchain is, but what runs does:
 An element that provides the compiler of another is thereby a stage, and following these
 gives the entire chain, starting at the one that comes from an import.
 
-What this needs to know differs by family: GCC, Clang, Rust and Go. That is like recognizers
-for [generated code](../codegen-recognizers.md): one for each family, and none for a project.
-A recognizer also knows what is special when *building* that family. GCC compiles its own
-libraries with the compiler that it just built, so its build has a stage inside.
+What this needs to know differs by family. For GCC and Clang that is little: how to read the
+version, which programs these run, and which option prints the directory that only they use.
+Rust and Go need recognizers of their own. A recognizer could also know what is special when
+*building* that family. GCC compiles its own libraries with the compiler that it just built,
+so its build has a stage inside.
+
+`recognize-toolchain inspect` runs in the sandbox of an element. It has each compiler build a
+small program, and adds what that uses to what the compiler tells. `recognize-toolchain
+converge` then combines the results for all elements.
+
+**Paths aren't enough.** In freedesktop-sdk, two builds of GCC are at
+`/cross/bin/x86_64-unknown-linux-gnu-gcc`, and two at `/usr/bin`, all of the same version.
+Which element provides the files tells them apart.
+
+**An element can have several.** Of 92 recorded elements that compile code, 4 use the
+compiler that they are for, and that of the seed for programs that only run during the build.
+Bazel has target and execution platforms for that. `stages.bzl` only has the first of these.
+
+For those 92 elements, what ran and which elements that was from gives the same 5 compilers
+as `stages.bzl`, without exceptions. The two others are for i686, which has no recordings.
 
 Bazel has to know toolchains before anything runs. So a tool writes them to a file, as for
 `needed.json`, and the build fails if that is outdated.
@@ -53,6 +70,8 @@ There are three ways in which toolchains can be the same, each with another answ
 | Elements, at the same paths | Before the build | One `cc_toolchain()`: 22 become 7 |
 | Files, from other elements | After building them | Use the first. Record it in the file, and have an action check it |
 | Sources, built by another compiler | Before the build | One set of targets, with the stage as setting |
+
+`recognize-toolchain converge` does the first, and reports the second.
 
 **The same files.** Actions only have the same key if the paths are the same too. Toolchains
 of two stages have a repository each now, so compiling something with either is never a cache
@@ -69,6 +88,25 @@ i686. GCC is built 5 times, Binutils 3 times, M4 and Perl twice. One set of targ
 conversions, not compilation: another compiler or option is another action. Options such as
 the prefix differ too, so what is shared are the targets, with settings for the differences.
 
+## Building with another compiler
+
+Once compilation uses whichever `cc_toolchain()` Bazel selects, that can be another one than
+the project has, such as Clang of the `llvm` module. This is a choice for a project to make,
+rather than something that conversions decide:
+
+- **What it gives.** A compiler that gets downloaded doesn't need the bootstrap, which is
+  most of the 8 builds of whole elements that remain. Bazel can build Clang from targets too.
+- **What it costs.** The result isn't what the project defines, and not all code or options
+  that GCC supports work with Clang. How much of freedesktop-sdk does hasn't been tried.
+- **What it needs.** `configure` finds out what the compiler supports, so the conversion has
+  to run with the same compiler as the compilation. The compiler thereby is an input of all
+  conversions, and there can't be a `select()` on it afterwards.
+
+A project can also have both. freedesktop-sdk builds LLVM with GCC, for elements that need
+Clang. Those get a toolchain of the family `clang`, which came from one of the family `gcc`.
+On Ubuntu, `inspect` shows that Clang isn't independent of GCC by default: it uses the C++
+library and startup files of GCC.
+
 ## Modules of the Bazel Central Registry
 
 These should follow from the same knowledge, rather than from a list of elements. A
@@ -77,8 +115,11 @@ project allows it. This is for later, as it changes what gets built.
 
 ## Order
 
-1. Recognize GCC from what runs, and write the file. It should find the 7 compilers above
-   without names, which then can go from `stages.bzl`.
+1. Run `recognize-toolchain` in the sandboxes on the cluster, one for each set of elements
+   above, and write the file. It should have the 7 compilers. The names then can go from
+   `stages.bzl`.
 2. Compare `bootstrap/gcc` with `gcc-base` file by file, to see what convergence can give.
-3. Toolchains from converted targets, with GCC's libraries as a stage.
-4. Clang, Rust and Go.
+3. Have a toolchain for programs that only run during the build.
+4. Toolchains from converted targets, with GCC's libraries as a stage.
+5. Rust and Go.
+6. Let a project choose another compiler.
