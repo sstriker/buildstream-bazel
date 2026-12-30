@@ -356,7 +356,7 @@ class Introspection(interfaces.Build):
 
     def run(self, command, environment, directory, wrapper=()):
         try:
-            super().run(command, environment | self.LOG_LIBRARIES, directory, wrapper)
+            self.run_logged(command, environment, directory, wrapper)
         except SystemExit:
             if not self.finished():
                 raise

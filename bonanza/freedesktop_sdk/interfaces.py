@@ -60,10 +60,20 @@ class Build(build_element.Build):
     # The dynamic loader logs which libraries it looks for.
     LOG_LIBRARIES = {"LD_DEBUG": "files", "LD_DEBUG_OUTPUT": DIRECTORY + "/loaded"}
 
+    # It keeps that file open for as long as the process exists. If a script redirects the
+    # same descriptor to its output, that gets the messages. So don't have it be one of
+    # those that scripts can refer to.
+    OCCUPY_DESCRIPTORS = ("/bin/sh", "-c", "exec %s; exec \"$@\"" % " ".join("%d</dev/null" % i for i in range(3, 10)), "sh")
+
     def __init__(self, *arguments):
         super().__init__(*arguments)
         self.directory = self.tmp + self.DIRECTORY.removeprefix("/tmp")
         os.mkdir(self.directory)
+
+    def run_logged(self, command, environment, directory, wrapper=()):
+        """Runs a command, for used() to tell which placeholders of libraries it loads."""
+        build_element.Build.run(
+            self, command, environment | self.LOG_LIBRARIES, directory, [*wrapper, *self.OCCUPY_DESCRIPTORS])
 
     def placeholders(self):
         """Yields the names of elements, with paths and kinds of their placeholders."""

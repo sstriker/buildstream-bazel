@@ -96,7 +96,7 @@ class PartialBuild(interfaces.Build):
             # but skips empty ones, so go by those that get loaded instead.
             reads = self.directory + "/reads.json"
             try:
-                super().run(command, environment | self.LOG_LIBRARIES, directory, [
+                self.run_logged(command, environment, directory, [
                     self.DIRECTORY + "/build-tracer", "--out", self.DIRECTORY + "/trace",
                     "--out-reads", self.DIRECTORY + "/reads.json", "--source-root", "/nonexistent", "--"])
             finally:
