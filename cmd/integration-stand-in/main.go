@@ -16,9 +16,12 @@
 //	marker        what the first line of placeholders starts with
 //	integration   for each time that this took the place of a program, a line of
 //	              JSON with its arguments, and what it reads and writes
+//	inputs        if there, copies of files that it would read, which have no
+//	              other name. See inputs.go.
 //
 // The marker is followed by "integration:" and the name of the program, so that
-// build-tracer can tell which of them has to run after all.
+// build-tracer can tell which of them has to run after all. The second line has
+// the path, in case another command moves the file.
 package main
 
 import (
@@ -45,6 +48,11 @@ type invocation struct {
 	Files       []string `json:"files"`
 	Directories []string `json:"directories"`
 	Reads       []string `json:"reads"`
+	Loads       []string `json:"loads"`
+	Environment []string `json:"environment"`
+	Inputs      *inputs  `json:"inputs,omitempty"`
+	// Written has which files these are, in the order of Files.
+	Written []identity `json:"written"`
 }
 
 func main() {
@@ -96,24 +104,60 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Its output can replace some of these.
+	log := filepath.Join(directory, "integration")
+	earlier, err := placeholders(log)
+	if err != nil {
+		return err
+	}
+	found, err := findInputs(filepath.Join(directory, "inputs"), creates.Reads, earlier)
+	if err != nil {
+		return err
+	}
+	written := []identity{}
 	for _, path := range creates.Directories {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			return err
 		}
 	}
 	for _, path := range creates.Files {
-		if err := writePlaceholder(path, fmt.Sprintf("%sintegration:%s\n", strings.TrimSuffix(string(marker), "\n"), tool)); err != nil {
+		if err := writePlaceholder(path, fmt.Sprintf("%sintegration:%s\n%s\n", strings.TrimSuffix(string(marker), "\n"), tool, path)); err != nil {
 			return err
 		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		written = append(written, identify(info))
 	}
 	line, err := json.Marshal(invocation{
 		Tool: tool, Arguments: os.Args, Directory: cwd,
 		Files: creates.Files, Directories: creates.Directories, Reads: creates.Reads,
+		Loads: creates.Loads, Environment: os.Environ(), Inputs: found, Written: written,
 	})
 	if err != nil {
 		return err
 	}
-	return appendLine(filepath.Join(directory, "integration"), line)
+	return appendLine(log, line)
+}
+
+// placeholders returns the paths of what earlier invocations wrote.
+func placeholders(log string) (map[identity]string, error) {
+	body, err := os.ReadFile(log)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	result := map[identity]string{}
+	for line := range strings.Lines(string(body)) {
+		var earlier invocation
+		if err := json.Unmarshal([]byte(line), &earlier); err != nil {
+			return nil, err
+		}
+		for i, id := range earlier.Written {
+			result[id] = earlier.Files[i]
+		}
+	}
+	return result, nil
 }
 
 func writePlaceholder(path, body string) error {

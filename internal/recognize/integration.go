@@ -44,6 +44,9 @@ type Creates struct {
 	// Reads has patterns of all files that affect the output. Two asterisks
 	// stand for any number of directories.
 	Reads []string
+	// Loads has patterns of those that are plugins, which need the libraries
+	// that these link to.
+	Loads []string
 }
 
 var integrationTools = sync.OnceValue(func() map[string]string {
@@ -114,7 +117,7 @@ func Integrate(i Integration) (*Creates, error) {
 		return nil, fmt.Errorf("recognizer %q: integrate() must return creates(...) or None, got %s", name, v.Type())
 	}
 	c := &Creates{}
-	for field, list := range map[string]*[]string{"files": &c.Files, "directories": &c.Directories, "reads": &c.Reads} {
+	for field, list := range map[string]*[]string{"files": &c.Files, "directories": &c.Directories, "reads": &c.Reads, "loads": &c.Loads} {
 		if *list, err = goStringList(attrOrNone(st, field)); err != nil {
 			return nil, fmt.Errorf("recognizer %q: %s: %w", name, field, err)
 		}
@@ -163,12 +166,12 @@ func (i Integration) toStarlark() starlark.Value {
 
 // starlarkCreates is the builtin that integrate() returns the result of.
 func starlarkCreates(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	var files, directories, reads starlark.Value = starlark.None, starlark.None, starlark.None
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "files?", &files, "directories?", &directories, "reads?", &reads); err != nil {
+	var files, directories, reads, loads starlark.Value = starlark.None, starlark.None, starlark.None, starlark.None
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "files?", &files, "directories?", &directories, "reads?", &reads, "loads?", &loads); err != nil {
 		return nil, err
 	}
 	return starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{
-		"files": files, "directories": directories, "reads": reads,
+		"files": files, "directories": directories, "reads": reads, "loads": loads,
 	}), nil
 }
 
@@ -186,5 +189,5 @@ func (c *Creates) Absolute(directory string) *Creates {
 		slices.Sort(result)
 		return slices.Compact(result)
 	}
-	return &Creates{Files: resolve(c.Files), Directories: resolve(c.Directories), Reads: resolve(c.Reads)}
+	return &Creates{Files: resolve(c.Files), Directories: resolve(c.Directories), Reads: resolve(c.Reads), Loads: resolve(c.Loads)}
 }

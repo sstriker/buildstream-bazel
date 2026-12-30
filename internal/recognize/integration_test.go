@@ -59,7 +59,7 @@ func TestIntegrate(t *testing.T) {
 		{
 			command: "gio-querymodules m",
 			files:   map[string]string{"m/liba.so": "", "m/b.txt": ""},
-			want:    &Creates{Files: []string{"m/giomodule.cache"}, Reads: []string{"m/lib*.so"}},
+			want:    &Creates{Files: []string{"m/giomodule.cache"}, Reads: []string{"m/lib*.so"}, Loads: []string{"m/lib*.so"}},
 		},
 		{command: "gio-querymodules m", files: map[string]string{"m/b.so": ""}},
 		{
@@ -89,6 +89,7 @@ func TestIntegrate(t *testing.T) {
 			want: &Creates{
 				Files: []string{"/usr/lib/x/gtk-3.0/3.0.0/immodules.cache"},
 				Reads: []string{"/usr/lib/x/gtk-3.0/3.0.0/immodules/*.so"},
+				Loads: []string{"/usr/lib/x/gtk-3.0/3.0.0/immodules/*.so"},
 			},
 		},
 		{command: "gtk-query-immodules-3.0", files: map[string]string{"/usr/lib/x/gtk-3.0/3.0.0/immodules/im-a.so": ""}},
@@ -148,6 +149,19 @@ func TestIntegrate(t *testing.T) {
 		},
 		{command: "install-info --delete --info-dir=i i/a.info", files: map[string]string{"i/a.info": ""}},
 		{command: "install-info --info-dir=i i/a.info"},
+		{
+			command: "ldconfig",
+			files: map[string]string{
+				"/etc/ld.so.conf": "include ld.so.conf.d/*.conf\n/a # b\n", "/etc/ld.so.conf.d/x.conf": "/x/\nhwcap 1 y\n",
+			},
+			want: &Creates{Files: []string{"/etc/ld.so.cache"}, Reads: []string{
+				"/etc/ld.so.conf", "/etc/ld.so.conf.d/*.conf",
+				"/a/*.so*", "/a/glibc-hwcaps/**", "/lib/*.so*", "/lib/glibc-hwcaps/**", "/lib64/*.so*", "/lib64/glibc-hwcaps/**",
+				"/usr/lib/*.so*", "/usr/lib/glibc-hwcaps/**", "/usr/lib64/*.so*", "/usr/lib64/glibc-hwcaps/**", "/x/*.so*", "/x/glibc-hwcaps/**",
+			}},
+		},
+		{command: "ldconfig -r x"},
+		{command: "ldconfig", files: map[string]string{"/etc/ld.so.conf": "include /etc/ld.so.conf"}},
 	} {
 		t.Run(test.command, func(t *testing.T) {
 			t.Parallel()
@@ -183,7 +197,7 @@ func TestIntegrate(t *testing.T) {
 				return
 			}
 			a, b := got.Absolute("/cwd"), test.want.Absolute("/cwd")
-			if !slices.Equal(a.Files, b.Files) || !slices.Equal(a.Directories, b.Directories) || !slices.Equal(a.Reads, b.Reads) {
+			if !slices.Equal(a.Files, b.Files) || !slices.Equal(a.Directories, b.Directories) || !slices.Equal(a.Reads, b.Reads) || !slices.Equal(a.Loads, b.Loads) {
 				t.Fatalf("got %+v, want %+v", got, test.want)
 			}
 			if !test.runs {

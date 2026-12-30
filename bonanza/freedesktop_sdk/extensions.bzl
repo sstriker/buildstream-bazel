@@ -33,6 +33,10 @@ def _freedesktop_sdk_impl(mctx):
     # What tells which elements use the output of integration commands. See interfaces.py.
     selected_files(name = "integration_tools", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/integration-stand-in"])
 
+    # What converts integration commands of images, and what runs these as actions.
+    selected_files(name = "integration", files = ["//:build_element.py", "//:images.py", "//:integration.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py"])
+    selected_files(name = "index", files = ["//:build_element.py", "//:index.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py"])
+
     # The same, for elements whose build system can't tell what it would do.
     selected_files(name = "dry_run", files = ["//:build_element.py", "//:configure.py", "//:dry_run.py", "//:interfaces.py", "//:introspect.py", "//:libtool.sh", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
     selected_files(name = "converter_make", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/compiler-stand-in", "@converter_tools//:bin/convert-element-trace"])

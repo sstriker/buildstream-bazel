@@ -15,4 +15,5 @@ def integrate(cmd):
         return None
 
     # It loads these, to tell what they provide.
-    return creates(files = [found[0] + ".cache"], reads = [found[0] + "/*.so"])
+    plugins = [found[0] + "/*.so"]
+    return creates(files = [found[0] + ".cache"], loads = plugins, reads = plugins)

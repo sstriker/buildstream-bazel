@@ -103,6 +103,12 @@ class Build(build_element.Build):
     # those that scripts can refer to.
     OCCUPY_DESCRIPTORS = ("/bin/sh", "-c", "exec %s; exec \"$@\"" % " ".join("%d</dev/null" % i for i in range(3, 10)), "sh")
 
+    TOOL_DIRECTORIES = ("/usr/bin", "/usr/sbin")
+
+    # Programs that integration-stand-in isn't to take the place of. Without the cache of
+    # the dynamic loader, programs may not find libraries that aren't placeholders.
+    ALWAYS_ACTUAL = frozenset({"ldconfig"})
+
     def __init__(self, *arguments):
         super().__init__(*arguments)
         self.directory = self.tmp + self.DIRECTORY.removeprefix("/tmp")
@@ -120,7 +126,7 @@ class Build(build_element.Build):
         # Otherwise there is no telling what reads these.
         if namespaces.available():
             self.integration_tools = os.path.abspath(directory)
-            self.integration_actual = {name.removeprefix(INTEGRATION) for name in actual}
+            self.integration_actual = self.ALWAYS_ACTUAL | {name.removeprefix(INTEGRATION) for name in actual}
 
     def integrate(self):
         if not self.integration_tools:
@@ -133,11 +139,13 @@ class Build(build_element.Build):
         stand_in, replaced = self.DIRECTORY + "/integration-stand-in", []
         for name in subprocess.run(
                 [self.directory + "/integration-stand-in", "--tools"], stdout=subprocess.PIPE, check=True).stdout.decode().split():
-            path = self.stage.locate("/usr/bin/" + name)
-            if name not in self.integration_actual and os.path.lexists(path):
-                os.rename(path, path + ".actual")
-                os.symlink(stand_in, path)
-                replaced.append(path)
+            for directory in self.TOOL_DIRECTORIES:
+                path = self.stage.locate("%s/%s" % (directory, name))
+                # One directory can be a symlink to the other.
+                if name not in self.integration_actual and os.path.lexists(path) and path not in replaced:
+                    os.rename(path, path + ".actual")
+                    os.symlink(stand_in, path)
+                    replaced.append(path)
         try:
             super().integrate()
         finally:
@@ -256,7 +264,9 @@ class Build(build_element.Build):
     def write_needed(self, elements):
         """Writes the names of elements to build, and of programs that integration commands have to run."""
         # The latter need these elements, and the ones with libraries that they use.
-        programs = {"/usr/bin/" + name.removeprefix(INTEGRATION) for name in elements if name.startswith(INTEGRATION)}
+        programs = {
+            "%s/%s" % (directory, name.removeprefix(INTEGRATION))
+            for directory in self.TOOL_DIRECTORIES for name in elements if name.startswith(INTEGRATION)}
         queue = [name for name, path, _ in self.placeholders() if path in programs]
         elements = set(elements)
         while queue:

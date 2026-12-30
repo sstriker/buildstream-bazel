@@ -1,7 +1,8 @@
 # Artifacts from converted targets
 
-Status: proposal. Nothing of this has been implemented. The experiments below took place
-on a single machine, with plain Bazel. For how conversions work, see
+Status: steps 1, 2 and 7 of the [order](#order) have been implemented, the rest is a
+proposal. The implementation has only been tried on a single machine with plain Bazel, on
+small elements, as have the experiments below. For how conversions work, see
 [`bonanza/README.md`](../../bonanza/README.md#how-it-works).
 
 The goal is that a build of a project, up to and including its images, only builds an
@@ -54,7 +55,8 @@ only. If the result of one is the same as before, those that depend on it don't 
 | `components/openssl` | 536 | 121 | 71 | 33 |
 
 These are estimates, which assume that interfaces suffice unless `needed.json` says
-otherwise. That file doesn't tell about `filter` elements yet.
+otherwise. That file doesn't tell about `filter` elements yet, as it predates their
+interfaces.
 
 ## Dependencies
 
@@ -203,6 +205,25 @@ A `compose` element then consists of the maps of its elements, without the domai
 excludes, and the outputs of these actions. An action only puts files together if
 something needs these in one place, such as `flatpak_image`.
 
+`integration.py` does this. A test image has 9 indexes. Of these, 8 are from the actual
+programs: `ldconfig`, `xmlcatalog`, `install-info`, `update-mime-database`,
+`gtk-update-icon-cache`, `update-desktop-database`, `fc-cache` and `gio-querymodules`. The
+other is from a small program in place of `glib-compile-schemas`, which an element of the test
+compiles. Its commands also move files, create symlinks and
+append to a file. The dry run took 3 s and needed no element to be built. With the output of
+the 9 actions, the image is identical to one from running all commands, also if it leaves out
+domains. After an edit of a `.desktop` file and of documentation, one action ran again.
+
+What turned out to be different from the above:
+
+- The interfaces do have the contents of files that aren't compiled. So the repository
+  has copies of what each program reads, and an edit of another file in the same
+  element doesn't repeat the action.
+- What a program needs to run follows from the libraries that it links to. For a script,
+  it's the programs that it mentions.
+- If a command changes what a program has read, a single action can't have both, and
+  `unsupported.json` says so. The image then has to come from running all commands.
+
 **This also matters to conversions.** Of 789 builds, 286 run integration commands, before
 their own. These need actual programs. `needed.json` lists p11-kit for all 186 of the
 elements in it that run `update-ca-trust`, and GLib for all 128 that run
@@ -262,13 +283,14 @@ end-to-end test.
 ## Order
 
 1. Interfaces for `filter` elements. By itself this avoids over a quarter of the whole
-   builds that conversions need, and it doesn't depend on the rest.
-2. Placeholders for what integration commands create, in conversions.
+   builds that conversions need, and it doesn't depend on the rest. *Implemented.*
+2. Placeholders for what integration commands create, in conversions. *Implemented.*
 3. `targets.json`, and shared libraries for Autotools and Make elements.
 4. `:artifact`, with the comparison. Try this for the 12 projects of the dry runs.
 5. Stubs, and have dependents link to these.
 6. Shared libraries of Meson, and use those of CMake.
-7. Integration commands: the action with all of these, and then dry runs.
+7. Integration commands: dry runs, with an action for each index. *Implemented*, but
+   nothing uses the output before step 8. The action that runs all commands isn't there.
 8. Images as actions.
 
 All but the last can be developed on a single machine. Whether `cc_shared_library()` and

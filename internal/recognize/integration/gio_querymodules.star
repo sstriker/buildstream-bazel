@@ -10,5 +10,6 @@ def integrate(cmd):
     # It loads these, to tell what they provide.
     return creates(
         files = [d + "/giomodule.cache" for d in directories],
+        loads = [d + "/lib*.so" for d in cmd.args],
         reads = [d + "/lib*.so" for d in cmd.args],
     )

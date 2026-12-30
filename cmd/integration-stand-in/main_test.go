@@ -52,7 +52,7 @@ func TestStandIn(t *testing.T) {
 	if out := run("--create", "other"); out != "actual --create other\n" {
 		t.Errorf("output of the actual program: %q", out)
 	}
-	for name, want := range map[string]string{"artifact": "original", "catalog": "Contents of integration:xmlcatalog\n"} {
+	for name, want := range map[string]string{"artifact": "original", "catalog": "Contents of integration:xmlcatalog\n" + root + "/catalog\n"} {
 		if body, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(body) != want {
 			t.Errorf("%s: got %q, want %q, %v", name, body, want, err)
 		}

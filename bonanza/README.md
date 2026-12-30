@@ -155,6 +155,14 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   mention, and of what these include. See `headers.py`. So an edit of any other header
   doesn't run `configure` again either, unless it needs the actual library.
   [The design](../docs/design/configure-step.md) has more on this.
+- An element of type `filter` picks files of another by their path. Its interface is the
+  same selection of the other's interface, so neither has to be built.
+- Many elements have *integration commands*, for others to run on a sandbox that has
+  these. Most create an index, such as `glib-compile-schemas`, and hardly any build reads
+  that. `integration-stand-in` takes the place of these programs, and writes
+  placeholders. If something reads one, it takes another attempt with the actual
+  program. The recognizers in `internal/recognize/integration` state what each would
+  write. This applies to whole builds as well.
 - Interfaces of elements that at least 30% of the others have in their sandbox, such as
   shells and Make, don't get used: these need to be built anyway.
 
@@ -165,6 +173,20 @@ Programs that take long, and only generate code, are candidates for a recognizer
 
 If the commands use compiled code in ways that could affect the outcome, for example
 by loading a library that the element builds, `dry_run.py` refuses to convert it.
+
+An image is an element of type `compose`: it merges what others install, and runs their
+integration commands on the result. `@integrated_sdk` has the output of these, for example
+`@integrated_sdk//oci/layers/platform`. The repository `integrated_<element>` runs all commands
+on interfaces, with the above stand-ins, so commands that move files or create symlinks
+have done their work. For each index that is missing, `integration.py` declares an
+action. It only has the files that the program would read as input, and the elements that it
+needs to run. So an edit of a `.desktop` file only repeats `update-desktop-database`.
+`ldconfig` and programs that load plugins read libraries, which have to be built for these.
+
+`@integrated_sdk//oci/layers/platform:compared` compares this to the actual image, so
+builds everything that it consists of. Nothing uses these actions yet: images still
+come from repository rules, that run all commands. See
+[the design](../docs/design/artifacts-from-targets.md).
 
 Elements that a converter refuses, which `conversion/report.json` states, need to be
 built to find out how. So do the compilers themselves, which mostly use what they build:

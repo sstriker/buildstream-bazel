@@ -6,6 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
+load(":integrated_element.bzl", "integrated_element", "integrated_name")
 load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "filtered_interface", "filtered_name", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
@@ -96,7 +97,7 @@ def _elements_hub_impl(rctx):
     rctx.file("BUILD.bazel", "")
     for name, repository in rctx.attr.repositories.items():
         package = name.removesuffix(".bst").replace(":", "/")
-        rctx.file(package + "/BUILD.bazel", ("""\
+        build_file = ("""\
 load("@bonanza_rules//:analyzed.bzl", "analyzed")
 
 analyzed(
@@ -110,12 +111,17 @@ alias(
     actual = "@{}//:{}",
     visibility = ["//visibility:public"],
 )
-""").format(package.rpartition("/")[2], repository, rctx.attr.target))
+""")
+        rctx.file(package + "/BUILD.bazel", "\n".join([
+            build_file.format(target_name, repository, target)
+            for target_name, target in ({package.rpartition("/")[2]: rctx.attr.target} | {t: t for t in rctx.attr.others}).items()
+        ]))
 
 _elements_hub = repository_rule(
     implementation = _elements_hub_impl,
     attrs = {
         "analyze_only": attr.bool(doc = "Whether targets only tell if there are errors in the converted build files."),
+        "others": attr.string_list(doc = "Names of targets to provide under their own name as well."),
         "repositories": attr.string_dict(),
         "target": attr.string(default = "all_converted_targets", doc = "Name of the target of each repository."),
     },
@@ -180,6 +186,7 @@ def _elements_impl(module_ctx):
     used_interfaces = _used_interfaces(elements)
     partially_built = _partially_built(elements, used_interfaces)
     profiled = {}
+    integrated = {}
     prefixes = {name: own if name in partially_built else base for name in elements}
     artifacts = {name: "{}{}//:BUILD.bazel".format(prefix, artifact_name(name)) for name, prefix in prefixes.items()}
     for name, element in elements.items():
@@ -208,6 +215,19 @@ def _elements_impl(module_ctx):
             )
             artifact(name = artifact_name(name), element_name = name)
             artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
+        if element["type"] == "compose" and element["integrate"]:
+            integrated[name] = integrated_name(repository_name(name))
+            integrated_element(
+                name = integrated[name],
+                artifact = artifacts[name],
+                dependencies = dependencies,
+                element = json.encode(element),
+                index = base + "index//:index.py",
+                integration = base + "integration_tools//:BUILD.bazel",
+                interfaces = interfaces,
+                repository = repository_name(name),
+                script = base + "integration//:integration.py",
+            )
         attributes = {}
         if element["type"] == "build":
             if has_downloads(element):
@@ -390,6 +410,12 @@ def _elements_impl(module_ctx):
         name = "profiled_sdk",
         repositories = {name: profiled_name(repository) for name, repository in profiled.items()},
         target = "profile.json",
+    )
+    _elements_hub(
+        name = "integrated_sdk",
+        others = ["compared"],
+        repositories = integrated,
+        target = "integrated",
     )
     _elements_hub(
         name = "analyzed_sdk",

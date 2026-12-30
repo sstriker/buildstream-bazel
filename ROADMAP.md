@@ -101,9 +101,11 @@ transition cleanly.
     freedesktop-sdk. Elements have flags for the ones that they need, and
     NetworkManager finds the wrong `nss.h` in these.
   - Assemble the artifacts of elements from what the converted targets build, for images
-    to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md),
-    a proposal. Its first step is an interface for `filter` elements, which could
-    avoid over a quarter of the whole builds that conversions need.
+    to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md).
+    What is next is `targets.json`, and shared libraries for Autotools and Make elements.
+  - Try interfaces of `filter` elements, and the stand-ins for integration commands, on a
+    cluster, and compare images with `@integrated_sdk`. Whether Bonanza supports the
+    directories that these actions create is unknown.
 - **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes
   `convert-dockerfile`. Of 29 Dockerfiles from six projects, 14 got converted, but only
   the image of cpp-httplib builds. (Of the others, 8 are for registries or hosts that
