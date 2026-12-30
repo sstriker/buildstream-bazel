@@ -18,6 +18,13 @@
 //     compile what the program consists of, replace the file, and run that.
 //   - Tests of what the compiler or system supports. See isTest.
 //
+// It takes the place of programs that generate files in addition, for as far as a
+// recognizer in internal/recognize tells what these would write. Those have to be
+// replaced by a link to it, and renamed to have the extension .actual. The option
+// --stand-in-tools lists them. The output isn't valid, but has the #include
+// directives that are in the input. So it only does this if some of the sources
+// lack their contents, and lists each time that it did in state/stand_ins.
+//
 // The directory that has this program also has:
 //
 //	root       a file with the path of the sources
@@ -38,11 +45,15 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"syscall"
+
+	"github.com/sstriker/buildstream-bazel/internal/recognize"
 )
 
 func main() {
@@ -62,6 +73,15 @@ func main() {
 	s.program = name
 	if name == "collect2" {
 		exitWith(s.link(os.Args[1:]))
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--stand-in-tools" {
+		for _, tool := range slices.Sorted(maps.Keys(recognize.StandInTools())) {
+			fmt.Println(tool)
+		}
+		return
+	}
+	if _, ok := recognize.StandInTools()[name]; ok {
+		exitWith(s.tool(os.Args[1:]))
 	}
 	exitWith(s.compile(os.Args[1:]))
 }

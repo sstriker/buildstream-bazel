@@ -22,7 +22,8 @@ import (
 // other mode, which only has the trace, this yields rules that compile in a
 // sandbox: with headers, include directories, and flags that differ between
 // the files of a library. Generated files are part of the tree as well, so the
-// rules refer to them like to any other source.
+// rules refer to them like to any other source, other than what generated.go is
+// about.
 //
 // Knowing what a build left behind also tells programs of the project apart
 // from those that a configure script compiles to test the system, as these are
@@ -42,6 +43,12 @@ type builtTree struct {
 	refused []refusal
 	// targets has the names of the targets of libraries, by absolute path.
 	targets map[string]string
+	// processes is what --processes has, or nil.
+	processes *processes
+	// needed has the sources that aren't there, but that have to be.
+	needed []string
+	// altered has the files that makeIncludesRelative changed.
+	altered map[string]bool
 }
 
 // buildEnvironment is what --build-environment provides: properties of the
@@ -63,6 +70,9 @@ type buildEnvironment struct {
 	// WithoutLibc is whether Bazel's toolchain can't link programs, as it
 	// is for building the C library.
 	WithoutLibc bool `json:"without_libc"`
+	// RulesRoot is where rules that generate files can create the tree. If this
+	// is empty, they use a temporary directory.
+	RulesRoot string `json:"rules_root"`
 }
 
 // headerGroup is headers of another element.
@@ -683,7 +693,7 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 			byRust[c.output(kind)] = true
 		}
 	}
-	links := slices.DeleteFunc(commands.links, func(c *command) bool {
+	links := slices.DeleteFunc(slices.Clone(commands.links), func(c *command) bool {
 		// Libtool doesn't clean up all that configure scripts do. Rustc runs
 		// a compiler to link.
 		return !t.exists(c.out) || strings.HasPrefix(filepath.Base(c.out), "conftest") || byRust[c.out]
@@ -695,6 +705,19 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 	}
 	libraries, programs := t.modules(links, commands.compiles, t.rustTargets(commands.crates))
 	pkg := &ir.Package{}
+	if t.processes != nil {
+		names := map[string]string{}
+		for _, m := range programs {
+			if name, ok := t.relative(m.link.out); ok {
+				names[name] = m.name
+				if wrapper := libtoolWrapper(name); wrapper != "" {
+					names[wrapper] = m.name
+				}
+			}
+		}
+		t.processes.analyze(commands, names)
+		defer func() { t.needed = t.processes.addRules(pkg) }()
+	}
 	if len(libraries)+len(programs) == 0 {
 		return pkg
 	}
@@ -1305,6 +1328,10 @@ func (t *builtTree) makeIncludesRelative(reads []string) {
 			return fmt.Appendf(nil, "%s%q", match[1], rel)
 		})
 		if !bytes.Equal(body, changed) {
+			if t.altered == nil {
+				t.altered = map[string]bool{}
+			}
+			t.altered[p] = true
 			// Failing to do so leaves an include that compilers report.
 			_ = os.WriteFile(file, changed, 0o644)
 		}

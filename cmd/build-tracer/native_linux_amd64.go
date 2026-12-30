@@ -201,7 +201,7 @@ func startTraced(args []string, reads string, socket *os.File) (int, error) {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if reads == readsNotify {
+	if socket != nil {
 		cmd.ExtraFiles = []*os.File{socket}
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Ptrace: true}
@@ -257,6 +257,10 @@ func runNative(out string, args []string, options nativeOptions) int {
 	readMode := readsIgnored
 	var receiver int
 	var sender *os.File
+	var processes *processRecorder
+	if options.outProcesses != "" {
+		processes = newProcessRecorder(sourceRoot)
+	}
 	if sourceRoot != "" || outReads != "" {
 		readMode = readsStop
 		if !options.stopReads {
@@ -269,7 +273,11 @@ func runNative(out string, args []string, options nativeOptions) int {
 			receiver, sender = sockets[0], os.NewFile(uintptr(sockets[1]), "socket")
 		}
 	}
-	rootPid, err := startTraced(args, readMode, sender)
+	selected := readMode
+	if processes != nil {
+		selected += changesSuffix
+	}
+	rootPid, err := startTraced(args, selected, sender)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
 		return 1
@@ -297,14 +305,15 @@ func runNative(out string, args []string, options nativeOptions) int {
 		}
 		if readMode == readsNotify {
 			sender.Close()
-			go handleNotifications(receiver, traceFile, reads)
+			go handleNotifications(receiver, traceFile, reads, processes)
 		}
 	}
 
 	rootExit := 0
 	for len(states) > 0 {
 		var ws syscall.WaitStatus
-		pid, err := syscall.Wait4(-1, &ws, 0, nil)
+		var usage syscall.Rusage
+		pid, err := syscall.Wait4(-1, &ws, 0, &usage)
 		if err != nil {
 			if errors.Is(err, syscall.EINTR) {
 				continue
@@ -326,6 +335,9 @@ func runNative(out string, args []string, options nativeOptions) int {
 			states[pid] = st
 		}
 
+		if ws.Exited() || ws.Signaled() {
+			processes.exited(pid, &usage)
+		}
 		switch {
 		case ws.Exited():
 			if pid == rootPid {
@@ -347,7 +359,7 @@ func runNative(out string, args []string, options nativeOptions) int {
 			continue
 		}
 
-		st, sigToInject := handleStop(pid, ws, states, traceFile, reads)
+		st, sigToInject := handleStop(pid, ws, states, traceFile, reads, processes)
 		if err := st.resume(pid, sigToInject); err != nil {
 			// Tracee likely exited mid-loop; let the next
 			// Wait4 reap it.
@@ -360,12 +372,18 @@ func runNative(out string, args []string, options nativeOptions) int {
 			return max(rootExit, 1)
 		}
 	}
+	if processes != nil {
+		if err := processes.write(options.outProcesses); err != nil {
+			fmt.Fprintf(os.Stderr, "build-tracer: %v\n", err)
+			return max(rootExit, 1)
+		}
+	}
 	return rootExit
 }
 
 // handleStop processes the stop of a tracee. It returns the state that the
 // tracee has from then on, and the signal to deliver when resuming it.
-func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.Writer, reads *readRecorder) (*pidState, int) {
+func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.Writer, reads *readRecorder, processes *processRecorder) (*pidState, int) {
 	st := states[pid]
 	stopSig := ws.StopSignal()
 
@@ -381,7 +399,7 @@ func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.W
 	//   3. Other signal: pass through.
 	switch {
 	case stopSig == syscall.SIGTRAP|0x80:
-		handleSyscallStop(pid, st, w, reads)
+		handleSyscallStop(pid, st, w, reads, processes)
 	case stopSig == syscall.SIGTRAP:
 		event := ws.TrapCause()
 		switch event {
@@ -393,6 +411,7 @@ func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.W
 				if _, ok := states[int(newPid)]; !ok {
 					states[int(newPid)] = &pidState{atEnter: true}
 				}
+				processes.forked(pid, int(newPid))
 			}
 		case syscall.PTRACE_EVENT_EXEC:
 			// Successful exec — the syscall-exit stop
@@ -407,7 +426,7 @@ func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.W
 			}
 		case ptraceEventSeccomp:
 			st.atEnter = true
-			handleSyscallStop(pid, st, w, reads)
+			handleSyscallStop(pid, st, w, reads, processes)
 		}
 	case stopSig == syscall.SIGSTOP && !st.attached:
 		st.attached = true
@@ -429,7 +448,7 @@ func handleStop(pid int, ws syscall.WaitStatus, states map[int]*pidState, w io.W
 // the access mode is O_RDONLY (read-only — we only care about
 // reads for the configure-time oracle), emits an openat trace
 // line, unless readRecorder leaves it out.
-func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder) {
+func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder, processes *processRecorder) {
 	var regs syscall.PtraceRegs
 	if err := syscall.PtraceGetRegs(pid, &regs); err != nil {
 		// Tracee transient state; toggle and move on.
@@ -441,6 +460,13 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder) 
 		sysOpenat = 257 // amd64 syscall number for openat(2)
 	)
 	if st.atEnter {
+		if processes != nil && regs.Orig_rax != sysExecve {
+			processes.call(pid, int32(regs.Orig_rax), [6]uint64{regs.Rdi, regs.Rsi, regs.Rdx, regs.R10, regs.R8, regs.R9})
+			if regs.Orig_rax != sysOpenat || regs.Rdx&syscall.O_ACCMODE != syscall.O_RDONLY {
+				// Don't stop at the exit.
+				return
+			}
+		}
 		switch regs.Orig_rax {
 		case sysExecve:
 			st.execPath = readCString(pid, uintptr(regs.Rdi), 4096)
@@ -480,6 +506,7 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder) 
 		// anything else == errno (negative).
 		if int64(regs.Rax) == 0 {
 			emitExecve(w, pid, st.execCwd, st.execPath, st.execArgv)
+			processes.executed(pid, st)
 		}
 		st.execPath = ""
 		st.execArgv = nil

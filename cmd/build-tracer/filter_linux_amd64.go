@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -39,6 +40,8 @@ const (
 	// readsNotify sends notifications of them instead, if the kernel is able
 	// to. File descriptor 3 is a socket for passing where to receive these.
 	readsNotify = "notify"
+	// changes is a suffix, for selecting what changes files as well.
+	changesSuffix = "+changes"
 )
 
 // Do this prior to main(), which is not guaranteed to run on the main thread.
@@ -59,10 +62,11 @@ func init() {
 
 func installFilter(reads string) error {
 	const socket = 3
+	reads, changes := strings.CutSuffix(reads, changesSuffix)
 	if reads == readsNotify {
 		// Not being interrupted by signals has been supported for less
 		// time than anything else that is needed.
-		listener, errno := loadFilter(seccompRetNotify, seccompFilterFlagNewListener|seccompFilterFlagWaitKillable)
+		listener, errno := loadFilter(seccompRetNotify, changes, seccompFilterFlagNewListener|seccompFilterFlagWaitKillable)
 		if errno == 0 {
 			return sendListener(socket, listener)
 		}
@@ -73,15 +77,15 @@ func installFilter(reads string) error {
 	if reads == readsStop {
 		action = seccompRetTrace
 	}
-	if _, errno := loadFilter(action, 0); errno != 0 {
+	if _, errno := loadFilter(action, changes, 0); errno != 0 {
 		return fmt.Errorf("seccomp: %w", errno)
 	}
 	return nil
 }
 
 // loadFilter installs a filter that performs an action when files are opened
-// for reading. It returns the result of seccomp(2).
-func loadFilter(open uint32, flags uintptr) (int, syscall.Errno) {
+// for reading, or also when they get changed. It returns the result of seccomp(2).
+func loadFilter(open uint32, changes bool, flags uintptr) (int, syscall.Errno) {
 	load := func(offset uint32) syscall.SockFilter {
 		return syscall.SockFilter{Code: syscall.BPF_LD | syscall.BPF_W | syscall.BPF_ABS, K: offset}
 	}
@@ -95,17 +99,23 @@ func loadFilter(open uint32, flags uintptr) (int, syscall.Errno) {
 	// Offsets are those of struct seccomp_data.
 	program := []syscall.SockFilter{
 		load(4), // arch
-		unlessEqual(auditArchX86_64, 8),
+		{Code: syscall.BPF_JMP | syscall.BPF_JEQ | syscall.BPF_K, Jt: 1, K: auditArchX86_64},
+		ret(seccompRetAllow),
 		load(0), // nr
 		unlessEqual(syscall.SYS_EXECVE, 1),
 		ret(seccompRetTrace),
-		unlessEqual(syscall.SYS_OPENAT, 4),
-		load(32), // args[2]
-		{Code: syscall.BPF_ALU | syscall.BPF_AND | syscall.BPF_K, K: accessMode},
-		unlessEqual(syscall.O_RDONLY, 1),
-		ret(open),
-		ret(seccompRetAllow),
 	}
+	if changes {
+		program = append(program, selectChanges(open)...)
+	} else {
+		program = append(program,
+			unlessEqual(syscall.SYS_OPENAT, 4),
+			load(32), // args[2]
+			syscall.SockFilter{Code: syscall.BPF_ALU | syscall.BPF_AND | syscall.BPF_K, K: accessMode},
+			unlessEqual(syscall.O_RDONLY, 1),
+			ret(open))
+	}
+	program = append(program, ret(seccompRetAllow))
 	header := syscall.SockFprog{Len: uint16(len(program)), Filter: &program[0]}
 	install := func() (int, syscall.Errno) {
 		result, _, errno := syscall.RawSyscall(sysSeccomp, seccompSetModeFilter, flags, uintptr(unsafe.Pointer(&header)))

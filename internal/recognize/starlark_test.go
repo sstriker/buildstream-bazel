@@ -1,4 +1,4 @@
-package lower
+package recognize
 
 import (
 	"os"
@@ -43,7 +43,7 @@ def lower(cmd):
 // the cmd / outs / srcs / tools it declared.
 func TestStarlarkRecognizer_GenruleBuiltin(t *testing.T) {
 	r := loadStarFromString(t, "sgen.star", stdoutGenStar)
-	cmd := CodegenCommand{Driver: "sgen", Srcs: []string{"in.x"}, DiscoveredOutputs: []string{"out.h"}}
+	cmd := Command{Driver: "sgen", Srcs: []string{"in.x"}, DiscoveredOutputs: []string{"out.h"}}
 	if !r.Match(cmd) {
 		t.Fatal("expected Match to claim sgen")
 	}
@@ -85,7 +85,7 @@ def lower(cmd):
     return result(targets = [genrule(name = "g", cmd = "x > $@", outs = [])], derived_outputs = ["x"])
 `
 	r := loadStarFromString(t, "bad.star", src)
-	if _, err := r.Lower(CodegenCommand{Driver: "t"}); err == nil {
+	if _, err := r.Lower(Command{Driver: "t"}); err == nil {
 		t.Fatal("a genrule with no outs must error")
 	}
 }
@@ -149,7 +149,7 @@ def lower(cmd):
     return result(targets = [genrule(name = "g", cmd = "x > $@", outs = "gen.h")], derived_outputs = ["gen.h"])
 `
 	r := loadStarFromString(t, "scalar.star", src)
-	_, err := r.Lower(CodegenCommand{Driver: "t"})
+	_, err := r.Lower(Command{Driver: "t"})
 	if err == nil {
 		t.Fatal("a scalar string for outs must error, not split into characters")
 	}
@@ -178,16 +178,16 @@ def lower(cmd):
     )
 `
 
-func loadStarFromString(t *testing.T, name, src string) CodegenRecognizer {
+func loadStarFromString(t *testing.T, name, src string) Recognizer {
 	t.Helper()
 	dir := t.TempDir()
 	p := filepath.Join(dir, name)
 	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	recs, err := LoadStarlarkRecognizers([]string{p})
+	recs, err := Load([]string{p})
 	if err != nil {
-		t.Fatalf("LoadStarlarkRecognizers: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 	if len(recs) != 1 {
 		t.Fatalf("want 1 recognizer, got %d", len(recs))
@@ -200,7 +200,7 @@ func TestStarlarkRecognizer_MatchAndLower(t *testing.T) {
 	if got := r.Name(); got != "starlark:protoc" {
 		t.Errorf("Name = %q, want starlark:protoc", got)
 	}
-	cmd := CodegenCommand{
+	cmd := Command{
 		Driver: "protoc",
 		Args:   []string{"--cpp_out=.", "foo.proto"},
 		Srcs:   []string{"foo.proto"},
@@ -240,7 +240,7 @@ func TestStarlarkRecognizer_MatchAndLower(t *testing.T) {
 
 // A content-derived-output recognizer reads cmd.discovered_outputs (the set the
 // generic genrule would declare) and returns the ".h" subset — the use case
-// CodegenCommand.DiscoveredOutputs exists for, exercised end-to-end through the
+// Command.DiscoveredOutputs exists for, exercised end-to-end through the
 // Starlark bridge.
 func TestStarlarkRecognizer_ReadsDiscoveredOutputs(t *testing.T) {
 	const star = `
@@ -255,7 +255,7 @@ def lower(cmd):
     )
 `
 	r := loadStarFromString(t, "mygen.star", star)
-	cmd := CodegenCommand{
+	cmd := Command{
 		Driver:            "mygen",
 		Srcs:              []string{"in.x"},
 		DiscoveredOutputs: []string{"a.h", "a.cc", "b.h"},
@@ -290,7 +290,7 @@ def lower(cmd):
     return result(targets = tgts, derived_outputs = [base + ".pb.cc", base + ".pb.h"], sub_package = dir)
 `
 	r := loadStarFromString(t, "p.star", star)
-	res, err := r.Lower(CodegenCommand{Driver: "protoc", Srcs: []string{"sub/a.proto"}, SiblingCppProto: true})
+	res, err := r.Lower(Command{Driver: "protoc", Srcs: []string{"sub/a.proto"}, SiblingCppProto: true})
 	if err != nil {
 		t.Fatalf("Lower: %v", err)
 	}
@@ -318,7 +318,7 @@ def lower(cmd):
     )
 `
 	r := loadStarFromString(t, "g.star", star)
-	res, err := r.Lower(CodegenCommand{Driver: "protoc", Srcs: []string{"g.proto"}})
+	res, err := r.Lower(Command{Driver: "protoc", Srcs: []string{"g.proto"}})
 	if err != nil {
 		t.Fatalf("Lower: %v", err)
 	}
@@ -336,7 +336,7 @@ def lower(cmd):
 // A non-matching driver: Match declines.
 func TestStarlarkRecognizer_MatchDeclines(t *testing.T) {
 	r := loadStarFromString(t, "protoc.star", protocStar)
-	if r.Match(CodegenCommand{Driver: "flatc", Args: []string{"--cpp"}}) {
+	if r.Match(Command{Driver: "flatc", Args: []string{"--cpp"}}) {
 		t.Error("flatc should not match the protoc recognizer")
 	}
 }
@@ -345,7 +345,7 @@ func TestStarlarkRecognizer_MatchDeclines(t *testing.T) {
 // derived_outputs are returned for the caller to corroborate on-disk.
 func TestStarlarkRecognizer_SupplyMode(t *testing.T) {
 	r := loadStarFromString(t, "protoc.star", protocStar)
-	res, err := r.Lower(CodegenCommand{Driver: "protoc", Args: []string{"--cpp_out=."}, Srcs: []string{"foo.proto"}})
+	res, err := r.Lower(Command{Driver: "protoc", Args: []string{"--cpp_out=."}, Srcs: []string{"foo.proto"}})
 	if err != nil {
 		t.Fatalf("Lower supply mode: %v", err)
 	}
@@ -358,7 +358,7 @@ func TestStarlarkRecognizer_SupplyMode(t *testing.T) {
 // mismatch surfaces as a Lower error (→ genrule fallback).
 func TestStarlarkRecognizer_OutputCrossCheck(t *testing.T) {
 	r := loadStarFromString(t, "protoc.star", protocStar)
-	cmd := CodegenCommand{
+	cmd := Command{
 		Driver: "protoc",
 		Args:   []string{"--cpp_out=.", "foo.proto"},
 		Srcs:   []string{"foo.proto"},
@@ -386,8 +386,8 @@ def lower(cmd):
     )
 `
 	r := loadStarFromString(t, "gen_pb.star", genPbStar)
-	cmd := CodegenCommand{Driver: "gen_pb", Srcs: []string{"foo.proto"}, Outs: []string{"foo.pb.cc", "foo.pb.h"}}
-	res, matched, err := recognizeCodegenWith([]CodegenRecognizer{r}, cmd)
+	cmd := Command{Driver: "gen_pb", Srcs: []string{"foo.proto"}, Outs: []string{"foo.pb.cc", "foo.pb.h"}}
+	res, matched, err := Recognize([]Recognizer{r}, cmd)
 	if !matched || err != nil {
 		t.Fatalf("matched=%v err=%v", matched, err)
 	}
@@ -395,19 +395,32 @@ def lower(cmd):
 		t.Errorf("targets = %+v", res.Targets)
 	}
 	// A command no recognizer claims still falls through.
-	if _, matched, _ := recognizeCodegenWith([]CodegenRecognizer{r}, CodegenCommand{Driver: "other"}); matched {
+	if _, matched, _ := Recognize([]Recognizer{r}, Command{Driver: "other"}); matched {
 		t.Error("unclaimed command should not match")
 	}
 }
 
 // A missing match/lower function is a hard load error.
-func TestLoadStarlarkRecognizers_MissingFunc(t *testing.T) {
+func TestLoad_MissingFunc(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "bad.star")
 	if err := os.WriteFile(p, []byte("def match(cmd):\n    return True\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadStarlarkRecognizers([]string{p}); err == nil {
+	if _, err := Load([]string{p}); err == nil {
 		t.Error("expected an error for a recognizer missing lower()")
 	}
+}
+
+func attrList(t *testing.T, tgt ir.Target, name string) []string {
+	t.Helper()
+	if tgt.NativeRule == nil {
+		t.Fatalf("target %q has nil NativeRule", tgt.Name)
+	}
+	for _, a := range tgt.NativeRule.Attrs {
+		if a.Name == name {
+			return a.List
+		}
+	}
+	return nil
 }

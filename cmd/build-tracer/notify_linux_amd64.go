@@ -107,7 +107,7 @@ func receiveListener(socket int) int {
 // handleNotifications records reads until there are no processes left. A
 // process only continues once its read got recorded, so none are missing when
 // all of them are gone.
-func handleNotifications(socket int, w io.Writer, reads *readRecorder) {
+func handleNotifications(socket int, w io.Writer, reads *readRecorder, processes *processRecorder) {
 	listener := receiveListener(socket)
 	if listener < 0 {
 		return
@@ -134,7 +134,12 @@ func handleNotifications(socket int, w io.Writer, reads *readRecorder) {
 					fmt.Fprintf(os.Stderr, "build-tracer: receive notification: %v\n", errno)
 					os.Exit(1)
 				}
-				handleOpen(listener, &n, w, reads)
+				if n.nr == syscall.SYS_OPENAT && n.args[2]&syscall.O_ACCMODE == syscall.O_RDONLY {
+					handleOpen(listener, &n, w, reads)
+				}
+				if processes != nil && ioctl(listener, seccompIoctlNotifIDValid, unsafe.Pointer(&n.id)) == 0 {
+					processes.call(int(n.pid), n.nr, n.args)
+				}
 				// This fails if the process got killed.
 				ioctl(listener, seccompIoctlNotifSend, unsafe.Pointer(&response{id: n.id, flags: seccompUserNotifFlagContinue}))
 			}

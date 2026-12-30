@@ -1,4 +1,4 @@
-package lower
+package recognize
 
 import (
 	"fmt"
@@ -40,7 +40,7 @@ import (
 // filesystem or otherwise break hermeticity — it can only inspect the command
 // it's handed and return rule data. The output-authority cross-check stays
 // FIRST-PARTY: the script declares derived_outputs and the Go host validates
-// them against cmake's recorded outputs (derivedOutputsConsistent), so a buggy
+// them against cmake's recorded outputs (outputsConsistent), so a buggy
 // or non-standard script declines to the genrule fallback, never corrupts the
 // build.
 //
@@ -49,12 +49,12 @@ import (
 // stdout generator — `tool in > $@` — the shape the execute_process OUTPUT_FILE
 // recognition needs), and result(...) to bundle them.
 
-// LoadStarlarkRecognizers compiles each path into a CodegenRecognizer. Paths
+// Load compiles each path into a Recognizer. Paths
 // are .star files (resolve a glob/dir to file paths before calling). A compile
 // error (syntax, or a missing match/lower function) is returned, not swallowed
 // — an operator's broken recognizer should fail loudly at startup.
-func LoadStarlarkRecognizers(paths []string) ([]CodegenRecognizer, error) {
-	var out []CodegenRecognizer
+func Load(paths []string) ([]Recognizer, error) {
+	var out []Recognizer
 	for _, p := range paths {
 		src, err := os.ReadFile(p)
 		if err != nil {
@@ -64,21 +64,31 @@ func LoadStarlarkRecognizers(paths []string) ([]CodegenRecognizer, error) {
 		if err != nil {
 			return nil, err
 		}
+		if r.match == nil {
+			return nil, fmt.Errorf("recognizer %q: missing a top-level match(cmd) function", p)
+		}
 		out = append(out, r)
 	}
 	return out, nil
 }
 
-func compileStarlarkRecognizer(path string, src []byte) (CodegenRecognizer, error) {
+func compileStarlarkRecognizer(path string, src []byte) (*starlarkRecognizer, error) {
 	predeclared := starlark.StringDict{
 		"native_rule": starlark.NewBuiltin("native_rule", starlarkNativeRule),
 		"genrule":     starlark.NewBuiltin("genrule", starlarkGenrule),
 		"result":      starlark.NewBuiltin("result", starlarkResult),
+		"options":     starlark.NewBuiltin("options", starlarkOptions),
+		"writes":      starlark.NewBuiltin("writes", starlarkWrites),
 	}
 	thread := &starlark.Thread{Name: "recognizer-load:" + path}
 	globals, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, path, src, predeclared)
 	if err != nil {
 		return nil, fmt.Errorf("recognizer %q: %w", path, err)
+	}
+	name := strings.TrimSuffix(filepath.Base(path), ".star")
+	standIn, _ := globals["stand_in"].(starlark.Callable)
+	if standIn != nil && globals["match"] == nil && globals["lower"] == nil {
+		return &starlarkRecognizer{name: name, standIn: standIn}, nil
 	}
 	matchFn, ok := globals["match"].(starlark.Callable)
 	if !ok {
@@ -89,24 +99,28 @@ func compileStarlarkRecognizer(path string, src []byte) (CodegenRecognizer, erro
 		return nil, fmt.Errorf("recognizer %q: missing a top-level lower(cmd) function", path)
 	}
 	return &starlarkRecognizer{
-		name:  strings.TrimSuffix(filepath.Base(path), ".star"),
-		match: matchFn,
-		lower: lowerFn,
+		name:    name,
+		match:   matchFn,
+		lower:   lowerFn,
+		standIn: standIn,
 	}, nil
 }
 
 // starlarkRecognizer adapts a compiled .star (its match/lower functions) to the
-// Go CodegenRecognizer interface — the ONE internal contract both built-in and
+// Go Recognizer interface — the ONE internal contract both built-in and
 // operator recognizers share.
 type starlarkRecognizer struct {
 	name  string
 	match starlark.Callable
 	lower starlark.Callable
+	// standIn is only for StandIn. If there is nothing but that, the others
+	// are nil, and it isn't in the registry.
+	standIn starlark.Callable
 }
 
 func (r *starlarkRecognizer) Name() string { return "starlark:" + r.name }
 
-func (r *starlarkRecognizer) Match(cmd CodegenCommand) bool {
+func (r *starlarkRecognizer) Match(cmd Command) bool {
 	thread := &starlark.Thread{Name: "recognizer-match:" + r.name}
 	v, err := starlark.Call(thread, r.match, starlark.Tuple{commandToStarlark(cmd)}, nil)
 	if err != nil {
@@ -117,17 +131,17 @@ func (r *starlarkRecognizer) Match(cmd CodegenCommand) bool {
 	return bool(v.Truth())
 }
 
-func (r *starlarkRecognizer) Lower(cmd CodegenCommand) (CodegenResult, error) {
+func (r *starlarkRecognizer) Lower(cmd Command) (Result, error) {
 	thread := &starlark.Thread{Name: "recognizer-lower:" + r.name}
 	v, err := starlark.Call(thread, r.lower, starlark.Tuple{commandToStarlark(cmd)}, nil)
 	if err != nil {
-		return CodegenResult{}, fmt.Errorf("starlark recognizer %q: lower: %w", r.name, err)
+		return Result{}, fmt.Errorf("starlark recognizer %q: lower: %w", r.name, err)
 	}
 	return resultFromStarlark(cmd, v)
 }
 
-// commandToStarlark exposes a CodegenCommand to the script as a struct.
-func commandToStarlark(cmd CodegenCommand) starlark.Value {
+// commandToStarlark exposes a Command to the script as a struct.
+func commandToStarlark(cmd Command) starlark.Value {
 	return starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{
 		"driver":             starlark.String(cmd.Driver),
 		"args":               stringsToStarlark(cmd.Args),
@@ -227,37 +241,37 @@ func starlarkResult(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple
 	}), nil
 }
 
-// resultFromStarlark converts a lower() return value into a CodegenResult and
+// resultFromStarlark converts a lower() return value into a Result and
 // runs the FIRST-PARTY output-authority cross-check: the script's
 // derived_outputs must agree with cmake's recorded outputs, else this is a
 // non-standard invocation and we return an error (→ genrule fallback / strict
 // refusal), exactly as a built-in recognizer does.
-func resultFromStarlark(cmd CodegenCommand, v starlark.Value) (CodegenResult, error) {
+func resultFromStarlark(cmd Command, v starlark.Value) (Result, error) {
 	st, ok := v.(*starlarkstruct.Struct)
 	if !ok {
-		return CodegenResult{}, fmt.Errorf("lower() must return result(...), got %s", v.Type())
+		return Result{}, fmt.Errorf("lower() must return result(...), got %s", v.Type())
 	}
 	targetsV, err := st.Attr("targets")
 	if err != nil {
-		return CodegenResult{}, fmt.Errorf("result missing targets: %w", err)
+		return Result{}, fmt.Errorf("result missing targets: %w", err)
 	}
 	targets, err := starlarkTargets(targetsV)
 	if err != nil {
-		return CodegenResult{}, err
+		return Result{}, err
 	}
 	if len(targets) == 0 {
-		return CodegenResult{}, fmt.Errorf("result declared no targets")
+		return Result{}, fmt.Errorf("result declared no targets")
 	}
 	consumer, err := goStringList(attrOrNone(st, "consumer_deps"))
 	if err != nil {
-		return CodegenResult{}, fmt.Errorf("consumer_deps: %w", err)
+		return Result{}, fmt.Errorf("consumer_deps: %w", err)
 	}
 	derived, err := goStringList(attrOrNone(st, "derived_outputs"))
 	if err != nil {
-		return CodegenResult{}, fmt.Errorf("derived_outputs: %w", err)
+		return Result{}, fmt.Errorf("derived_outputs: %w", err)
 	}
 	if len(derived) == 0 {
-		return CodegenResult{}, fmt.Errorf("result must declare derived_outputs for the output-authority cross-check")
+		return Result{}, fmt.Errorf("result must declare derived_outputs for the output-authority cross-check")
 	}
 	// Same output-authority policy as the built-in recognizers: when cmake
 	// RECORDED the outputs (the custom-command paths), validate the script's
@@ -265,15 +279,15 @@ func resultFromStarlark(cmd CodegenCommand, v starlark.Value) (CodegenResult, er
 	// `--cpp_out=DIR` shape passes empty Outs), the script SUPPLIES the set and
 	// the caller corroborates it against on-disk + codemodel evidence.
 	if len(cmd.Outs) > 0 {
-		if err := derivedOutputsConsistent(cmd.Outs, derived); err != nil {
-			return CodegenResult{}, err
+		if err := outputsConsistent(cmd.Outs, derived); err != nil {
+			return Result{}, err
 		}
 	}
 	// sub_package (optional): the element-relative dir the rule(s) should land in
 	// — the .proto's own dir for protoc (so basename srcs resolve and cross-package
 	// imports line up). Empty leaves placement to the output's dir, as before.
 	subPkg, _ := starlark.AsString(attrOrNone(st, "sub_package"))
-	return CodegenResult{Targets: targets, ConsumerDeps: consumer, DerivedOutputs: derived, SubPackage: subPkg}, nil
+	return Result{Targets: targets, ConsumerDeps: consumer, DerivedOutputs: derived, SubPackage: subPkg}, nil
 }
 
 func starlarkTargets(v starlark.Value) ([]ir.Target, error) {

@@ -236,3 +236,68 @@ func TestCheck(t *testing.T) {
 		t.Errorf("this can't be compiled: %s", output)
 	}
 }
+
+// TestTool has this program take the place of Bison, which needs an actual one.
+func TestTool(t *testing.T) {
+	const actual = "#!/bin/sh\n# Like bison -o x.c x.y\necho 'int parse(void) { return 7; }' > $2\ntouch ran\n"
+	files := map[string]string{
+		"Makefile": "main: main.o x.o\n\tgcc -o $@ main.o x.o\nx.c: x.y\n\tbison -o $@ x.y\n",
+		"main.c":   "int parse(void);\nint main(void) { return parse() != 7; }\n",
+		"x.y":      "#include \"x.h\"\n%defines\n",
+		"x.h":      "",
+	}
+	start := func(t *testing.T, narrowed string) *project {
+		p := newProject(t, files)
+		p.write("../narrowed", narrowed)
+		p.write("../tools/bison.actual", actual)
+		if err := os.Chmod(filepath.Join(p.directory, "tools/bison.actual"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../stand-in", filepath.Join(p.directory, "tools/bison")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", filepath.Join(p.directory, "tools")+":"+os.Getenv("PATH"))
+		return p
+	}
+	t.Run("narrowed", func(t *testing.T) {
+		p := start(t, "x.y\nmain.c\n")
+		if output, err := p.run("make"); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		for _, line := range []string{generatedMarker + " x.y\n", "#include \"x.h\"\n"} {
+			if !strings.Contains(p.read("x.c"), line) {
+				t.Errorf("x.c lacks %q: %s", line, p.read("x.c"))
+			}
+		}
+		if got := p.read("../state/stand_ins"); !strings.Contains(got, `"argv":["bison","-o","x.c","x.y"],"inputs":["x.y"]`) {
+			t.Errorf("stand_ins = %s", got)
+		}
+		// Running the program needs all of it.
+		if output, err := p.run("./main"); err == nil {
+			t.Errorf("this can't have run: %s", output)
+		}
+		needed := strings.Fields(p.read("../state/needed_sources"))
+		slices.Sort(needed)
+		expectList(t, "needed sources", slices.Compact(needed), "main.c", "x.y")
+	})
+	t.Run("kept", func(t *testing.T) {
+		// Others still lack their contents.
+		p := start(t, "other.c\n")
+		if output, err := p.run("sh", "-c", "make && ./main"); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		if p.read("../state/stand_ins") != "" || p.read("ran") != "" {
+			t.Error("the actual program didn't run")
+		}
+		if _, err := os.Stat(filepath.Join(p.root, "ran")); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("check", func(t *testing.T) {
+		// Configure scripts want to know what the program does.
+		p := start(t, "x.y\n")
+		if output, err := p.run("sh", "-c", "bison -o x.c x.y; exit $?"); err != nil || strings.Contains(p.read("x.c"), generatedMarker) {
+			t.Errorf("%v: %s", err, output)
+		}
+	})
+}

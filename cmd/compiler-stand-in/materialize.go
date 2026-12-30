@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -96,6 +97,8 @@ func (s *standIn) compileFor(name string) error {
 	for _, r := range recipes {
 		if err := s.needSource(r.source()); err != nil {
 			failures = append(failures, err)
+		} else if body, err := s.readCode(r.source()); err == nil && bytes.Contains(body, []byte(generatedMarker)) {
+			failures = append(failures, fmt.Errorf("%s is the output of a stand-in", r.source()), s.needGenerated(body))
 		}
 	}
 	if len(failures) > 0 {
@@ -258,6 +261,9 @@ func (s *standIn) compileActual(r *recipe, directory, output string) error {
 	args := slices.Clone(r.Args)
 	args[r.Output] = assembly
 	if messages, err := runTool(r.Directory, r.Environment, append([]string{r.Compiler}, args...)...); err != nil {
+		if err := s.needGenerated(messages); err != nil {
+			return err
+		}
 		return fmt.Errorf("compiling %s: %w\n%s", source, err, messages)
 	}
 	defer os.Remove(assembly)

@@ -1,4 +1,4 @@
-package lower
+package recognize
 
 import (
 	"embed"
@@ -14,25 +14,25 @@ import (
 // than compiled Go, so adding/teaching a generator is editing a .star, not the
 // converter binary.
 //
-//go:embed builtinrecognizers/*.star
+//go:embed builtin/*.star
 var builtinRecognizerFS embed.FS
 
 var (
 	builtinRecognizersOnce sync.Once
-	builtinRecognizersList []CodegenRecognizer
+	builtinRecognizersList []Recognizer
 )
 
-// builtinRecognizers compiles the embedded built-in recognizers once. A compile
+// Builtin compiles the embedded built-in recognizers once. A compile
 // error is a first-party bug (these ship in the binary) and panics — surfaced by
 // TestBuiltinRecognizers_Compile in CI. Loaded in filename order; the built-in
 // matches are mutually exclusive (protoc excludes --grpc_out, grpc_only excludes
 // --cpp_out, grpc_cpp needs both), so order is immaterial.
-func builtinRecognizers() []CodegenRecognizer {
+func Builtin() []Recognizer {
 	builtinRecognizersOnce.Do(func() {
-		const dir = "builtinrecognizers"
+		const dir = "builtin"
 		entries, err := builtinRecognizerFS.ReadDir(dir)
 		if err != nil {
-			panic(fmt.Sprintf("lower: reading embedded recognizers: %v", err))
+			panic(fmt.Sprintf("recognize: reading embedded recognizers: %v", err))
 		}
 		var names []string
 		for _, e := range entries {
@@ -44,16 +44,18 @@ func builtinRecognizers() []CodegenRecognizer {
 		for _, n := range names {
 			src, err := builtinRecognizerFS.ReadFile(dir + "/" + n)
 			if err != nil {
-				panic(fmt.Sprintf("lower: reading embedded recognizer %q: %v", n, err))
+				panic(fmt.Sprintf("recognize: reading embedded recognizer %q: %v", n, err))
 			}
 			// Compile with the bare filename as path so Name() is "starlark:<base>"
 			// (e.g. "starlark:protoc") — the key an operator --recognizers file of
 			// the same name shadows.
 			r, err := compileStarlarkRecognizer(n, src)
 			if err != nil {
-				panic(fmt.Sprintf("lower: built-in recognizer %q failed to compile: %v", n, err))
+				panic(fmt.Sprintf("recognize: built-in recognizer %q failed to compile: %v", n, err))
 			}
-			builtinRecognizersList = append(builtinRecognizersList, r)
+			if r.match != nil {
+				builtinRecognizersList = append(builtinRecognizersList, r)
+			}
 		}
 	})
 	return builtinRecognizersList

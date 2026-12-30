@@ -16,12 +16,19 @@ of these files. The option "kept" is a directory with the ones to add. These can
 use others in turn, so it can take a few attempts to know all of them. The output
 always has kept.json, with the names of files for which that was done.
 
+The same goes for input of tools like Bison. Compiler-stand-in takes the place of
+those in internal/recognize as well: these don't write actual code either. Targets
+that use such files get a rule that runs the commands which create them. If there
+can't be one, the output has the names of the sources that are needed to create
+the actual file. Other files that commands generate are part of the output.
+
 This refuses to convert an element if a command uses compiled code in ways that
 could affect what gets built: then there has to be some.
 """
 
 import collections
 import glob
+import gzip
 import json
 import os
 import re
@@ -44,6 +51,11 @@ CONVERTED = re.compile(r'^cc_\w+\(\n    name = "((?!internal_headers")(?![^"]*_o
 # Programs that tell what is in compiled code, unless they just remove parts of it.
 INSPECTS = re.compile(r"(?:.*-)?(objcopy|objdump|readelf|nm|size|strings)")
 HARMLESS = re.compile(r"-S|-g|-d|--strip-\w+|--only-keep-debug|--add-gnu-debuglink=.*|--remove-section=.*")
+# What compiler-stand-in writes instead of the output of a tool that generates code.
+GENERATED = b"compiler-stand-in needs the contents of"
+# Programs that these tools run in turn.
+RUNS = {"bison": {"m4"}, "flex": {"m4"}, "help2man": {"perl"}, "lex": {"m4"}, "yacc": {"m4"}}
+PROGRAM_OF_PROJECT = re.compile(r"\$\(execpath :(?!generate_)")
 COMPILED = re.compile(r".*\.(?:o|os|lo|a|ko|so(?:\.[\d.]+)?)")
 
 
@@ -105,6 +117,8 @@ class DryRun(introspect.Introspection):
                 {"tier": 1, "code": "compiled-code-used", "message": str(refusal)}))
             return
         self.convert_recording(directory)
+        if self.report_needed_sources():
+            return
         self.collect(directory)
         if not os.path.exists(self.output + "/failure.json"):
             self.write_interface()
@@ -128,10 +142,38 @@ class DryRun(introspect.Introspection):
         for name in SUBPROGRAMS:
             os.symlink("../stand-in", "%s/ld/%s" % (directory, name))
         self.wrap_linkers(directory)
+        self.tools = self.stage_tools(directory)
         self.dependencies = introspect.Dependencies(self, self.options["repositories"])
         spec["environment"] = spec["public"]["environment"] | {"COMPILER_PATH": self.DIRECTORY + "/ld"}
         os.mkdir(self.recording)
         record.run_commands(self, self.sibling("build-tracer"), self.recording)
+
+    def stage_tools(self, directory):
+        """Has the stand-in take the place of tools that generate code. Returns their names."""
+        tools = subprocess.run(
+            [directory + "/stand-in", "--stand-in-tools"], stdout=subprocess.PIPE, check=True).stdout.decode().split()
+        result = []
+        for name in tools:
+            path = self.stage.locate("/usr/bin/" + name)
+            if not os.path.lexists(path):
+                continue
+            os.rename(path, path + ".actual")
+            # That could be a link to one of the others.
+            if os.path.islink(path + ".actual"):
+                target = os.readlink(path + ".actual")
+                if os.path.basename(target) in tools:
+                    os.unlink(path + ".actual")
+                    os.symlink(target + ".actual", path + ".actual")
+            os.symlink(self.DIRECTORY + "/stand-in", path)
+            result.append(name)
+        return result
+
+    def run(self, command, environment, directory, wrapper=()):
+        """Records what processes do as well, if build-tracer runs the command."""
+        if wrapper:
+            trace = wrapper[wrapper.index("--out") + 1]
+            wrapper = [*wrapper[:-1], "--out-processes", trace.removesuffix(".trace") + ".processes", wrapper[-1]]
+        super().run(command, environment, directory, wrapper)
 
     def collect_messages(self, directory):
         """Has the messages of failures where report_needed() looks for them."""
@@ -157,6 +199,11 @@ class DryRun(introspect.Introspection):
     def report_needed_sources(self):
         """Writes the names of sources that something else than the stand-in uses."""
         needed = set(lines(self.directory + "/state/needed_sources"))
+        if os.path.exists(self.directory + "/needed_sources.json"):
+            with open(self.directory + "/needed_sources.json", encoding="utf-8") as f:
+                needed.update(json.load(f))
+        if "*" in needed:
+            needed |= self.narrowed
         for line in self.traces():
             read = READ.match(line)
             if read:
@@ -236,6 +283,11 @@ class DryRun(introspect.Introspection):
                 "--out-build", directory + "/files/BUILD.bazel",
                 "--out-exports", directory + "/exports.json",
                 "--out-report", directory + "/refused.json",
+                "--stand-ins", directory + "/state/stand_ins",
+                "--original-sources", self.sources + "/tree",
+                "--out-needed-sources", directory + "/needed_sources.json",
+            ] + [
+                "--processes=%s/%d.processes" % (self.tmp, i) for i in range(len(spec["commands"]))
             ], stdin=subprocess.DEVNULL, stdout=log, stderr=log, check=False).returncode
         build_element.write(directory + "/status", str(status))
         if status:
@@ -275,6 +327,8 @@ class DryRun(introspect.Introspection):
             "headers": headers,
             "installed": self.installed_libraries(),
             "public_headers": ":installed_headers",
+            # Actions have a sandbox of their own.
+            "rules_root": self.spec["build-root"],
             "source_root": self.spec["build-root"],
             "system_libraries": sorted(system_libraries),
             "toolchain_copts": self.options["toolchain_copts"],
@@ -307,6 +361,20 @@ class DryRun(introspect.Introspection):
     def lacks_code(self, path, full):
         return path in self.narrowed
 
+    def words(self, rules):
+        # That everything else works with interfaces is known by now.
+        text = "\n".join(rules)
+        tools = set(self.tools).intersection(introspect.WORD.findall(text))
+        return tools.union(*(RUNS.get(tool, ()) for tool in tools))
+
+    def sufficing(self, text):
+        result = super().sufficing(text)
+        if not PROGRAM_OF_PROJECT.search(text):
+            return result
+        # These need the libraries that they use.
+        used = set(re.findall(r"@(bst_\w+)//:library_", text))
+        return [name for name in result if self.options["repositories"].get(name) not in used]
+
     # Interface
 
     def recipe(self, path):
@@ -329,6 +397,9 @@ class DryRun(introspect.Introspection):
         for path in list(build_element.Artifact(self.output).files()):
             full = "%s/files/%s" % (self.output, path)
             if not record.is_compiled(full):
+                if is_stand_in(full):
+                    placeholders[path] = "file"
+                    os.truncate(full, 0)
                 continue
             recipe = self.recipe(full)
             placeholders[path] = "file" if "/debug/" in path else kind_of(full)
@@ -350,6 +421,18 @@ class DryRun(introspect.Introspection):
                     needed[path].append(other)
         self.finish_interface(placeholders, {}, needed, build_files)
         self.output = output
+
+
+def is_stand_in(path):
+    """Whether a file is what the stand-in for a tool wrote, possibly after compression."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data.startswith(b"\x1f\x8b"):
+        try:
+            data = gzip.decompress(data)
+        except (EOFError, OSError):
+            return False
+    return GENERATED in data
 
 
 def resolve(artifact, path):

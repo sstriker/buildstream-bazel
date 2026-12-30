@@ -100,6 +100,11 @@ func main() {
 	bazelPackagePath := flag.String("bazel-package-path", "", "repo-root-relative path of the destination Bazel package (e.g. \"elements/foo\"). Frames the emitted `# gazelle:cc_search` directives so gazelle_cc's resolver — which interprets cc_search arguments repo-root relative — picks up the same include search paths the trace recorded. Empty suppresses the directive.")
 	builtRoot := flag.String("built-tree", "", "optional: absolute path of the tree in which the build ran under build-tracer --source-root, as the build left it. Yields rules that have headers, include directories and flags per file. Only considers --trace, --imports-manifest, --build-environment, --bazel-package-path, --out-build, --out-exports and --out-report.")
 	environmentPath := flag.String("build-environment", "", "optional, for --built-tree: path to JSON that describes the system on which the build ran (see buildEnvironment)")
+	var processFiles stringsFlag
+	flag.Var(&processFiles, "processes", "optional, for --built-tree: path of what build-tracer --out-processes wrote. Repeatable, for commands that got traced separately, in order. Files that depend on --stand-ins get a rule.")
+	standIns := flag.String("stand-ins", "", "optional, for --processes: path of the list of tools that compiler-stand-in took the place of")
+	original := flag.String("original-sources", "", "optional, for --processes: path of the tree as it was before the build. There can't be a rule for a file that is there as well.")
+	outNeeded := flag.String("out-needed-sources", "", "for --processes: path to write a JSON list to of sources that need to have their contents, as there can't be a rule for what tools create from them. An asterisk stands for all.")
 	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
 	outReport := flag.String("out-report", "", "optional, for --built-tree: path to write a JSON list to of the libraries and programs that can't be converted, with reasons. Without it, any of these is an error.")
 	flag.Parse()
@@ -109,7 +114,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *builtRoot != "" {
-		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, &builtTree{
+		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded}, &builtTree{
 			root:        *builtRoot,
 			packagePath: *bazelPackagePath,
 		}); err != nil {
@@ -241,8 +246,24 @@ func main() {
 	}
 }
 
+// stringsFlag is a flag that can be repeated.
+type stringsFlag []string
+
+func (s *stringsFlag) String() string { return strings.Join(*s, ",") }
+
+func (s *stringsFlag) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+// processOptions are flags for processes.
+type processOptions struct {
+	files                        []string
+	standIns, sources, outNeeded string
+}
+
 // convertBuiltTree implements --built-tree.
-func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExports, outReport string, tree *builtTree) error {
+func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExports, outReport string, options processOptions, tree *builtTree) error {
 	trace, err := os.ReadFile(tracePath)
 	if err != nil {
 		return err
@@ -261,7 +282,19 @@ func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExpo
 			return fmt.Errorf("%s: %w", environmentPath, err)
 		}
 	}
+	if len(options.files) > 0 {
+		if err := tree.loadProcesses(options.files, options.standIns, options.sources); err != nil {
+			return err
+		}
+	}
 	pkg := tree.convert(trace)
+	if options.outNeeded != "" {
+		if err := writeJSON(options.outNeeded, append([]string{}, tree.needed...)); err != nil {
+			return err
+		}
+	} else if len(tree.needed) > 0 {
+		return fmt.Errorf("some sources lack their contents: %q", tree.needed)
+	}
 	if outReport != "" {
 		if err := writeJSON(outReport, append([]refusal{}, tree.refused...)); err != nil {
 			return err

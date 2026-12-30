@@ -611,16 +611,11 @@ class Introspection(interfaces.Build):
         with open(full, "rb") as f:
             return narrow.CODE.fullmatch(path) and not narrow.GENERATED.match(f.read(1000))
 
-    def sufficing(self, text):
-        """Names of elements of which the commands in build files don't need anything that has to be built."""
-        interfaces = {name for name, artifact in self.artifacts.items() if isinstance(artifact, Interface)}
+    def words(self, rules):
+        """Returns all words that could be names of programs which rules run."""
         words = set()
-        for rule in re.findall(r"^genrule\(.*?^\)", text, re.M | re.S):
+        for rule in rules:
             words.update(WORD.findall(rule))
-        if not interfaces or not words:
-            return sorted(interfaces)
-        if words & LINKING:
-            return []
         # Scripts may run others.
         for path, _, names in os.walk("%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"]))):
             for name in names:
@@ -628,6 +623,17 @@ class Introspection(interfaces.Build):
                 if SCRIPT.fullmatch(name) and os.path.isfile(full) and not os.path.islink(full):
                     with open(full, encoding="utf-8", errors="replace") as f:
                         words.update(WORD.findall(f.read()))
+        return words
+
+    def sufficing(self, text):
+        """Names of elements of which the commands in build files don't need anything that has to be built."""
+        interfaces = {name for name, artifact in self.artifacts.items() if isinstance(artifact, Interface)}
+        rules = re.findall(r"^genrule\(.*?^\)", text, re.M | re.S)
+        if not interfaces or not rules:
+            return sorted(interfaces)
+        if any(LINKING.intersection(WORD.findall(rule)) for rule in rules):
+            return []
+        words = self.words(rules)
         # Scripts may import any module, also by way of others.
         needed = {
             name for name, path, kind in self.placeholders()

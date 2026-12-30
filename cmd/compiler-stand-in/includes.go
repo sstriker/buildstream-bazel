@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // searchPath has the directories in which the compiler looks for headers.
@@ -188,7 +189,8 @@ func (s *standIn) readCode(path string) ([]byte, error) {
 	if err := appendLines(s.state("opened"), strings.TrimPrefix(path, s.root+"/")); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	// The other flag tells --out-processes of build-tracer that it only reads.
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

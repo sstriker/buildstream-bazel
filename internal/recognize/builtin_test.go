@@ -1,4 +1,4 @@
-package lower
+package recognize
 
 import "testing"
 
@@ -6,7 +6,7 @@ import "testing"
 // compile (they ship in the binary, so a syntax/contract error is a build bug)
 // and expose the three expected names.
 func TestBuiltinRecognizers_Compile(t *testing.T) {
-	got := builtinRecognizers()
+	got := Builtin()
 	if len(got) == 0 {
 		t.Fatal("no embedded recognizers loaded")
 	}
@@ -27,7 +27,7 @@ func TestBuiltinRecognizers_Compile(t *testing.T) {
 	}
 }
 
-func recognizerNames(rs []CodegenRecognizer) []string {
+func recognizerNames(rs []Recognizer) []string {
 	out := make([]string, len(rs))
 	for i, r := range rs {
 		out[i] = r.Name()
@@ -44,7 +44,7 @@ def match(cmd):
 def lower(cmd):
     return result(targets = [native_rule("x", "x")], derived_outputs = ["x"])
 `)
-	reg := codegenRegistry([]CodegenRecognizer{override})
+	reg := Registry([]Recognizer{override})
 	// Count "starlark:protoc" entries — must be exactly one (the override replaced
 	// the embedded one in place, not appended alongside it).
 	n := 0
@@ -56,7 +56,7 @@ def lower(cmd):
 	if n != 1 {
 		t.Errorf("operator protoc.star should shadow the built-in (one entry), got %d", n)
 	}
-	if len(reg) != len(builtinRecognizers()) {
-		t.Errorf("override must not grow the registry: got %d, want %d", len(reg), len(builtinRecognizers()))
+	if len(reg) != len(Builtin()) {
+		t.Errorf("override must not grow the registry: got %d, want %d", len(reg), len(Builtin()))
 	}
 }

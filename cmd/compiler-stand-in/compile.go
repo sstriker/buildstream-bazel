@@ -199,15 +199,23 @@ func (s *standIn) isNarrowed(path string) bool {
 	if !ok {
 		return false
 	}
+	return s.narrowedSources()[relative]
+}
+
+// narrowedSources returns all sources that lack their contents.
+func (s *standIn) narrowedSources() map[string]bool {
 	if s.narrowed == nil {
 		s.narrowed = map[string]bool{}
 		if data, err := os.ReadFile(filepath.Join(s.directory, "narrowed")); err == nil {
-			for _, name := range strings.Split(string(data), "\n") {
+			for _, name := range strings.Split(trimNewline(string(data)), "\n") {
+				if name == "" {
+					continue
+				}
 				s.narrowed[name] = true
 			}
 		}
 	}
-	return s.narrowed[relative]
+	return s.narrowed
 }
 
 // needSource fails if a file that is to be compiled lacks its contents.
