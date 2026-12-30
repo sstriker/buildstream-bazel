@@ -4,7 +4,7 @@ load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":names.bzl", "repository_name")
-load(":narrowed_sources.bzl", "complete_name", "narrowed_name")
+load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name")
 
 # How often dry_run.py can ask for more of the code of an element. After that it gets all.
 _ATTEMPTS = 3
@@ -42,9 +42,17 @@ def introspected_name(repository, attempt = 0):
     """Returns the name of an introspected_element(), given that of the bst_element()."""
     return "introspected{}_{}".format(attempt or "", repository.removeprefix("bst_"))
 
-def kept_name(repository, attempt):
+def configured_name(repository, attempt = 0):
+    """Returns the name of a configured_element(), given that of the bst_element()."""
+    return "configured{}_{}".format(attempt or "", repository.removeprefix("bst_"))
+
+def kept_name(repository, attempt, configures = False):
     """Returns the name of the kept_sources() that an attempt uses."""
-    return "kept{}_{}".format(attempt, repository.removeprefix("bst_"))
+    return "{}kept{}_{}".format("configure_" if configures else "", attempt, repository.removeprefix("bst_"))
+
+def is_configured_separately(element):
+    """Whether an element that dry_run.py converts has a configured_element()."""
+    return bool(element.get("configure"))
 
 def introspection_path(rctx, prefix, repository, count):
     """Returns the directory that the last attempt to introspect an element wrote."""
@@ -120,8 +128,9 @@ def _kept_sources_impl(rctx):
     def directory(name):
         return rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, name(rctx.attr.repository)))).dirname
 
-    prefix = rctx.name.removesuffix(kept_name(rctx.attr.repository, rctx.attr.attempt))
-    introspected = directory(lambda repository: introspected_name(repository, rctx.attr.attempt - 1))
+    prefix = rctx.name.removesuffix(kept_name(rctx.attr.repository, rctx.attr.attempt, rctx.attr.configures))
+    previous_name, output = (configured_name, "configuration") if rctx.attr.configures else (introspected_name, "introspection")
+    previous = directory(lambda repository: previous_name(repository, rctx.attr.attempt - 1)).get_child(output)
     python = rootfs_python(rctx.path(rctx.attr._enter))
     result = rctx.execute(
         python.command + [
@@ -129,8 +138,8 @@ def _kept_sources_impl(rctx):
             _COPY,
             str(directory(complete_name)) + "/narrowed/tree",
             str(rctx.path(".")) + "/kept",
-            str(introspected) + "/introspection/kept.json",
-            str(introspected) + "/introspection/needed_sources.json",
+            str(previous.get_child("kept.json")),
+            str(previous.get_child("needed_sources.json")),
         ],
         environment = python.environment,
     )
@@ -140,22 +149,99 @@ def _kept_sources_impl(rctx):
 
 kept_sources = repository_rule(
     implementation = _kept_sources_impl,
-    doc = """Code that an attempt to introspect an element found out to need, in the directory kept.
+    doc = """Code that an attempt to configure or introspect an element found out to need, in the directory kept.
 
 Commands depend on all files of each repository that a rule uses. So this gets evaluated for
 each edit of the element, but attempts that use it only if one of these files changes.""",
     attrs = {
         "attempt": attr.int(mandatory = True, doc = "The attempt that uses it."),
+        "configures": attr.bool(doc = "Whether that is a configured_element(), instead of an introspected_element()."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 
+def _repositories(dependencies):
+    """Returns the names of repositories that converted targets can refer to, by element."""
+    return {name: repository_name(name) for name in dependencies if not is_toolchain(name, ["/include/"])}
+
+def _artifact_paths(rctx, element, interfaces, built):
+    """Returns the paths of what the sandbox has, by element: an interface, unless that doesn't suffice."""
+    return {
+        name: (None if name in built else interfaces.get(name)) or artifact_path(rctx, Label(rctx.attr.dependencies[name]))
+        for name in {name: None for _, names in element["layout"] for name in names}
+    }
+
+def _configured_element_impl(rctx):
+    element = json.decode(rctx.attr.element)
+    rootfs = rctx.path(rctx.attr._enter)
+    python = rootfs_python(rootfs)
+    attempt = rctx.attr.attempt
+    prefix = rctx.name.removesuffix(configured_name(rctx.attr.repository, attempt))
+
+    def directory(name):
+        return rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, name))).dirname
+
+    built = {}
+    if attempt:
+        previous = directory(configured_name(rctx.attr.repository, attempt - 1))
+        built = {name: None for name in json.decode(rctx.read(previous.get_child("built.json")))}
+    interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
+    rctx.file("options.json", json.encode({
+        "element": element,
+        "kept": str(directory(kept_name(rctx.attr.repository, attempt, configures = True))) + "/kept" if attempt else "",
+        "repositories": _repositories(rctx.attr.dependencies),
+    }))
+    sources = directory(configure_sources_name(rctx.attr.repository))
+    for _ in range(len(interfaces) + 1):
+        _run_script(rctx, python, sources, rootfs, "configuration", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
+        needed = rctx.path("configuration/needed.json")
+        if needed.exists:
+            built |= {name: None for name in json.decode(rctx.read(needed))}
+        if not needed.exists or rctx.path("configuration/needed_sources.json").exists:
+            break
+        rctx.delete("configuration")
+    rctx.delete("options.json")
+    rctx.file("built.json", json.encode(sorted(built)))
+    rctx.file("BUILD.bazel", "")
+
+configured_element = repository_rule(
+    implementation = _configured_element_impl,
+    doc = """What the commands that configure an element write, in the directory configuration.
+
+The format is that of configure.py. This is apart from introspected_element(), as it
+takes most of the time, while it only uses few of the sources. If it turns out to need
+more of these, the next attempt gets them as kept_sources().""",
+    attrs = {
+        "attempt": attr.int(doc = "How many others precede this one."),
+        "converter": attr.label(mandatory = True, doc = "The program build-tracer."),
+        "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
+        "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py, with only the commands that configure it."),
+        "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
+        "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
+        "script": attr.label(mandatory = True, doc = "The script configure.py, in a repository with what it uses."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+    },
+)
+
+def _configured(directory, repository):
+    """Returns what the last configured_element() of an element wrote, or None if that failed.
+
+    The other result is the names of elements for which it needed the artifact."""
+    for attempt in range(_ATTEMPTS):
+        configured = directory(configured_name(repository, attempt))
+        output = configured.get_child("configuration")
+        if not output.get_child("needed_sources.json").exists:
+            break
+    return (
+        output if output.get_child("changes.json").exists else None,
+        configured.get_child("built.json"),
+    )
+
 def _introspected_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     rootfs = rctx.path(rctx.attr._enter)
     python = rootfs_python(rootfs)
-    here = str(rctx.path("."))
     attempt = rctx.attr.attempt
     name = profiled_name(rctx.attr.repository) if rctx.attr.profile else introspected_name(rctx.attr.repository, attempt)
     prefix = rctx.name.removesuffix(name)
@@ -166,11 +252,7 @@ def _introspected_element_impl(rctx):
     options = {
         "element": element,
         "package_path": "external/{}{}".format(prefix, rctx.attr.repository),
-        "repositories": {
-            name: repository_name(name)
-            for name in rctx.attr.dependencies
-            if not is_toolchain(name, ["/include/"])
-        },
+        "repositories": _repositories(rctx.attr.dependencies),
     }
     is_dry_run = rctx.attr.attempts > 1
     if is_dry_run:
@@ -188,20 +270,25 @@ def _introspected_element_impl(rctx):
     if attempt:
         previous = directory(introspected_name(rctx.attr.repository, attempt - 1))
         built = {name: None for name in json.decode(rctx.read(previous.get_child("built.json")))}
+    if is_dry_run:
+        options["configured"] = ""
+
+        # Profiles are about all commands.
+        if is_configured_separately(element) and not rctx.attr.profile:
+            configured, configured_built = _configured(directory, rctx.attr.repository)
+            if configured:
+                options["configured"] = str(configured)
+                built |= {name: None for name in json.decode(rctx.read(configured_built))}
 
     # Interfaces suffice for most elements. If one doesn't, this gets its
     # artifact, which builds it. Each attempt can find more of these.
-    names = {name: None for _, names in element["layout"] for name in names}
 
     # Some projects read their own code while they build. These get all of it.
     has_code = rctx.attr.profile
     for _ in range(len(interfaces) + 2):
         rctx.file("options.json", json.encode(options))
         sources = directory((complete_name if has_code else narrowed_name)(rctx.attr.repository))
-        _introspect(rctx, python, sources, rootfs, here, action_environment(element), {
-            name: (None if name in built else interfaces.get(name)) or artifact_path(rctx, Label(rctx.attr.dependencies[name]))
-            for name in names
-        })
+        _run_script(rctx, python, sources, rootfs, "introspection", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("introspection/needed.json")
         if needed.exists:
             built |= {name: None for name in json.decode(rctx.read(needed))}
@@ -234,7 +321,7 @@ def _may_need_code(rctx):
     failure = rctx.path("introspection/failure.json")
     return failure.exists and json.decode(rctx.read(failure))["code"] != "compiled-code-used"
 
-def _introspect(rctx, python, sources, rootfs, here, environment, artifacts):
+def _run_script(rctx, python, sources, rootfs, output, environment, artifacts):
     result = rctx.execute(
         python.command + [
             rctx.path(rctx.attr.script),
@@ -242,7 +329,7 @@ def _introspect(rctx, python, sources, rootfs, here, environment, artifacts):
             "options.json",
             str(sources) + "/narrowed",
             str(rootfs.dirname),
-            here + "/introspection",
+            str(rctx.path(output)),
         ] + [
             "{}={}".format(name, path)
             for name, path in artifacts.items()
@@ -265,7 +352,8 @@ element, unless the converter fails with these, and the interfaces of its
 dependencies, or artifacts of those for which these don't suffice.
 
 If the converter is dry_run.py, it can tell which code it needs in addition. The
-next attempt gets that as kept_sources(). See introspection_path().""",
+next attempt gets that as kept_sources(). See introspection_path(). It continues with
+what configured_element() wrote, if there is one that succeeded.""",
     attrs = {
         "attempt": attr.int(doc = "How many others precede this one."),
         "attempts": attr.int(default = 1, doc = "How many of these there are for the element."),

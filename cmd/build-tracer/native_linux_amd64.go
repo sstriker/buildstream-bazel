@@ -305,7 +305,7 @@ func runNative(out string, args []string, options nativeOptions) int {
 		}
 		if readMode == readsNotify {
 			sender.Close()
-			go handleNotifications(receiver, traceFile, reads, processes)
+			go recordNotifications(receiver, traceFile, reads, processes)
 		}
 	}
 
@@ -541,12 +541,14 @@ func readCwd(pid int) string {
 	return target
 }
 
+// atFdcwd stands for the current directory, in place of a file descriptor.
+const atFdcwd = -100
+
 // resolveOpenPath makes the pathname of an openat(2) call absolute,
 // using the directory that dirfd refers to: the working directory of the
 // tracee if it is AT_FDCWD. The pathname is returned as it is if that
 // directory can't be determined.
 func resolveOpenPath(pid int, dirfd int32, path string) string {
-	const atFdcwd = -100
 	if path == "" || filepath.IsAbs(path) {
 		return path
 	}

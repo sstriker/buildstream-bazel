@@ -398,7 +398,8 @@ class Introspection(interfaces.Build):
         if os.path.exists(directory + "/bundle") and not os.path.exists(self.output + "/failure.json"):
             self.install(directory)
 
-    def convert(self, directory):
+    def stage_for_commands(self):
+        """Stages all that commands need."""
         spec = self.spec
         self.stage_dependencies()
         self.stage_placeholders()
@@ -407,6 +408,10 @@ class Introspection(interfaces.Build):
             self.stage.directory(path)
         self.stage_sources(spec["build-root"])
         self.stage.directory(spec["directory"])
+
+    def convert(self, directory):
+        spec = self.spec
+        self.stage_for_commands()
         shutil.copy(self.converter, directory)
         tool, script = WRAPPERS[os.path.basename(self.converter)]
         interfaces.write_program(directory + "/bin/" + tool, script.format(
@@ -430,6 +435,18 @@ class Introspection(interfaces.Build):
         for linker in ("ld", "ld.bfd", "ld.gold", "ld.lld"):
             if os.path.exists(self.stage.locate("/usr/bin/" + linker)):
                 interfaces.write_program("%s/ld/%s" % (directory, linker), LINKER.format(DIRECTORY, linker))
+
+    def collect_messages(self, others=()):
+        """Has the messages of failures where report_needed() looks for them.
+
+        These are the logs of configure scripts, and others that this gets the path and
+        destination of."""
+        root = "%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"]))
+        logs = [(path + "/config.log", "configure-log") for path, _, names in os.walk(root) if "config.log" in names]
+        for source, destination in [*others, *logs]:
+            if os.path.exists(source):
+                with open(source, "rb") as f, open("%s/%s" % (self.directory, destination), "ab") as g:
+                    shutil.copyfileobj(f, g)
 
     def report_needed(self, directory):
         """Writes which elements need to be built, as placeholders don't suffice."""

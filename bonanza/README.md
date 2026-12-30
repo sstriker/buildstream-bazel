@@ -142,6 +142,15 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   run tells which files it lacks. `kept1_<element>` has these, for `introspected1_<element>`
   to try again, and so on. The third attempt gets all code if it needs more than that. An
   edit of any other file repeats neither.
+- Commands that configure run separately, as `configure` takes most of the time, while
+  its result hardly ever changes. `configured_<element>` runs `configure.py`, with the
+  sources of `configure_sources_<element>`. Of these only the ones that `configure`
+  commonly reads have their contents. All others are a line with a marker and their
+  path, which `build-tracer` notices if anything opens one. If so, it takes another
+  attempt, as above. Making a copy doesn't count: the dry run fills that in. So an edit
+  of a header, or of the converter, doesn't run `configure` again. If its commands build
+  something as well, or change files elsewhere, the dry run runs these after all.
+  [The design](../docs/design/configure-step.md) has more on this.
 - Interfaces of elements that at least 30% of the others have in their sandbox, such as
   shells and Make, don't get used: these need to be built anyway.
 

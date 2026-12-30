@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -104,21 +105,37 @@ func receiveListener(socket int) int {
 	}
 }
 
-// handleNotifications records reads until there are no processes left. A
+// recordNotifications records reads until there are no processes left. A
 // process only continues once its read got recorded, so none are missing when
 // all of them are gone.
-func handleNotifications(socket int, w io.Writer, reads *readRecorder, processes *processRecorder) {
+func recordNotifications(socket int, w io.Writer, reads *readRecorder, processes *processRecorder) {
 	listener := receiveListener(socket)
 	if listener < 0 {
 		return
 	}
+	handleNotifications(listener, func(n *notification) {
+		if n.nr == syscall.SYS_OPENAT && n.args[2]&syscall.O_ACCMODE == syscall.O_RDONLY {
+			handleOpen(listener, n, w, reads)
+		}
+		if processes != nil && ioctl(listener, seccompIoctlNotifIDValid, unsafe.Pointer(&n.id)) == 0 {
+			processes.call(int(n.pid), n.nr, n.args)
+		}
+	})
+}
+
+// handleNotifications has a function look at each system call before the process
+// continues. It returns once all processes are gone, including ones that outlive
+// the command.
+func handleNotifications(listener int, handle func(n *notification)) {
 	// Continue processes on the processor that handled the notification.
 	// Older kernels don't support this.
 	_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(listener), seccompIoctlNotifSetFlags, seccompUserNotifFdSyncWakeUp)
 	// The kernel wakes up all threads that wait for a notification, which is
 	// a waste of time if there are many.
+	var threads sync.WaitGroup
+	defer threads.Wait()
 	for range max(runtime.NumCPU()/4, 2) {
-		go func() {
+		threads.Go(func() {
 			for {
 				var n notification
 				switch errno := ioctl(listener, seccompIoctlNotifRecv, unsafe.Pointer(&n)); errno {
@@ -134,16 +151,11 @@ func handleNotifications(socket int, w io.Writer, reads *readRecorder, processes
 					fmt.Fprintf(os.Stderr, "build-tracer: receive notification: %v\n", errno)
 					os.Exit(1)
 				}
-				if n.nr == syscall.SYS_OPENAT && n.args[2]&syscall.O_ACCMODE == syscall.O_RDONLY {
-					handleOpen(listener, &n, w, reads)
-				}
-				if processes != nil && ioctl(listener, seccompIoctlNotifIDValid, unsafe.Pointer(&n.id)) == 0 {
-					processes.call(int(n.pid), n.nr, n.args)
-				}
+				handle(&n)
 				// This fails if the process got killed.
 				ioctl(listener, seccompIoctlNotifSend, unsafe.Pointer(&response{id: n.id, flags: seccompUserNotifFlagContinue}))
 			}
-		}()
+		})
 	}
 }
 
@@ -213,4 +225,36 @@ func tryOpen(pid int, path string, flags uint64) error {
 	}
 	const readable = 4
 	return syscall.Access("/proc/self/fd/"+strconv.Itoa(int(fd)), readable)
+}
+
+// openInRoot opens a regular file for reading, with a directory as the root for symlinks.
+func openInRoot(root, path string) (int, error) {
+	directory, err := syscall.Open(root, oPath|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer syscall.Close(directory)
+	name, err := syscall.BytePtrFromString(path)
+	if err != nil {
+		return -1, err
+	}
+	how := struct{ flags, mode, resolve uint64 }{
+		flags:   syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NONBLOCK,
+		resolve: resolveInRoot,
+	}
+	for {
+		fd, _, errno := syscall.Syscall6(sysOpenat2, uintptr(directory), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&how)), unsafe.Sizeof(how), 0, 0)
+		switch errno {
+		case 0:
+			var info syscall.Stat_t
+			if err := syscall.Fstat(int(fd), &info); err != nil || info.Mode&syscall.S_IFMT != syscall.S_IFREG {
+				syscall.Close(int(fd))
+				return -1, syscall.EINVAL
+			}
+			return int(fd), nil
+		case syscall.EINTR, syscall.EAGAIN:
+		default:
+			return -1, errno
+		}
+	}
 }

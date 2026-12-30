@@ -83,6 +83,8 @@ func main() {
 	outReads := flag.String("out-reads", "", "optional: path to write the absolute paths of all files outside of --source-root to that got opened for reading, as a JSON list. Tells what the command needs from the system. Requires the native backend.")
 	outGenerated := flag.String("out-generated", "", "optional: directory to copy sources below --source-root to that the command generates and reads, as they may no longer exist afterwards. Requires the native backend.")
 	outProcesses := flag.String("out-processes", "", "optional: path to write what each process ran, the files below --source-root that it read and changed, and how long it took, as one JSON object per line. As opposed to the trace, this differs each time. Requires --source-root and the native backend.")
+	marker := flag.String("marker", "", "with --out-marked: what the first line of files that lack their contents starts with. The rest of that line is a name.")
+	outMarked := flag.String("out-marked", "", "path to write the names in such files that get opened by other programs than those that copy or move files, as a JSON list. This is all that gets recorded, which takes hardly any time. Requires --marker and a kernel that supports notifications of system calls.")
 	var prefixSubs prefixSubFlag
 	flag.Var(&prefixSubs, "normalize-prefix", "FROM=TO substitution applied to every trace line. Repeatable. Used to neutralize action-time mktemp paths (INSTALL_ROOT / BUILD_ROOT / DEP_PREFIX) whose bytes vary across bazel invocations.")
 	flag.Usage = func() {
@@ -91,14 +93,13 @@ func main() {
 	}
 	flag.Parse()
 
-	if *out == "" {
+	args := flag.Args()
+	if (*out == "") == (*outMarked == "") || (*outMarked == "") != (*marker == "") || len(args) == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	args := flag.Args()
-	if len(args) == 0 {
-		flag.Usage()
-		os.Exit(2)
+	if *outMarked != "" {
+		os.Exit(runMarked(*outMarked, *marker, args))
 	}
 
 	if *outProcesses != "" && *sourceRoot == "" {

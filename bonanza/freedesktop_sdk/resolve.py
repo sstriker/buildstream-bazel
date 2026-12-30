@@ -232,6 +232,9 @@ def resolve_element(element):
             "layout": layout(element, private(element, "BuildElement", "layout")),
             "commands": [c for group in COMMAND_GROUPS for c in commands[group]],
         }
+        if commands["configure-commands"]:
+            # How many of them don't build anything yet.
+            result["configure"] = len(commands["configure-commands"])
         if private(element, "BuildElement", "digest_environment"):
             result["unsupported"] = "digest-environment"
     elif isinstance(element, ScriptElement):

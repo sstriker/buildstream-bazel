@@ -44,12 +44,18 @@ transition cleanly.
       Find out which elements still need a recording, and how often attempts repeat.
     - `partially_built_element()` doesn't use the interfaces of these elements yet.
       Do so once `needed.json` tells for which of these that suffices.
+      Judging by `elements.json`, half of the elements can only be converted after 25
+      builds of whole elements in a row, up to 48. With only actual artifacts that would
+      be 29 and 57. If these interfaces suffice, it becomes 15 and 32. The rest is the
+      bootstrap, and tools like Python and CMake with what these use.
     - Have `compiler-stand-in` support Fortran, for which it would have to create
       `.mod` files, and Clang, which compiles without running another program. Code
       in other languages gets compiled, as before.
-    - Make running `configure` a step of its own, that is cached and not traced. See
-      [`docs/design/configure-step.md`](docs/design/configure-step.md). It takes the
-      most time for all projects that were tried.
+    - An edit of a header that a dependency installs still runs `configure` again.
+      [`docs/design/configure-step.md`](docs/design/configure-step.md#dependencies)
+      has two ways to prevent that for headers that it doesn't read.
+    - `convert-element-trace` doesn't follow links with an absolute path in the sandbox.
+      It refuses the libraries of pcre2, as `pcre2_chartables.c` is one.
     - If the interface of a dependency has a header that declares a function, linking
       to it needn't build that.
     - Linking with Libtool starts over 80 processes, of which three link. `libtool.sh`

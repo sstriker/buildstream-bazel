@@ -10,12 +10,17 @@ def complete_name(repository):
     """Returns the name of the narrowed_sources() that do have all code."""
     return "complete_" + repository.removeprefix("bst_")
 
+def configure_sources_name(repository):
+    """Returns the name of the narrowed_sources() that configured_element() uses."""
+    return "configure_sources_" + repository.removeprefix("bst_")
+
 def _narrowed_sources_impl(rctx):
     rootfs = rctx.path(rctx.attr._enter)
     python = rootfs_python(rootfs)
     scripts = str(rctx.path(rctx.attr.script).dirname)
     rctx.file("options.json", json.encode({
         "element": json.decode(rctx.attr.element),
+        "for_configure": rctx.attr.for_configure,
         "keep_code": rctx.attr.keep_code,
         "list_code": rctx.attr.list_code,
     }))
@@ -47,6 +52,7 @@ An edit of code leaves this as it is, so doesn't repeat the conversion. See narr
     attrs = {
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "environment": attr.string_dict(doc = "The action_environment() of the element."),
+        "for_configure": attr.bool(doc = "Whether to only leave the contents of files that configuring tends to read."),
         "keep_code": attr.bool(doc = "Whether to leave all code in place, for projects that read it themselves."),
         "list_code": attr.bool(doc = "Whether to write which files lack their code to narrowed/narrowed.json."),
         "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),

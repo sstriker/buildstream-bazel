@@ -6,9 +6,9 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "attempts", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_for_builds", "kept_name", "kept_sources", "profiled_name", "source_converter")
+load(":introspected_element.bzl", "attempts", "configured_element", "configured_name", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "is_for_builds", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
-load(":narrowed_sources.bzl", "complete_name", "narrowed_name", "narrowed_sources")
+load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "needed_elements", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain")
@@ -193,13 +193,15 @@ def _elements_impl(module_ctx):
         converter = source_converter(name, element)
         conversion = {}
         if converter:
-            for sources_repository, keep_code in [(narrowed_name, False), (complete_name, True)]:
+            configures = converter == "make" and is_configured_separately(element)
+            for sources_repository in [narrowed_name, complete_name] + ([configure_sources_name] if configures else []):
                 narrowed_sources(
                     name = sources_repository(repository_name(name)),
                     element = json.encode({key: element[key] for key in ["build-root", "sources"]}),
                     environment = action_environment(element),
-                    keep_code = keep_code,
-                    list_code = converter == "make",
+                    for_configure = sources_repository == configure_sources_name,
+                    keep_code = sources_repository == complete_name,
+                    list_code = converter == "make" and sources_repository != configure_sources_name,
                     modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
                     script = base + "narrowing//:narrow.py",
                     **attributes
@@ -227,6 +229,27 @@ def _elements_impl(module_ctx):
                     **introspection
                 )
                 profiled[name] = repository_name(name)
+            for attempt in range(count if configures else 0):
+                configured_element(
+                    name = configured_name(repository_name(name), attempt),
+                    attempt = attempt,
+                    converter = base + "configure//:build-tracer",
+                    dependencies = dependencies,
+                    # An edit of other commands doesn't repeat it.
+                    element = json.encode({key: value for key, value in element.items() if key != "sources"} | {
+                        "commands": element["commands"][:element["configure"]],
+                    }),
+                    interfaces = introspection["interfaces"],
+                    repository = repository_name(name),
+                    script = base + "configure//:configure.py",
+                )
+                if attempt:
+                    kept_sources(
+                        name = kept_name(repository_name(name), attempt, configures = True),
+                        attempt = attempt,
+                        configures = True,
+                        repository = repository_name(name),
+                    )
             for attempt in range(count):
                 introspected_element(
                     name = introspected_name(repository_name(name), attempt),

@@ -17,6 +17,8 @@ the interface has a placeholder for it. The option "kept" is a directory with th
 use others in turn, so it can take a few attempts to know all of them. The output
 always has kept.json, with the names of files for which that was done.
 
+With the option "configured", this continues with what configure.py wrote there.
+
 Libtool, which is a shell script, takes longer than anything else that compiles. So
 libtool.sh does part of what it does.
 
@@ -43,6 +45,7 @@ import shutil
 import subprocess
 
 import build_element
+import configure
 import interfaces
 import introspect
 import partial_build
@@ -86,6 +89,7 @@ class DryRun(introspect.Introspection):
     def __init__(self, *arguments):
         super().__init__(*arguments)
         self.recording = self.directory + "/recording"
+        self.copied = set()
         with open(self.sources + "/narrowed.json", encoding="utf-8") as f:
             self.narrowed = set(json.load(f))
         self.kept = os.path.abspath(self.options["kept"]) if self.options["kept"] else None
@@ -115,7 +119,8 @@ class DryRun(introspect.Introspection):
             self.convert(directory)
         except SystemExit as e:
             error = e
-        self.collect_messages(directory)
+        self.collect_messages([
+            (directory + "/state/log", "configure-log"), (directory + "/state/failed_links", "failed_links")])
         # Either is why commands fail, but don't need to.
         needs_sources = self.report_needed_sources()
         if self.report_needed(directory) or needs_sources:
@@ -137,13 +142,11 @@ class DryRun(introspect.Introspection):
 
     def convert(self, directory):
         spec = self.spec
-        self.stage_dependencies()
-        self.stage_placeholders()
-        self.integrate()
-        for path in ("/proc", "/dev", "/tmp", spec["directory"], spec["install-root"]):
-            self.stage.directory(path)
-        self.stage_sources(spec["build-root"])
-        self.stage.directory(spec["directory"])
+        self.stage_for_commands()
+        if self.options["configured"]:
+            self.copied, written = configure.apply(self.options["configured"], self.root)
+            self.narrowed -= written
+            spec["commands"] = spec["commands"][spec["configure"]:]
         os.makedirs(directory + "/ld")
         os.makedirs(directory + "/state")
         # Placeholders of libraries refer to it.
@@ -200,17 +203,6 @@ class DryRun(introspect.Introspection):
             if "libtool" in names and os.path.isfile(path) and not os.path.islink(path):
                 replace_in_file(path, former, replacement)
 
-    def collect_messages(self, directory):
-        """Has the messages of failures where report_needed() looks for them."""
-        logs = [directory + "/state/log"]
-        for path, _, names in os.walk(self.root):
-            if "config.log" in names:
-                logs.append(path + "/config.log")
-        for source, destination in [(log, "configure-log") for log in logs] + [(directory + "/state/failed_links", "failed_links")]:
-            if os.path.exists(source):
-                with open(source, "rb") as f, open("%s/%s" % (directory, destination), "ab") as g:
-                    shutil.copyfileobj(f, g)
-
     def sibling(self, name):
         return os.path.join(os.path.dirname(self.converter), name)
 
@@ -223,7 +215,8 @@ class DryRun(introspect.Introspection):
 
     def report_needed_sources(self):
         """Writes the names of sources that something else than the stand-in uses."""
-        needed = set(lines(self.directory + "/state/needed_sources"))
+        # Nothing would notice that a copy lacks its contents.
+        needed = set(lines(self.directory + "/state/needed_sources")) | self.copied
         if os.path.exists(self.directory + "/needed_sources.json"):
             with open(self.directory + "/needed_sources.json", encoding="utf-8") as f:
                 needed.update(json.load(f))
