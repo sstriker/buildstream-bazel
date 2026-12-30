@@ -1,9 +1,10 @@
 """Makes the compiler of an element's sandbox usable without that sandbox.
 
-    toolchain.py <layout.json> <output> [<name>=<artifact>...]
+    toolchain.py <layout.json> <languages> <output> [<name>=<artifact>...]
 
 The layout is that of the element, reduced to the elements that belong to the
-compiler. The output contains:
+compiler. The languages are those that it can link programs of, separated by commas.
+There are none if it is for building the C library. The output contains:
 
     root/      the files of these elements
     bin/       scripts that run the compiler and other tools, with root/ as the
@@ -53,8 +54,9 @@ TESTS = (
 
 
 class Toolchain:
-    def __init__(self, layout, output, artifacts):
+    def __init__(self, layout, languages, output, artifacts):
         self.layout = layout
+        self.languages = languages
         self.output = os.path.abspath(output)
         self.root = self.output + "/root"
         self.artifacts = artifacts
@@ -173,18 +175,11 @@ class Toolchain:
     def test(self, gcc):
         """Fails if the compiler can't create programs."""
         directory = os.path.dirname(self.output)
-        names = [n for _, names in self.layout for n in names]
-        if any("gcc-stage1" in n for n in names) and not any(n.endswith("/glibc.bst") for n in names):
+        tests, options = [test for test in TESTS if test[1] in self.languages], []
+        if not tests:
             # Builds the C library, and is not used for anything else.
-            tests = (("gcc", "c", "int main(void) { return 0; }\n"),)
-            options = ["-c"]
-        else:
-            tests = TESTS
-            options = []
+            tests, options = [("gcc", "c", "int main(void) { return 0; }\n")], ["-c"]
         for name, language, source in tests:
-            # The compiler that builds the C library does not have one for C++.
-            if name == "g++" and any("gcc-stage1" in n for n in names):
-                continue
             result = subprocess.run(
                 [os.path.relpath("%s/bin/%s" % (self.output, name)), "-x", language, "-", "-o", "test.out", "-O2", *options],
                 input=source.encode(), stdout=sys.stderr)
@@ -194,11 +189,11 @@ class Toolchain:
 
 
 def main():
-    layout, output, *artifacts = sys.argv[1:]
+    layout, languages, output, *artifacts = sys.argv[1:]
     with open(layout, encoding="utf-8") as f:
         layout = json.load(f)
     os.umask(0o022)
-    Toolchain(layout, output, {
+    Toolchain(layout, languages.split(","), output, {
         name: build_element.Artifact(path) for name, _, path in (a.partition("=") for a in artifacts)
     }).create()
 

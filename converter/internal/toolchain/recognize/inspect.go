@@ -54,8 +54,16 @@ type Toolchain struct {
 	Providers []string `json:"providers,omitempty"`
 	// DriverProviders are the ones that the compiler itself is from.
 	DriverProviders []string `json:"driver_providers,omitempty"`
+	// ProgramProviders are those that the other programs are from.
+	ProgramProviders []string `json:"program_providers,omitempty"`
+	// ImplicitProviders have headers and libraries that any program uses, without
+	// options that refer to these. Others only have what the compiler needs to run.
+	ImplicitProviders []string `json:"implicit_providers,omitempty"`
 	// Unknown are the files that no element provides.
 	Unknown []string `json:"unknown,omitempty"`
+
+	// implicit are the paths of the files that ImplicitProviders is about.
+	implicit []string
 }
 
 // headers are the ones of the C and C++ standards, and some of POSIX.
@@ -65,6 +73,12 @@ var headers = map[string]string{
 		"pthread sys/socket sys/stat sys/types sys/wait unistd",
 	"c++": "algorithm atomic chrono filesystem fstream functional iostream map memory mutex regex " +
 		"string thread unordered_map vector",
+}
+
+// programs use the library of the language, as a compiler can have none for C++.
+var programs = map[string]string{
+	"c":   "int main(void) { return 0; }\n",
+	"c++": "#include <iostream>\nint main() { std::cout << 1; }\n",
 }
 
 const timeout = time.Minute
@@ -269,10 +283,19 @@ func (i *inspection) driver(c *candidate) error {
 	// Not the link that has the name that a build uses, as others may use another.
 	i.add(final(c.Path))
 	i.addPrograms(c.Compiler)
+	before := maps.Clone(i.files)
 	if err := i.addPrivate(); err != nil {
 		return err
 	}
-	return i.addUsed(c.Compiler, c.language)
+	if err := i.addUsed(c.Compiler, c.language); err != nil {
+		return err
+	}
+	for _, file := range slices.Sorted(maps.Keys(i.files)) {
+		if !before[file] {
+			i.toolchain.implicit = append(i.toolchain.implicit, file)
+		}
+	}
+	return nil
 }
 
 // value returns the rest of the line that starts with a text.
@@ -344,7 +367,7 @@ func (i *inspection) addUsed(driver Compiler, lang string) error {
 		}
 	}
 	main := i.directory + "/program." + filepath.Ext(source)[1:]
-	if err := os.WriteFile(main, []byte("int main(void) { return 0; }\n"), 0o666); err != nil {
+	if err := os.WriteFile(main, []byte(programs[lang]), 0o666); err != nil {
 		return err
 	}
 	if _, err := driver.run("-c", "-o", i.directory+"/object.o", main); err == nil {

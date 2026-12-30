@@ -198,10 +198,19 @@ func TestConvergeCycle(t *testing.T) {
 }
 
 func TestAttribute(t *testing.T) {
-	tc := &Toolchain{Drivers: map[string]string{"c": "/x/gcc"}, Files: []string{"/x/gcc", "/x/libc.so.6", "/x/other"}}
-	tc.Attribute(map[string]string{"/x/gcc": "gcc.bst", "/x/libc.so.6": "glibc.bst", "/x/gmp.h": "gmp.bst"})
-	if want := []string{"gcc.bst", "glibc.bst"}; !slices.Equal(tc.Providers, want) {
+	tc := &Toolchain{
+		Drivers: map[string]string{"c": "/x/gcc"}, Programs: map[string]string{"ld": "/x/ld"},
+		Files:    []string{"/x/gcc", "/x/ld", "/x/libc.so.6", "/x/libz.so.1", "/x/other"},
+		implicit: []string{"/x/libc.so.6", "/x/other"},
+	}
+	tc.Attribute(map[string]string{
+		"/x/gcc": "gcc.bst", "/x/ld": "binutils.bst", "/x/libc.so.6": "glibc.bst", "/x/libz.so.1": "zlib.bst", "/x/gmp.h": "gmp.bst",
+	})
+	if want := []string{"binutils.bst", "gcc.bst", "glibc.bst", "zlib.bst"}; !slices.Equal(tc.Providers, want) {
 		t.Errorf("Providers = %q", tc.Providers)
+	}
+	if !slices.Equal(tc.ProgramProviders, []string{"binutils.bst"}) || !slices.Equal(tc.ImplicitProviders, []string{"glibc.bst"}) {
+		t.Errorf("got %+v", tc)
 	}
 	if !slices.Equal(tc.DriverProviders, []string{"gcc.bst"}) || !slices.Equal(tc.Unknown, []string{"/x/other"}) {
 		t.Errorf("got %+v", tc)

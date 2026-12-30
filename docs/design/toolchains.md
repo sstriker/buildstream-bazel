@@ -1,8 +1,8 @@
 # Recognizing toolchains, and having these converge
 
 Status: `recognize-toolchain` does what "Recognize" has for GCC and Clang, and part of
-"Converge". `@toolchains_sdk` runs it for elements of freedesktop-sdk, but the rules don't use
-the results yet. This is about `bonanza/`, and tools that conversions of any project can use.
+"Converge". The rules in `bonanza/` get the compilers of freedesktop-sdk from it, by way of a
+file that `update_toolchains.py` writes. The rest is a design.
 [Conversions as actions](conversions-as-actions.md) builds on it.
 
 A project like freedesktop-sdk builds its own compilers, several times over. Elements that
@@ -16,13 +16,12 @@ Conversions have to know which elements these are, and which toolchains are the 
 - **`unify-toolchains`** merges such results for build types into one toolchain for each pair
   of a platform and a kit, which is a compiler. It gets the names of these pairs. It doesn't
   notice that two pairs have the same toolchain.
-- **`bonanza/freedesktop_sdk/stages.bzl`** has names of elements: five that provide compilers,
-  and eleven that these need. This only works for freedesktop-sdk.
 
-The latter is also arbitrary. Elements of freedesktop-sdk have 22 different sets of those
-elements in their sandboxes, for 7 compilers. For example, 183 of the 576 that use the
-final GCC have GMP, as they depend on it, while that GCC works without it. The rules take
-the set of the first element for each compiler.
+`bonanza/freedesktop_sdk/stages.bzl` used to have names of elements: five that provide
+compilers, and eleven that these need. This only worked for freedesktop-sdk, and was arbitrary.
+Its elements have 22 different sets of those in their sandboxes, for 7 compilers. For example,
+183 of the 576 that use the final GCC have GMP, as they depend on it, while that GCC works
+without it.
 
 ## Recognize
 
@@ -54,10 +53,10 @@ Which element provides the files tells them apart.
 
 **An element can have several.** Of 92 recorded elements that compile code, 4 use the
 compiler that they are for, and that of the seed for programs that only run during the build.
-Bazel has target and execution platforms for that. `stages.bzl` only has the first of these.
+Bazel has target and execution platforms for that. The rules only have the first of these.
 
 For those 92 elements, what ran and which elements that was from gives the same 5 compilers
-as `stages.bzl`, without exceptions. The two others are for i686, which has no recordings.
+as the names did, without exceptions. The two others are for i686, which has no recordings.
 
 ### Results for freedesktop-sdk
 
@@ -76,20 +75,37 @@ GCC for i686 or what leads to it, which hadn't been built.
 | Seed for i686 | 1 | |
 
 Each file has a known element, and each toolchain has the same files in all of its sandboxes.
-Compared to the eleven names in `stages.bzl`:
+Compared to the eleven names that `stages.bzl` had:
 
 - **Not needed:** GMP, MPFR, MPC and ISL, and `symlinks`. GCC runs in sandboxes that don't
   have GMP. These names are the reason for most of the 22 sets.
 - **Missing:** elfutils, of which the last two compilers use a library.
 - **A duplicate:** the seed for i686 has the same files as the other one, so both can use one
   toolchain. This is an example of the second way to converge.
-- **Two for one compiler:** `gcc-stage1` gets a C library in its sysroot after its first use.
-  That's what `STAGES_WITHOUT_LIBC` and `has_libc()` are for.
+- **Several for one compiler:** `gcc-stage1` gets a C library in its sysroot after its first
+  use. Neither can link C++, as there is no library for that yet. One sandbox with
+  `gcc-stage2` has another `libgcc_s`.
 - **Two at once:** all 5 sandboxes with a cross compiler have that of the seed as well, so a
   toolchain for programs that run during the build is there.
 
-Bazel has to know toolchains before anything runs. So a tool writes them to a file, as for
-`needed.json`, and the build fails if that is outdated.
+### What the rules use
+
+Bazel has to know toolchains before anything runs. So `update_toolchains.py` writes them to
+`toolchains.bzl`, as for `needed.json`. It inspects a few elements, then those that build what
+these compilers consist of, and so on. That finds all compilers that build each other. For each
+element, the rules take the last toolchain of which everything is in its sandbox. They fail
+if a compiler is there without all that it needs, as the file is outdated then.
+
+A part of a compiler can have three roles, which the file tells apart:
+
+- **Drivers**, which make it a compiler.
+- **What any program uses** without asking for it, such as the C library and its headers.
+  Converted targets get these from the toolchain, so don't depend on the element.
+- **Programs that the driver runs**, such as those of Binutils. If an element uses headers of
+  that element, it does depend on it.
+
+Others only have libraries that the compiler itself runs with, such as Zstandard. Elements that
+use these depend on them, like on any other.
 
 ## Converge
 

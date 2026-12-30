@@ -305,21 +305,41 @@ script of a crate.
 
 freedesktop-sdk builds its compiler in stages, starting from a binary seed. An
 element's stage is that of the compiler in its sandbox, and its targets use the
-same one, as built by `freedesktop_sdk`. `freedesktop_sdk/stages.bzl` lists them.
+same one, as built by `freedesktop_sdk`. `freedesktop_sdk/toolchains.bzl` lists them:
 
 | Stage | Compiler |
 | --- | --- |
-| `seed` | GCC 13.3.0 of the binary seed |
-| `stage1` | `bootstrap/build/gcc-stage1.bst`, which only supports C |
-| `stage2` | `bootstrap/build/gcc-stage2.bst` |
-| `bootstrap` | `bootstrap/gcc.bst` |
-| `sdk` | `components/gcc.bst` |
-| `i686_seed`, `i686_stage1` | Same as `seed` and `stage1`, of the junction that builds for i686 |
+| `bootstrap_base-sdk_binary-seed` | GCC 13.2.0 of the binary seed. That for i686 has the same files, so uses this one. |
+| `bootstrap_build_gcc-stage1_2` | The first cross compiler, before there is a C library |
+| `bootstrap_build_gcc-stage1` | The same with a C library, but without one for C++ |
+| `bootstrap_build_gcc-stage2_2`, `bootstrap_build_gcc-stage2` | The second cross compiler. The latter has the actual `libgcc_s` as well. |
+| `bootstrap_gcc` | `bootstrap/gcc.bst` |
+| `components_gcc` | `components/gcc.bst`, which nearly all elements use |
 
-Each stage has a toolchain in `rules/toolchains` and an execution platform in
+`update_toolchains.py` writes that file. It finds out by asking the compilers, instead
+of by names of elements, see
+[`docs/design/toolchains.md`](../docs/design/toolchains.md). To update it, run this in
+the directory `bonanza` after a change to what the compilers of the project consist of:
+
+```sh
+python3 update_toolchains.py
+```
+
+This inspects enough elements to have seen all dependencies, so builds nearly everything.
+With `--elements=components/ninja.bst`, it starts from that one and only follows what
+builds the compilers that it finds. That suffices to find the ones above, together
+with an element of the junction for i686.
+
+Each stage has a toolchain in `@sdk_toolchains` and an execution platform in
 `stages`. Targets have the constraint of their stage in `exec_compatible_with`, so
 that a single build can use all of them. `toolchain.py` makes a compiler usable
 outside of its sandbox. Only the compilers that a build needs get assembled.
+
+To see which flags targets have, without compiling anything:
+
+```sh
+bonanza_bazel query --output=build @converted_sdk//components/zlib-ng:all
+```
 
 ### Differences with what BuildStream builds
 

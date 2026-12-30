@@ -111,9 +111,12 @@ transition cleanly.
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
     has an experiment and the order of steps. It needs `ctx.actions.map_directory()`, which
     Bazel 9 has and Bonanza lacks.
-  - Use `recognize-toolchain` instead of the names of elements in `stages.bzl`, and one
-    toolchain where several are the same. Support projects that compile for another
-    architecture. See [`docs/design/toolchains.md`](docs/design/toolchains.md).
+  - Support projects that compile for another architecture, and use one toolchain where
+    several have the same sources. See
+    [`docs/design/toolchains.md`](docs/design/toolchains.md).
+  - Don't repeat all whole builds if a definition for integration commands changes. Each
+    of these builds has `integration-stand-in` as an input, to find out whether commands
+    read what integration creates. Only the list of those files should be one.
   - Compare more images with `@integrated_sdk`. `oci/layers/minimal` without its
     `os-release` equals the actual one, but `ldconfig` is the only index in there.
     `oci/layers/platform` has the others.
@@ -144,9 +147,10 @@ transition cleanly.
   should provide all of it:
   - The flags of compilers, which are in the environment of each element, but that
     `SDK_COPTS` in `stages.bzl` repeats.
-  - The elements that provide compilers, and what these need to run. `stages.bzl`
-    has their names. These could be in a file that each project has, with the
-    `PARALLEL_JOBS` and `COMMAND_CHANGES` that are in `resolve.py` itself.
+  - The names of the Rust compiler and what it needs, which `stages.bzl` still has.
+    `recognize-toolchain` finds out about GCC and Clang only.
+  - `PARALLEL_JOBS` and `COMMAND_CHANGES`, which are in `resolve.py` itself. These could
+    be in a file that each project has.
   - The URL of the project and the names of repositories, which are fixed. So are
     directories that have the name of the architecture.
 - **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991

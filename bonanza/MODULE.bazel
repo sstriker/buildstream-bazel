@@ -616,10 +616,14 @@ use_repo(
     "needed_6",
     "needed_7",
     "profiled_sdk",
+    "sdk_toolchains",
     "toolchains_sdk",
 )
 
-register_toolchains("@bonanza_rules//toolchains:all")
+register_toolchains(
+    "@bonanza_rules//toolchains:all",
+    "@sdk_toolchains//:all",
+)
 
 freedesktop_sdk = use_extension("@bonanza_freedesktop_sdk//:extensions.bzl", "freedesktop_sdk")
 use_repo(freedesktop_sdk, "freedesktop_sdk")

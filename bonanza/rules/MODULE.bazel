@@ -33,13 +33,7 @@ elements = use_extension("//:extensions.bzl", "elements")
 use_repo(
     elements,
     "sdk_rust_toolchain",
-    "sdk_toolchain_bootstrap",
-    "sdk_toolchain_i686_seed",
-    "sdk_toolchain_i686_stage1",
-    "sdk_toolchain_sdk",
-    "sdk_toolchain_seed",
-    "sdk_toolchain_stage1",
-    "sdk_toolchain_stage2",
+    "sdk_toolchains",
 )
 
 freedesktop_sdk = use_extension("@bonanza_freedesktop_sdk//:extensions.bzl", "freedesktop_sdk")

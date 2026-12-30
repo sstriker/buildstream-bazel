@@ -1,41 +1,20 @@
-"""The compilers that freedesktop-sdk uses while it builds itself.
+"""The compilers that a project uses while it builds itself.
 
-It starts from a binary seed, whose compiler builds one for a C library that
-does not exist yet, and so on. Every element thereby has a stage: that of the
-compiler which is in its sandbox. Converted elements use that same compiler.
+freedesktop-sdk starts from a binary seed, whose compiler builds one for a C library that
+does not exist yet, and so on. Every element thereby has a stage: that of the last compiler
+which is in its sandbox. Converted elements use that same compiler.
+
+toolchains.bzl has these compilers. update_toolchains.py found out about them by asking
+these, so this doesn't know names of elements, other than those for Rust.
 """
 
-# Names of elements that provide compilers, starting with the last one.
-_COMPILERS = [
-    ("components/gcc.bst", "sdk"),
-    ("bootstrap/gcc.bst", "bootstrap"),
-    ("bootstrap/build/gcc-stage2.bst", "stage2"),
-    ("bootstrap/build/gcc-stage1.bst", "stage1"),
-    ("bootstrap/base-sdk/binary-seed.bst", "seed"),
-]
+load(":toolchains.bzl", "COMPILER_ELEMENTS", "TOOLCHAINS")
 
-# Seeds and compilers of the junction that builds for i686.
-_JUNCTION = "cross-compilers/freedesktop-sdk-i686.bst:"
+# Some have the same files as another one, so there is no need for both.
+STAGES = [t["name"] for t in TOOLCHAINS if "same_as" not in t]
 
-STAGES = [stage for _, stage in _COMPILERS] + ["i686_stage1", "i686_seed"]
-
-# Stages whose compiler has no C library in any sandbox, as they only build that.
-STAGES_WITHOUT_LIBC = ["i686_stage1"]
-
-# What the compilers need to run, and to create programs.
-_PARTS = [
-    "binary-seed",
-    "gcc-libs",
-    "glibc",
-    "gmp",
-    "libisl",
-    "linux-headers",
-    "mpc",
-    "mpfr",
-    "symlinks",
-    "zlib-ng",
-    "zstd",
-]
+# Stages whose compiler has no C library yet, as they only build that.
+STAGES_WITHOUT_LIBC = [t["name"] for t in TOOLCHAINS if not t["links"]]
 
 # Like the CFLAGS of nearly all elements, except for what Bazel adds itself.
 SDK_COPTS = [
@@ -53,17 +32,37 @@ SDK_COPTS = [
     "-mno-omit-leaf-frame-pointer",
 ]
 
-def _base_name(element):
-    return element.rpartition("/")[2].removesuffix(".bst")
+def _names(element):
+    return {name: None for _, names in element["layout"] for name in names}
+
+def _toolchain_of(element):
+    """Returns the last toolchain of which all parts are in the sandbox of an element, or None."""
+    names = _names(element)
+    result = None
+    for toolchain in TOOLCHAINS:
+        if [name for name in toolchain["providers"] if name not in names]:
+            continue
+
+        # These are in the order in which they build each other. One that has more is
+        # the same compiler, with a C library.
+        if not result or (toolchain["depth"], len(toolchain["providers"])) > (result["depth"], len(result["providers"])):
+            result = toolchain
+    return result
 
 def stage_of(element):
     """Returns the stage of an element's compiler, or None if it has none."""
-    names = [name for _, names in element["layout"] for name in names]
-    for compiler, stage in _COMPILERS:
-        if compiler in names:
-            return stage
-        if _JUNCTION + compiler in names:
-            return "i686_" + stage
+    toolchain = _toolchain_of(element)
+    if toolchain:
+        return toolchain.get("same_as", toolchain["name"])
+
+    # Otherwise this would go unnoticed, as the compiler of the rootfs would get used.
+    names = _names(element)
+    for known in TOOLCHAINS:
+        if not [name for name in known["driver_providers"] if name not in names]:
+            fail("{} is in a sandbox without {}. Run update_toolchains.py.".format(
+                known["name"],
+                ", ".join([name for name in known["providers"] if name not in names]),
+            ))
     return None
 
 def is_toolchain(name, reads):
@@ -73,27 +72,35 @@ def is_toolchain(name, reads):
       name: The name of the element.
       reads: The files of the element that got used.
     """
-    base = _base_name(name)
-    if base.startswith("binutils"):
-        # Some programs use its libraries.
+    if _is_rust(name):
+        return True
+    if COMPILER_ELEMENTS.get(name, False):
+        # Some programs use the libraries of Binutils.
         return not [r for r in reads if "/include/" in r]
-    return base.startswith("gcc") or base in ["binary-seed", "glibc", "linux-headers", "rust"]
+    return name in COMPILER_ELEMENTS
 
-def compiler_layout(element):
-    """Returns the part of an element's sandbox that is its compiler."""
-    result = []
-    for location, names in element["layout"]:
-        parts = [
-            name
-            for name in names
-            if _base_name(name) in _PARTS or
-               (_base_name(name).startswith(("binutils", "gcc")) and _base_name(name) != "gcc-manifest")
-        ]
-        if parts:
-            result.append([location, parts])
+def compiler_layouts(elements):
+    """Returns the part of a sandbox that is a compiler, by stage.
+
+    Args:
+      elements: All elements that build something.
+    """
+    result = {}
+    for element in elements:
+        toolchain = _toolchain_of(element)
+        if toolchain and "same_as" not in toolchain and toolchain["name"] not in result:
+            result[toolchain["name"]] = [
+                [location, [name for name in names if name in toolchain["providers"]]]
+                for location, names in element["layout"]
+            ]
     return result
 
-# The element that provides the Rust compiler, and what that needs to run.
+def stage_languages(stage):
+    """Returns the languages that the compiler of a stage can link programs of."""
+    return [t["links"] for t in TOOLCHAINS if t["name"] == stage][0]
+
+# The element that provides the Rust compiler, and what that needs to run. Nothing
+# recognizes this one yet.
 _RUST = "components/rust.bst"
 
 _RUST_PARTS = [
@@ -113,11 +120,9 @@ def rust_layout(element):
     if not any([_RUST in names for _, names in element["layout"]]):
         return None
     return [
-        [location, [name for name in names if _base_name(name) in _RUST_PARTS]]
+        [location, [name for name in names if name.rpartition("/")[2].removesuffix(".bst") in _RUST_PARTS]]
         for location, names in element["layout"]
     ]
 
-def has_libc(stage, layout):
-    """Returns whether programs can be linked. This is not so for the element that builds the C library."""
-    libc = "binary-seed" if stage.endswith("seed") else "glibc"
-    return bool([name for _, names in layout for name in names if _base_name(name) == libc])
+def _is_rust(name):
+    return name == _RUST

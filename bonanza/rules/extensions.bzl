@@ -1,7 +1,7 @@
 """Module extensions that declare the projects to convert."""
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layout", "has_libc", "rust_layout", "stage_of")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layouts", "rust_layout", "stage_languages")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
@@ -13,7 +13,7 @@ load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "compared_element", "compared_name", "needed_elements", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
-load(":sdk_toolchain.bzl", "sdk_toolchain")
+load(":sdk_toolchain.bzl", "sdk_toolchain", "sdk_toolchains")
 
 _ARCHIVE_ATTRS = {
     "name": attr.string(mandatory = True),
@@ -173,7 +173,7 @@ NEEDED_PARTS = 8
 def _elements_impl(module_ctx):
     # Repos of extensions are not visible under their own names, so form
     # canonical labels.
-    own = str(Label("@sdk_toolchain_sdk//:BUILD.bazel")).removesuffix("sdk_toolchain_sdk//:BUILD.bazel")
+    own = str(Label("@sdk_toolchains//:BUILD.bazel")).removesuffix("sdk_toolchains//:BUILD.bazel")
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
@@ -365,19 +365,8 @@ def _elements_impl(module_ctx):
             element_name = name,
             **(attributes | conversion)
         )
-    stages = {}
-    without_libc = {}
-    for element in elements.values():
-        stage = stage_of(element)
-        if stage and element["type"] == "build":
-            layout = compiler_layout(element)
-            if has_libc(stage, layout):
-                stages.setdefault(stage, layout)
-            else:
-                # Suffices for libraries. The first compiler for i686 only
-                # builds the C library.
-                without_libc.setdefault(stage, layout)
-    for stage, layout in (without_libc | stages).items():
+    stages = compiler_layouts([e for e in elements.values() if e["type"] == "build"])
+    for stage, layout in stages.items():
         sdk_toolchain(
             name = "sdk_toolchain_" + stage,
             elements = {
@@ -385,10 +374,12 @@ def _elements_impl(module_ctx):
                 for _, names in layout
                 for name in names
             },
+            languages = stage_languages(stage),
             layout = json.encode(layout),
             script = base + "toolchain//:toolchain.py",
             stage = stage,
         )
+    sdk_toolchains(name = "sdk_toolchains", stages = stages.keys())
 
     # All elements that use Rust have the same compiler.
     layout = [rust_layout(e) for e in elements.values() if e["type"] == "build" and rust_layout(e)][0]
@@ -426,6 +417,7 @@ def _elements_impl(module_ctx):
     )
     _elements_hub(
         name = "toolchains_sdk",
+        others = ["report"],
         repositories = {name: inspected_name(repository_name(name)) for name, element in elements.items() if element["type"] == "build"},
         target = "toolchains.json",
     )
