@@ -8,6 +8,7 @@ load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":inspected_toolchains.bzl", "inspected_name", "inspected_toolchains")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
+load(":integration_plan.bzl", "integration_plan", "integration_plan_name", "runs_integration")
 load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "filtered_interface", "filtered_name", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
@@ -195,6 +196,18 @@ def _elements_impl(module_ctx):
         dependencies = {d: artifacts[d] for _, names in element["layout"] for d in names}
         artifact_label = "@freedesktop_sdk" + target_name(name)
         interfaces = [d for d in dependencies if d in used_interfaces]
+        plan = None
+        if element["type"] == "build" and runs_integration(element, elements):
+            integration_plan(
+                name = integration_plan_name(repository_name(name)),
+                dependencies = dependencies,
+                interfaces = interfaces,
+                layout = json.encode(element["layout"]),
+                repository = repository_name(name),
+                script = base + "integration_plan//:integration_plan.py",
+                tools = base + "integration_tools//:BUILD.bazel",
+            )
+            plan = "{}{}//:plan.json".format(own, integration_plan_name(repository_name(name)))
         if name in partially_built:
             offered = interfaces if element["type"] == "build" else []
             learned = needed.get(name, [])
@@ -211,6 +224,7 @@ def _elements_impl(module_ctx):
                 dependencies = dependencies,
                 element = json.encode(element),
                 element_name = name,
+                integration_plan = plan,
                 interfaces = offered,
                 needed = [d for d in learned if d not in unknown],
                 unknown = unknown,
@@ -266,7 +280,8 @@ def _elements_impl(module_ctx):
                 ),
                 dependencies = dependencies,
                 element = json.encode({key: value for key, value in element.items() if key != "sources"}),
-                integration = base + "integration_tools//:BUILD.bazel",
+                integration = base + "integration_replay//:BUILD.bazel" if plan else None,
+                integration_plan = plan,
                 interfaces = interfaces,
                 repository = repository_name(name),
                 script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
@@ -296,6 +311,7 @@ def _elements_impl(module_ctx):
                         "commands": element["commands"][:element["configure"]],
                     }),
                     integration = introspection["integration"],
+                    integration_plan = plan,
                     interfaces = introspection["interfaces"],
                     repository = repository_name(name),
                     script = base + "configure//:configure.py",

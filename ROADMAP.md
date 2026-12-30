@@ -114,9 +114,6 @@ transition cleanly.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).
-  - Don't repeat all whole builds if a definition for integration commands changes. Each
-    of these builds has `integration-stand-in` as an input, to find out whether commands
-    read what integration creates. Only the list of those files should be one.
   - Compare more images with `@integrated_sdk`. `oci/layers/minimal` without its
     `os-release` equals the actual one, but `ldconfig` is the only index in there.
     `oci/layers/platform` has the others.

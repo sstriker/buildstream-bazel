@@ -57,6 +57,19 @@ func TestStandIn(t *testing.T) {
 			t.Errorf("%s: got %q, want %q, %v", name, body, want, err)
 		}
 	}
+	if _, err := os.Stat(directory + "/errors"); !os.IsNotExist(err) {
+		t.Errorf("there are errors: %v", err)
+	}
+	if err := os.Remove(directory + "/marker"); err != nil {
+		t.Fatal(err)
+	}
+	failing := exec.Command(bin+"/xmlcatalog", "--noout", "--create", root+"/failing")
+	if out, err := failing.CombinedOutput(); err == nil {
+		t.Errorf("didn't fail without a marker: %s", out)
+	}
+	if body, err := os.ReadFile(directory + "/errors"); err != nil || !strings.Contains(string(body), "marker") {
+		t.Errorf("errors: %q, %v", body, err)
+	}
 	body, err := os.ReadFile(directory + "/integration")
 	if err != nil {
 		t.Fatal(err)

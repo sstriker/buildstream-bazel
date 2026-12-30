@@ -16,29 +16,28 @@
 //	marker        what the first line of placeholders starts with
 //	integration   for each time that this took the place of a program, a line of
 //	              JSON with its arguments, and what it reads and writes
+//	errors        if it failed, a line of JSON for each time with the reason, as
+//	              commands can ignore that
 //	inputs        if there, copies of files that it would read, which have no
 //	              other name. See inputs.go.
 //
-// The marker is followed by "integration:" and the name of the program, so that
-// build-tracer can tell which of them has to run after all. The second line has
-// the path, in case another command moves the file.
+// See internal/placeholder for what is in the files. The program
+// integration-replay can do the same again, given what it wrote.
 package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
+	"github.com/sstriker/buildstream-bazel/internal/placeholder"
 	"github.com/sstriker/buildstream-bazel/internal/recognize"
 )
-
-const actualSuffix = ".actual"
 
 // invocation is what this program stores about one that it took the place of.
 type invocation struct {
@@ -62,17 +61,20 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	executable, err := os.Executable()
+	if err == nil {
+		directory := filepath.Dir(executable)
+		if err = run(directory); err != nil {
+			err = errors.Join(err, placeholder.Log(filepath.Join(directory, "errors"), err.Error()))
+		}
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "integration-stand-in: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
+func run(directory string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -92,18 +94,9 @@ func run() error {
 		return err
 	}
 	if creates == nil {
-		path, err := exec.LookPath(os.Args[0])
-		if err != nil {
-			return err
-		}
-		return syscall.Exec(path+actualSuffix, os.Args, os.Environ())
+		return placeholder.Exec()
 	}
 	creates = creates.Absolute(cwd)
-	directory := filepath.Dir(executable)
-	marker, err := os.ReadFile(filepath.Join(directory, "marker"))
-	if err != nil {
-		return err
-	}
 	// Its output can replace some of these.
 	log := filepath.Join(directory, "integration")
 	earlier, err := placeholders(log)
@@ -114,31 +107,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	written := []identity{}
-	for _, path := range creates.Directories {
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			return err
-		}
+	if err := placeholder.Create(directory, tool, creates.Files, creates.Directories); err != nil {
+		return err
 	}
+	written := []identity{}
 	for _, path := range creates.Files {
-		if err := writePlaceholder(path, fmt.Sprintf("%sintegration:%s\n%s\n", strings.TrimSuffix(string(marker), "\n"), tool, path)); err != nil {
-			return err
-		}
 		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
 		written = append(written, identify(info))
 	}
-	line, err := json.Marshal(invocation{
+	return placeholder.Log(log, invocation{
 		Tool: tool, Arguments: os.Args, Directory: cwd,
 		Files: creates.Files, Directories: creates.Directories, Reads: creates.Reads,
 		Loads: creates.Loads, Environment: os.Environ(), Inputs: found, Written: written,
 	})
-	if err != nil {
-		return err
-	}
-	return appendLine(log, line)
 }
 
 // placeholders returns the paths of what earlier invocations wrote.
@@ -158,27 +142,4 @@ func placeholders(log string) (map[identity]string, error) {
 		}
 	}
 	return result, nil
-}
-
-func writePlaceholder(path, body string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	// The file could be a link to that of an artifact.
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return os.WriteFile(path, []byte(body), 0o644)
-}
-
-func appendLine(path string, line []byte) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(line, '\n'))
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
 }

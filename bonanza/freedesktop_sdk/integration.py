@@ -93,7 +93,7 @@ class DryIntegration(partial_build.PartialBuild):
 
     def __init__(self, options, rootfs, output, artifacts):
         super().__init__(options["element"], None, None, rootfs, output, artifacts)
-        self.use_integration(options["integration"]["tools"], options["integration"]["actual"])
+        self.use_integration(options["integration"])
         if not self.integration_tools:
             raise Unsupported("There are no user namespaces")
         if any(location != "/" for location, _ in self.spec["layout"]):

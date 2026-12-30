@@ -116,7 +116,7 @@ def main():
     with build_element.limited_output():
         build = Build(spec, *paths, artifacts, recording)
         if options["integration"]:
-            build.use_integration(options["integration"][0], options["integration"][1:])
+            build.use_integration(options["integration"])
         if not partial_build.execute(build):
             return
     build_element.write(needed, json.dumps(sorted(build.found)))

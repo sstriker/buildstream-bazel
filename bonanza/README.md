@@ -166,6 +166,12 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   placeholders. If something reads one, it takes another attempt with the actual
   program. The recognizers in `internal/recognize/integration` state what each would
   write. This applies to whole builds as well.
+
+  The repository `integration_<element>` runs `integration-stand-in`, and has a plan: a list
+  of the files that each program would write. Conversions and whole builds only get that
+  list, and `integration-replay` writes the same placeholders. So an edit of a recognizer
+  makes new plans, but only repeats the elements whose plan changes. An element whose
+  sandbox has no integration commands has no plan.
 - Interfaces of elements that at least 30% of the others have in their sandbox, such as
   shells and Make, don't get used: these need to be built anyway.
 

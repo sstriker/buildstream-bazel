@@ -356,7 +356,7 @@ class Introspection(interfaces.Build):
         self.options = options
         self.dependencies = None
         if options.get("integration"):
-            self.use_integration(options["integration"]["tools"], options["integration"]["actual"])
+            self.use_integration(options["integration"])
 
     def run(self, command, environment, directory, wrapper=()):
         try:

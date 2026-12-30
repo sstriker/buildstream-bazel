@@ -288,8 +288,11 @@ def _artifact_paths(rctx, element, interfaces, built):
 
 def _integration(rctx, built):
     """Returns the option of the same name of introspect.py, given what doesn't suffice."""
+    if not rctx.attr.integration:
+        return None
     return {
         "actual": [name for name in built if name.startswith("integration:")],
+        "plan": str(rctx.path(rctx.attr.integration_plan)),
         "tools": str(rctx.path(rctx.attr.integration).dirname),
     }
 
@@ -344,7 +347,8 @@ of other elements, by way of configure_headers().""",
         "converter": attr.label(mandatory = True, doc = "The program build-tracer."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py, with only the commands that configure it."),
-        "integration": attr.label(mandatory = True, doc = "BUILD file of the repository with integration-stand-in."),
+        "integration": attr.label(doc = "BUILD file of the repository with integration-replay, if there are integration commands."),
+        "integration_plan": attr.label(doc = "The plan of the integration_plan() for the element, for that."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
         "script": attr.label(mandatory = True, doc = "The script configure.py, in a repository with what it uses."),
@@ -493,7 +497,8 @@ what configured_element() wrote, if there is one that succeeded.""",
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
-        "integration": attr.label(mandatory = True, doc = "BUILD file of the repository with integration-stand-in."),
+        "integration": attr.label(doc = "BUILD file of the repository with integration-replay, if there are integration commands."),
+        "integration_plan": attr.label(doc = "The plan of the integration_plan() for the element, for that."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "profile": attr.bool(doc = "Whether to only write what commands spend their time on. This is with all code, so all tools run."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),

@@ -37,7 +37,7 @@ def _partially_built_element_impl(rctx):
         # Those that are in actual are there as built, others as an interface.
         result = rctx.execute(
             python.command + [script] + options + (
-                ["--integration=" + ",".join([directory("integration_tools")] + integration)] if integration != None else []
+                ["--integration=" + ",".join([directory("integration_replay"), str(rctx.path(rctx.attr.integration_plan))] + integration)] if integration != None else []
             ) + arguments + [
                 "element.json",
                 sources,
@@ -70,7 +70,7 @@ def _partially_built_element_impl(rctx):
     def is_integration(name):
         return name.startswith("integration:")
 
-    integrates = element["type"] == "build"
+    integrates = rctx.attr.integration_plan != None
     learned = {}
     unknown = {dependency: interfaces[dependency] for dependency in rctx.attr.unknown if dependency in interfaces}
     failed = False
@@ -144,6 +144,7 @@ to add. See needed_elements().""",
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+        "integration_plan": attr.label(doc = "The plan of the integration_plan(), if there is one for the element."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "needed": attr.string_list(doc = "Those of interfaces that are known not to suffice."),
         "unknown": attr.string_list(doc = "Those of interfaces of which it isn't known whether these suffice."),

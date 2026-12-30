@@ -8,8 +8,8 @@ tell whether any is a placeholder. If so, the output is just needed.json, with t
 names of the elements to pass artifacts of. That takes effect after the command
 that did so, as it may be about to use others as well.
 
-The option for integration is a directory with integration-stand-in, followed by the
-names of programs to run nevertheless, separated by commas. See interfaces.py.
+The option for integration is the directory with integration-replay, the plan, and what
+has to run nevertheless, separated by commas. See interfaces.py.
 
 Otherwise the result is what it would have been with artifacts: commands have not
 opened any placeholder, so can only have noticed that these files exist, or are
@@ -149,6 +149,9 @@ def parse_options(arguments):
         result[name] = value.split(",")
     if result["record"]:
         result["record"] = [os.path.abspath(p) for p in result["record"]]
+    if result["integration"]:
+        tools, plan, *actual = result["integration"]
+        result["integration"] = {"actual": actual, "plan": plan, "tools": tools}
     return result
 
 
@@ -166,7 +169,7 @@ def main():
     with build_element.limited_output():
         build = PartialBuild(spec, *paths, interfaces.load_all(arguments[5:]), recording)
         if options["integration"]:
-            build.use_integration(options["integration"][0], options["integration"][1:])
+            build.use_integration(options["integration"])
         execute(build)
 
 

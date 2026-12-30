@@ -254,6 +254,9 @@ Leaving out the elements that these commands appear to need shortens `needed.jso
 from 106 to 103, as most are needed for another reason as well. The gain is in which
 elements these builds, and `configure`, wait for and repeat with.
 
+What takes the place of these programs isn't an input of builds and conversions, only the
+list of files that it writes. Otherwise the edit of one recognizer would repeat everything.
+
 ### 6. Images as actions
 
 `flatpak_image`, `collect_integration` and `script` elements now run as repository rules.

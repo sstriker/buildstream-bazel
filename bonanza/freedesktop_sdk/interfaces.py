@@ -4,10 +4,17 @@ See introspect.py for what an interface is. It takes the place of an artifact, a
 long as nothing needs what is in the files that are placeholders.
 
 The same goes for what integration commands of these elements write. Most of these
-create an index of what is in the sandbox, that hardly any build reads. Where
-integration-stand-in is available, it takes the place of the programs that do so. If
-something reads what it wrote, needed.json has "integration:" and the name of the
-program, for the actual one to run the next time, and the elements that this needs.
+create an index of what is in the sandbox, that hardly any build reads. With the option
+"integration", placeholders take the place of these files as well. If something reads
+one, needed.json has "integration:" and the name of the program that creates it, for
+that to run the next time, and the elements that this needs.
+
+The option has these fields:
+
+    tools   a directory with build-tracer, and either integration-stand-in, which finds
+            out which files programs would create, or integration-replay
+    plan    for the latter, the output of integration_plan.py, which has these files
+    actual  "integration:" and the name of each program that has to run nevertheless
 """
 
 import collections
@@ -105,40 +112,53 @@ class Build(build_element.Build):
 
     TOOL_DIRECTORIES = ("/usr/bin", "/usr/sbin")
 
-    # Programs that integration-stand-in isn't to take the place of. Without the cache of
-    # the dynamic loader, programs may not find libraries that aren't placeholders.
+    # Programs that have to run in any case. Without the cache of the dynamic loader,
+    # programs may not find libraries that aren't placeholders.
     ALWAYS_ACTUAL = frozenset({"ldconfig"})
 
     def __init__(self, *arguments):
         super().__init__(*arguments)
         self.directory = self.tmp + self.DIRECTORY.removeprefix("/tmp")
         os.mkdir(self.directory)
-        # Where build-tracer and integration-stand-in are, if that is to be used.
+        # Where the tools for integration commands are, if these are to be used.
         self.integration_tools = None
-        # Programs that it isn't to take the place of.
+        # What these created before, unless they are to find out.
+        self.integration_plan = None
+        # Programs that they aren't to take the place of.
         self.integration_actual = set()
-        # What it created, with what to report if something reads that.
+        # What they created, with what to report if something reads that.
         self.integrated = {}
         self.marked_runs = 0
 
-    def use_integration(self, directory, actual):
-        """Has integration commands write placeholders, except for these programs."""
+    def use_integration(self, options):
+        """Has integration commands write placeholders. See above for the options."""
         # Otherwise there is no telling what reads these.
         if namespaces.available():
-            self.integration_tools = os.path.abspath(directory)
-            self.integration_actual = self.ALWAYS_ACTUAL | {name.removeprefix(INTEGRATION) for name in actual}
+            self.integration_tools = os.path.abspath(options["tools"])
+            self.integration_actual = self.ALWAYS_ACTUAL | {name.removeprefix(INTEGRATION) for name in options["actual"]}
+            self.integration_plan = options.get("plan") and os.path.abspath(options["plan"])
+
+    def integration_stand_in(self):
+        """Returns the name of the tool to use, and those of the programs that it can take the place of."""
+        if not self.integration_plan:
+            tools = subprocess.run(
+                [self.integration_tools + "/integration-stand-in", "--tools"], stdout=subprocess.PIPE, check=True)
+            return "integration-stand-in", tools.stdout.decode().split()
+        shutil.copy(self.integration_plan, self.directory + "/plan.json")
+        with open(self.integration_plan, encoding="utf-8") as f:
+            return "integration-replay", sorted({step["tool"] for step in json.load(f)})
 
     def integrate(self):
         if not self.integration_tools:
             super().integrate()
             return
-        for name in ("build-tracer", "integration-stand-in"):
+        tool, programs = self.integration_stand_in()
+        for name in ("build-tracer", tool):
             if not os.path.exists("%s/%s" % (self.directory, name)):
                 shutil.copy("%s/%s" % (self.integration_tools, name), self.directory)
         build_element.write(self.directory + "/marker", narrow.MARKER)
-        stand_in, replaced = self.DIRECTORY + "/integration-stand-in", []
-        for name in subprocess.run(
-                [self.directory + "/integration-stand-in", "--tools"], stdout=subprocess.PIPE, check=True).stdout.decode().split():
+        stand_in, replaced = "%s/%s" % (self.DIRECTORY, tool), []
+        for name in programs:
             for directory in self.TOOL_DIRECTORIES:
                 path = self.stage.locate("%s/%s" % (directory, name))
                 # One directory can be a symlink to the other.

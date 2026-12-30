@@ -33,8 +33,11 @@ def _freedesktop_sdk_impl(mctx):
     # What has filter elements not need the element that they filter to be built.
     selected_files(name = "interface_filter", files = ["//:build_element.py", "//:filter_interface.py", "//:namespaces.py"])
 
-    # What tells which elements use the output of integration commands. See interfaces.py.
+    # What tells which files integration commands create. What builds and converts elements
+    # only uses the output of that, with integration_replay. See integration_plan.py.
     selected_files(name = "integration_tools", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/integration-stand-in"])
+    selected_files(name = "integration_plan", files = ["//:build_element.py", "//:integration_plan.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py"])
+    selected_files(name = "integration_replay", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/integration-replay"])
 
     # What converts integration commands of images, and what runs these as actions.
     selected_files(name = "integration", files = ["//:build_element.py", "//:images.py", "//:integration.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py"])

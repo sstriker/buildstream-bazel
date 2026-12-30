@@ -10,6 +10,7 @@ _CMAKE_SHA256 = "927b2368a946c37269c3a66225ab00544e756459cdd0b5d0da438694fb9ff80
 _TOOLS = {
     "build-tracer": "./cmd/build-tracer",
     "compiler-stand-in": "./cmd/compiler-stand-in",
+    "integration-replay": "./cmd/integration-replay",
     "integration-stand-in": "./cmd/integration-stand-in",
     "convert-element-cargo": "./converter/cmd/convert-element-cargo",
     "convert-element-cmake": "./converter/cmd/convert-element-cmake",
