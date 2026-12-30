@@ -178,9 +178,9 @@ placeholder that remains.
 This has been tried with the 21 commands of `sdk-image`, on a tree in which files only
 have names. Moves of documentation and locales, symlinks for Vulkan, and the addition to
 `/etc/gitconfig` took place, and the loop for `install-info` picked the right files. What
-remained were 9 programs that write something, 3 of which add to an existing file. (Two
-commands failed because of how this was tried: one needs Bash, the other has the absolute
-path of its program.)
+remained were calls of 11 programs, of which `xmlcatalog` and `install-info` add to an
+existing file. (Two commands failed because of how this was tried: one needs Bash, the
+other has the absolute path of its program.)
 
 What differs from an element that gets compiled:
 
