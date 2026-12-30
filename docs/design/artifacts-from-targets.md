@@ -166,21 +166,34 @@ are only 28 different ones in freedesktop-sdk:
 | No output | `hotdoc --version`, and one that has Python read metadata | 2 |
 | Compare all licenses | `fdsdk-lic-dedup` | 1 |
 
-So treat these like commands that generate code: recognize what they do, and have an
-action for each, with inputs and outputs:
+This is the same problem as converting an element that uses Make or scripts, so gets the
+same solution: a dry run. The sources are the merged interfaces of what the `compose`
+element consists of, and the integration commands take the place of the build. The shell
+runs these, so conditions, loops, moves and symlinks need no special treatment. The
+programs in the table are what stand-ins take the place of. `internal/recognize` has these
+for Bison and the like: a function that tells which files a program would write. The
+outcome is the changes to the tree, as `record.py` lists them, and a rule for each
+placeholder that remains.
 
-- **Indexes.** The inputs are a fileset, such as `usr/share/glib-2.0/schemas/*.xml` of all
-  elements, and the program with what it uses. The output is a file, or a directory. It
-  doesn't matter to it whether anything else changes. That was the case for the four
-  outputs of three of them that this was tried with: `gschemas.compiled`, `mime.cache`, `magic` and
-  `icon-theme.cache` are identical if these commands only have their inputs.
-- **The catalog.** One action has all of its commands, in order.
-- **Moves and symlinks** don't look at contents, so are changes to the map of paths.
-- **Anything else**, such as commands of other projects, runs in an action with the merged
-  tree. That is always correct, and what happens now.
+This has been tried with the 21 commands of `sdk-image`, on a tree in which files only
+have names. Moves of documentation and locales, symlinks for Vulkan, and the addition to
+`/etc/gitconfig` took place, and the loop for `install-info` picked the right files. What
+remained were 9 programs that write something, 3 of which add to an existing file. (Two
+commands failed because of how this was tried: one needs Bash, the other has the absolute
+path of its program.)
 
-The inputs must be patterns, not the files that a trace has, as another element may add
-one. `build-tracer` can check that a command doesn't read anything else.
+What differs from an element that gets compiled:
+
+- **Inputs are directories.** A compiler has its input as an argument, while
+  `glib-compile-schemas` lists a directory. If another element adds a schema, the rule must
+  have it. So recognizers tell the pattern of what a program reads, such as
+  `usr/share/glib-2.0/schemas/*.xml`, and `build-tracer` can check that this is all. With
+  only these inputs, `gschemas.compiled`, `mime.cache`, `magic` and `icon-theme.cache`
+  are identical to what the programs write otherwise.
+- **Some add to a file**, like `xmlcatalog` and `install-info`. All commands that do so to
+  the same file become a single rule, in their original order.
+- **There is no recording to fall back to**, but there is something simpler: an action with
+  the merged tree that runs all commands. That is always correct, and what happens now.
 
 `ldconfig` reads each library, but only what a stub has as well. So with stubs, it only
 runs again if a library gets added or has another soname. `gio-querymodules` and
@@ -255,7 +268,7 @@ end-to-end test.
 4. `:artifact`, with the comparison. Try this for the 12 projects of the dry runs.
 5. Stubs, and have dependents link to these.
 6. Shared libraries of Meson, and use those of CMake.
-7. Integration commands as actions, starting with the generic one.
+7. Integration commands: the action with all of these, and then dry runs.
 8. Images as actions.
 
 All but the last can be developed on a single machine. Whether `cc_shared_library()` and
