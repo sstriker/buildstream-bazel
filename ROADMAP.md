@@ -100,8 +100,10 @@ transition cleanly.
   - Only provide the header directories that pkg-config lists to code outside of
     freedesktop-sdk. Elements have flags for the ones that they need, and
     NetworkManager finds the wrong `nss.h` in these.
-  - Assemble the artifacts of elements from what the converted targets build,
-    and let dependents use these.
+  - Assemble the artifacts of elements from what the converted targets build, for images
+    to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md),
+    a proposal. Its first step is an interface for `filter`, `stack` and `compose`
+    elements, which could halve the number of whole builds.
 - **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes
   `convert-dockerfile`. Of 29 Dockerfiles from six projects, 14 got converted, but only
   the image of cpp-httplib builds. (Of the others, 8 are for registries or hosts that
