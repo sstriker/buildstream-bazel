@@ -21,7 +21,7 @@ Elements still get built as a whole for three reasons:
 | Reason | What needs it | Phase |
 | --- | --- | --- |
 | A. Images consist of artifacts, and these only come from whole builds | `compose`, `flatpak_image`, `script` and so on, so all that end up in an image | Could be actions |
-| B. Elements such as `filter` have no interface, so what these consist of gets built | Conversions, and whole builds, that have one in their sandbox | Conversion |
+| B. `filter` elements have no interface, so what these pick files from gets built | Conversions, and whole builds, that have one in their sandbox | Conversion |
 | C. A command runs a program, or links to a library | `configure` scripts that check for functions, code generators, elements without a converter | Conversion |
 
 Conversions are repository rules, and these can't depend on what targets build. That is
@@ -35,22 +35,23 @@ build something, these are built as a whole for the sake of conversions:
 | --- | --- |
 | Before whole builds used interfaces of Autotools and Make elements | 346 |
 | Now, if all of these interfaces suffice | 218 |
-| If `filter`, `stack` and `compose` elements have an interface as well | 106 |
+| If `filter` elements have an interface as well | 159 |
+| If `components/os-release` isn't converted either, see step 5 | 106 |
 
-Of these 106, 39 are build tools that at least 30% of all elements have in their sandbox,
-and 15 have no converter. On top of that come the elements that images consist of: 411,
+Of the last 106, 39 are build tools that at least 30% of all elements have in their
+sandbox, and 15 have no converter. On top of that come the elements that images consist of: 411,
 of which 400 have a converter.
 
 For a single edit, this is how many whole builds it can repeat at most, for conversions
 only. If the result of one is the same as before, those that depend on it don't repeat:
 
-| Edit in | BuildStream | Now | With B solved |
-| --- | --- | --- | --- |
-| `components/xz` | 110 | 13 | 3 |
-| `components/libdrm` | 33 | 3 | 0 |
-| `components/glib` | 129 | 41 | 1 |
-| `components/zlib` | 520 | 117 | 30 |
-| `components/openssl` | 536 | 121 | 33 |
+| Edit in | BuildStream | Now | With interfaces of `filter` elements | Without `os-release` |
+| --- | --- | --- | --- | --- |
+| `components/xz` | 110 | 13 | 3 | 3 |
+| `components/libdrm` | 33 | 3 | 0 | 0 |
+| `components/glib` | 129 | 41 | 19 | 1 |
+| `components/zlib` | 520 | 117 | 67 | 30 |
+| `components/openssl` | 536 | 121 | 71 | 33 |
 
 These are estimates, which assume that interfaces suffice unless `needed.json` says
 otherwise. That file doesn't tell about `filter` elements yet.
@@ -77,15 +78,28 @@ only checks for a function in one library.
 
 ## Design
 
-### 1. Interfaces for elements that consist of others
+### 1. Filter interfaces like artifacts
 
-A `filter` element picks files of another by its split rules, `compose` merges elements,
-and `stack` has nothing but dependencies. None of these need the contents of what is
-compiled. So apply the same code to interfaces: the result has the placeholders of what
-got picked. An element for which that isn't possible, such as a `compose` that runs
-integration commands, has no interface, as is the case today.
+A `filter` element picks files of another by their path. That is an operation on a Merkle
+tree: it takes a tree and yields a smaller one, without looking at what is in any file.
+It still makes the other element get built, as the tree of an artifact has the digests of
+the libraries in it. An interface is a tree too, in which these are placeholders. So the
+same operation, applied to that instead, yields the interface of the `filter` element.
 
-This only takes a repository rule, and solves B.
+Of the elements in the sandbox of one that gets built, 40 are of this kind. For others
+there is nothing to do:
+
+- `stack` elements have no files. `resolve.py` already replaces them with what they
+  depend on.
+- Most `compose` elements aren't such an operation: 10 of 12 run integration commands of
+  what they consist of, like `ldconfig`, and these do read files. The only ones in the
+  sandbox of others are two binary seeds, which don't get converted, and
+  `components/flatpak-minimal-image`. That one does just merge the trees of 125 elements,
+  but the only one that uses it, `components/os-release`, runs programs that are in there.
+
+This solves B. The operation doesn't need the contents of files, but a repository rule
+that runs a script has its inputs downloaded to a worker anyway. If that turns out to
+matter, it could create symlinks, or be something that Bonanza provides.
 
 ### 2. Which target builds what
 
@@ -149,6 +163,11 @@ as repository rules. Run the same scripts as actions, with `:artifact` of the el
 that they consist of. `in_sandbox.py` already does so for programs that generate code, for
 which it needs user namespaces.
 
+The same goes for elements that run commands, but don't compile anything, and that no
+conversion has in its sandbox. `components/os-release` is one: it creates a few text files
+with `m4` and `appstreamcli`. There is nothing to convert, yet as a repository rule it
+causes 53 elements to be built as a whole. As an action, it uses their `:artifact`.
+
 Repository rules for these remain for where a conversion has one in its sandbox and needs
 more than its interface. Only what gets requested is evaluated.
 
@@ -180,8 +199,8 @@ end-to-end test.
 
 ## Order
 
-1. Interfaces for elements that consist of others. By itself this halves the number of
-   whole builds, and it doesn't depend on the rest.
+1. Interfaces for `filter` elements. By itself this
+   avoids over a quarter of the whole builds that conversions need, and it doesn't depend on the rest.
 2. `targets.json`, and shared libraries for Autotools and Make elements.
 3. `:artifact`, with the comparison. Try this for the 12 projects of the dry runs.
 4. Stubs, and have dependents link to these.
@@ -201,7 +220,7 @@ the *exec* configuration. They could come from a pinned earlier build of the sam
 as the harvester does for a system that already exists:
 
 - An edit in zlib would then repeat no whole builds for the sake of conversions, instead
-  of 30. Zlib and its dependents still get built from the edited sources.
+  of at least 30. Zlib and its dependents still get built from the edited sources.
 - Conversions don't notice if an edit changes what a tool does, until the pin is updated.
   BuildStream would rebuild everything in that case, so this is a deviation.
 

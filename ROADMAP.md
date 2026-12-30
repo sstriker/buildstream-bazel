@@ -102,8 +102,8 @@ transition cleanly.
     NetworkManager finds the wrong `nss.h` in these.
   - Assemble the artifacts of elements from what the converted targets build, for images
     to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md),
-    a proposal. Its first step is an interface for `filter`, `stack` and `compose`
-    elements, which could halve the number of whole builds.
+    a proposal. Its first step is an interface for `filter` elements, which could
+    avoid over a quarter of the whole builds that conversions need.
 - **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes
   `convert-dockerfile`. Of 29 Dockerfiles from six projects, 14 got converted, but only
   the image of cpp-httplib builds. (Of the others, 8 are for registries or hosts that
