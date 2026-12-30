@@ -139,6 +139,8 @@ transition cleanly.
   tool, invoke Bonanza once, and get a fine-grained build that is cheap to iterate
   on. Someone else who does so on the same cluster gets cache hits, which still
   needs to be tried by a second person, from a checkout of their own.
+  See [`docs/design/buildstream-project-ruleset.md`](docs/design/buildstream-project-ruleset.md),
+  which also has the order in which to port the scripts of `bonanza/` from Python to Go.
   The kind of an element determines how it gets converted, but the rules know more
   about freedesktop-sdk than that. `resolve.py` is what translates a project, so
   should provide all of it:
