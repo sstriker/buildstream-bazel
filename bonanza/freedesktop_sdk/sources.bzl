@@ -130,8 +130,9 @@ def _downloads(sources):
     # All sources with the directory they get. A source can consist of several.
     result = []
     for i, source in enumerate(sources):
-        if source.get("unsupported"):
-            fail("Sources of kind {} are not supported".format(source["kind"]))
+        if source.get("unsupported") or source.get("no_ref"):
+            # Only the elements that have these can't be built.
+            continue
         if "files" in source:
             result += [
                 ("{}/{}".format(i, j), {"kind": source["kind"]} | file)
@@ -199,7 +200,13 @@ def _element_sources_impl(rctx):
     # Like those that built_element() uses, the other repositories are not visible.
     prefix = rctx.name.removesuffix(rctx.attr.own_name)
     downloads = []
-    for directory, source in _downloads(json.decode(rctx.attr.sources)):
+    sources = json.decode(rctx.attr.sources)
+    for source in sources:
+        if source.get("unsupported"):
+            fail("Sources of kind {} are not supported".format(source["kind"]))
+        if source.get("no_ref"):
+            fail("A source of kind {} has no ref, so there is no telling what it is. Run `bst source track` for this element.".format(source["kind"]))
+    for directory, source in _downloads(sources):
         directory = "sources/" + directory
         repository, name = _repository(source)
         if repository:

@@ -113,6 +113,9 @@ def resolve_source(source, output):
     result = {"kind": kind}
     if source._directory:
         result["directory"] = source._directory.strip("/")
+    if not source.is_resolved():
+        # BuildStream refuses to build it too, as what it gets could differ each time.
+        return result | {"no_ref": True}
     if kind == "docker":
         result |= {"registry": source.registry_url, "image": source.image.strip("/"), "digest": source.digest}
     elif kind == "git_repo":
