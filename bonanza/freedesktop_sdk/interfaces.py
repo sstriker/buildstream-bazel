@@ -2,6 +2,12 @@
 
 See introspect.py for what an interface is. It takes the place of an artifact, as
 long as nothing needs what is in the files that are placeholders.
+
+The same goes for what integration commands of these elements write. Most of these
+create an index of what is in the sandbox, that hardly any build reads. Where
+integration-stand-in is available, it takes the place of the programs that do so. If
+something reads what it wrote, needed.json has "integration:" and the name of the
+program, for the actual one to run the next time, and the elements that this needs.
 """
 
 import collections
@@ -10,12 +16,17 @@ import json
 import os
 import re
 import shlex
+import shutil
+import subprocess
 
 import build_element
+import namespaces
 import narrow
 
 LIBRARY = re.compile(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)")
 HEADER = "placeholder of "
+INTEGRATION = "integration:"
+INTEGRATED = re.compile(re.escape(INTEGRATION) + r"[\w.+-]+")
 
 # In place of programs that need to be built.
 PROGRAM = """\
@@ -35,6 +46,33 @@ class Interface(build_element.Artifact):
             self.placeholders = json.load(f)
         with open(path + "/uses.json", encoding="utf-8") as f:
             self.uses = json.load(f)
+
+
+def follow(root, path):
+    """Returns the path of a file relative to the root, without symlinks. Creates nothing."""
+    remaining, result, links = path.split("/")[::-1], [], 0
+    while remaining:
+        name = remaining.pop()
+        if name in ("", "."):
+            continue
+        if name == "..":
+            del result[-1:]
+            continue
+        full = "/".join([root, *result, name])
+        if links < 40 and os.path.islink(full):
+            links += 1
+            target = os.readlink(full)
+            if target.startswith("/"):
+                result = []
+            remaining += target.split("/")[::-1]
+            continue
+        result.append(name)
+    return "/".join(result)
+
+
+def identity(path):
+    status = os.lstat(path)
+    return status.st_dev, status.st_ino
 
 
 def load(path):
@@ -69,9 +107,84 @@ class Build(build_element.Build):
         super().__init__(*arguments)
         self.directory = self.tmp + self.DIRECTORY.removeprefix("/tmp")
         os.mkdir(self.directory)
+        # Where build-tracer and integration-stand-in are, if that is to be used.
+        self.integration_tools = None
+        # Programs that it isn't to take the place of.
+        self.integration_actual = set()
+        # What it created, with what to report if something reads that.
+        self.integrated = {}
+        self.marked_runs = 0
+
+    def use_integration(self, directory, actual):
+        """Has integration commands write placeholders, except for these programs."""
+        # Otherwise there is no telling what reads these.
+        if namespaces.available():
+            self.integration_tools = os.path.abspath(directory)
+            self.integration_actual = {name.removeprefix(INTEGRATION) for name in actual}
+
+    def integrate(self):
+        if not self.integration_tools:
+            super().integrate()
+            return
+        for name in ("build-tracer", "integration-stand-in"):
+            if not os.path.exists("%s/%s" % (self.directory, name)):
+                shutil.copy("%s/%s" % (self.integration_tools, name), self.directory)
+        build_element.write(self.directory + "/marker", narrow.MARKER)
+        stand_in, replaced = self.DIRECTORY + "/integration-stand-in", []
+        for name in subprocess.run(
+                [self.directory + "/integration-stand-in", "--tools"], stdout=subprocess.PIPE, check=True).stdout.decode().split():
+            path = self.stage.locate("/usr/bin/" + name)
+            if name not in self.integration_actual and os.path.lexists(path):
+                os.rename(path, path + ".actual")
+                os.symlink(stand_in, path)
+                replaced.append(path)
+        try:
+            super().integrate()
+        finally:
+            # The build itself may use these as well.
+            for path in replaced:
+                if os.path.islink(path) and os.readlink(path) == stand_in:
+                    os.unlink(path)
+                    os.rename(path + ".actual", path)
+        if os.path.exists(self.directory + "/integration"):
+            with open(self.directory + "/integration", encoding="utf-8") as f:
+                for invocation in map(json.loads, f):
+                    for path in invocation["files"]:
+                        full = "%s/%s" % (self.stage.root, follow(self.stage.root, path))
+                        # Others may have deleted or replaced it.
+                        name = self.integration_placeholder(full)
+                        if name:
+                            self.integrated[full] = name
+
+    @staticmethod
+    def integration_placeholder(path):
+        """Returns what to report if a file is such a placeholder, or a copy of one."""
+        if os.path.islink(path) or not os.path.isfile(path):
+            return None
+        with open(path, "rb") as f:
+            line = f.readline(200)
+        prefix = (narrow.MARKER + INTEGRATION).encode()
+        return line[len(narrow.MARKER):].decode().strip() if line.startswith(prefix) else None
+
+    def track_marked(self):
+        """Returns what to run a command with for used() to tell which of these it reads."""
+        self.marked_runs += 1
+        return [
+            self.DIRECTORY + "/build-tracer", "--marker", narrow.MARKER,
+            "--out-marked", "%s/%d.marked" % (self.DIRECTORY, self.marked_runs), "--"]
+
+    def marked(self):
+        """Returns the names that follow the marker of files that commands read."""
+        result = set()
+        for path in glob.glob(self.directory + "/*.marked"):
+            with open(path, encoding="utf-8") as f:
+                result.update(json.load(f))
+        return result
 
     def run_logged(self, command, environment, directory, wrapper=()):
         """Runs a command, for used() to tell which placeholders of libraries it loads."""
+        if not wrapper and (self.integrated or os.path.exists(self.directory + "/integration")):
+            wrapper = self.track_marked()
         build_element.Build.run(
             self, command, environment | self.LOG_LIBRARIES, directory, [*wrapper, *self.OCCUPY_DESCRIPTORS])
 
@@ -116,9 +229,19 @@ class Build(build_element.Build):
                     result[os.path.basename(path)].add(name)
         return result
 
+    def read_integrated(self, reads):
+        """Returns what to report for the files that build-tracer lists as read."""
+        if not self.integrated or not os.path.exists(reads):
+            return set()
+        with open(reads, encoding="utf-8") as f:
+            paths = {"%s/%s" % (self.stage.root, follow(self.stage.root, path)) for path in json.load(f)}
+        return {self.integrated[path] for path in paths & self.integrated.keys()}
+
     def used(self):
-        """Returns the elements of which programs or libraries that are placeholders got used."""
-        result = set()
+        """Returns the elements of which programs or libraries that are placeholders got used.
+
+        That includes those that integration commands need, in case of such placeholders."""
+        result = {name for name in self.marked() if name.startswith(INTEGRATION)}
         if os.path.exists(self.directory + "/used_programs"):
             with open(self.directory + "/used_programs", encoding="utf-8") as f:
                 result.update(f.read().split("\n"))
@@ -131,4 +254,14 @@ class Build(build_element.Build):
         return result
 
     def write_needed(self, elements):
+        """Writes the names of elements to build, and of programs that integration commands have to run."""
+        # The latter need these elements, and the ones with libraries that they use.
+        programs = {"/usr/bin/" + name.removeprefix(INTEGRATION) for name in elements if name.startswith(INTEGRATION)}
+        queue = [name for name, path, _ in self.placeholders() if path in programs]
+        elements = set(elements)
+        while queue:
+            name = queue.pop()
+            if name not in elements and isinstance(self.artifacts.get(name), Interface):
+                elements.add(name)
+                queue += self.artifacts[name].uses
         build_element.write(self.output + "/needed.json", json.dumps(sorted(elements)))

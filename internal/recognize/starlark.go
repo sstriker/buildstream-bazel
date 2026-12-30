@@ -72,6 +72,8 @@ func Load(paths []string) ([]Recognizer, error) {
 	return out, nil
 }
 
+var starlarkFileOptions = &syntax.FileOptions{}
+
 func compileStarlarkRecognizer(path string, src []byte) (*starlarkRecognizer, error) {
 	predeclared := starlark.StringDict{
 		"native_rule": starlark.NewBuiltin("native_rule", starlarkNativeRule),
@@ -81,7 +83,7 @@ func compileStarlarkRecognizer(path string, src []byte) (*starlarkRecognizer, er
 		"writes":      starlark.NewBuiltin("writes", starlarkWrites),
 	}
 	thread := &starlark.Thread{Name: "recognizer-load:" + path}
-	globals, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, path, src, predeclared)
+	globals, err := starlark.ExecFileOptions(starlarkFileOptions, thread, path, src, predeclared)
 	if err != nil {
 		return nil, fmt.Errorf("recognizer %q: %w", path, err)
 	}

@@ -33,7 +33,9 @@ It can be passed in place of the artifact of a dependency. Then dependencies
 don't have to be built, nor does an edit of their code repeat conversions. Most
 of what build systems do is look for files, but projects may also run programs,
 or check that libraries have a function. If that involves a placeholder, the
-output is just needed.json, with the names of the elements to pass artifacts of.
+output is just needed.json, with the names of the elements to pass artifacts of. If
+that is about something that integration commands create, it has the program that does,
+to list in the option "integration". See interfaces.py.
 
 Labels refer to dependencies by names that all converted elements provide, so
 none of these need to be converted first: library_<name>, and installed_headers.
@@ -353,6 +355,8 @@ class Introspection(interfaces.Build):
         self.converter = converter
         self.options = options
         self.dependencies = None
+        if options.get("integration"):
+            self.use_integration(options["integration"]["tools"], options["integration"]["actual"])
 
     def run(self, command, environment, directory, wrapper=()):
         try:
@@ -474,11 +478,14 @@ class Introspection(interfaces.Build):
         interfaces.write_program(directory + "/bin/ninja", NINJA.format(DIRECTORY, "/usr/bin/ninja"))
         try:
             for command in self.commands:
-                build_element.Build.run(self, command, self.environment, spec["directory"])
+                build_element.Build.run(
+                    self, command, self.environment, spec["directory"], self.track_marked() if self.integrated else ())
         except SystemExit as error:
             print("There is no interface: %s" % error, file=sys.stderr)
             return
         self.stage.resolved = {"": ""}
+        if self.report_copied():
+            return
         output, self.output = self.output, self.output + "/interface"
         self.collect_installed()
         if os.path.exists(directory + "/bundle.json"):
@@ -516,6 +523,18 @@ class Introspection(interfaces.Build):
             for path, others in bundle["needed"].items() if path in moved
         }, build_files)
         self.output = output
+
+    def report_copied(self):
+        """The same as report_needed(), for commands that install what integration commands create."""
+        root = "%s/%s" % (self.stage.root, self.stage.directory(self.spec["install-root"]))
+        copied = {
+            self.integration_placeholder(os.path.join(directory, name))
+            for directory, _, names in os.walk(root) for name in names} - {None} if self.integrated else set()
+        # These commands can also read one.
+        copied |= {name for name in self.used() if name.startswith(interfaces.INTEGRATION)}
+        if copied:
+            self.write_needed(copied)
+        return bool(copied)
 
     def collect_installed(self):
         """Moves what got installed to the output."""

@@ -27,6 +27,12 @@ def _freedesktop_sdk_impl(mctx):
     # What determines which headers of other elements that has.
     selected_files(name = "configure_headers", files = ["//:build_element.py", "//:headers.py", "//:interfaces.py", "//:introspect.py", "//:namespaces.py", "//:narrow.py"])
 
+    # What has filter elements not need the element that they filter to be built.
+    selected_files(name = "interface_filter", files = ["//:build_element.py", "//:filter_interface.py", "//:namespaces.py"])
+
+    # What tells which elements use the output of integration commands. See interfaces.py.
+    selected_files(name = "integration_tools", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/integration-stand-in"])
+
     # The same, for elements whose build system can't tell what it would do.
     selected_files(name = "dry_run", files = ["//:build_element.py", "//:configure.py", "//:dry_run.py", "//:interfaces.py", "//:introspect.py", "//:libtool.sh", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
     selected_files(name = "converter_make", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/compiler-stand-in", "@converter_tools//:bin/convert-element-trace"])

@@ -1,12 +1,15 @@
 """Builds an element like build_element.py, without having to build all that is in its sandbox.
 
-    partial_build.py [--record=...] <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
+    partial_build.py [--record=...] [--integration=...] <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
 
 Paths are those of artifacts, or of interfaces as introspect.py describes. Most
 elements only use a few of the others. The files that build-tracer lists as read
 tell whether any is a placeholder. If so, the output is just needed.json, with the
 names of the elements to pass artifacts of. That takes effect after the command
 that did so, as it may be about to use others as well.
+
+The option for integration is a directory with integration-stand-in, followed by the
+names of programs to run nevertheless, separated by commas. See interfaces.py.
 
 Otherwise the result is what it would have been with artifacts: commands have not
 opened any placeholder, so can only have noticed that these files exist, or are
@@ -27,37 +30,11 @@ class Needed(Exception):
     """Elements of which commands need more than an interface."""
 
 
-def follow(root, path):
-    """Returns the path of a file relative to the root, without symlinks. Creates nothing."""
-    remaining, result, links = path.split("/")[::-1], [], 0
-    while remaining:
-        name = remaining.pop()
-        if name in ("", "."):
-            continue
-        if name == "..":
-            del result[-1:]
-            continue
-        full = "/".join([root, *result, name])
-        if links < 40 and os.path.islink(full):
-            links += 1
-            target = os.readlink(full)
-            if target.startswith("/"):
-                result = []
-            remaining += target.split("/")[::-1]
-            continue
-        result.append(name)
-    return "/".join(result)
-
-
-def identity(path):
-    status = os.lstat(path)
-    return status.st_dev, status.st_ino
-
-
 class PartialBuild(interfaces.Build):
     def __init__(self, *arguments):
         super().__init__(*arguments)
-        # Names of elements by the identity of their placeholders.
+        # Names of elements by the identity of their placeholders. The same goes
+        # for programs whose output that integration commands left out.
         self.files = {}
         # Elements whose placeholders got used by integration commands.
         self.needed = set()
@@ -66,7 +43,7 @@ class PartialBuild(interfaces.Build):
 
     def stage_dependencies(self):
         super().stage_dependencies()
-        self.files = {identity(path): name for path, name in self.stage_placeholders().items()}
+        self.files = {interfaces.identity(path): name for path, name in self.stage_placeholders().items()}
 
     def integrate(self):
         try:
@@ -75,6 +52,7 @@ class PartialBuild(interfaces.Build):
             self.check(self.used() | self.needed)
             raise
         self.check(self.used() | self.needed)
+        self.files |= {interfaces.identity(path): name for path, name in self.integrated.items()}
 
     def use_jobserver(self):
         # A placeholder does not tell whether the tool has support for it.
@@ -85,11 +63,11 @@ class PartialBuild(interfaces.Build):
         build_element.JOBSERVER_TOOLS = tools
 
     def is_placeholder(self, path):
-        full = "%s/%s" % (self.stage.root, follow(self.stage.root, path))
-        return os.path.isfile(full) and identity(full) in self.files
+        full = "%s/%s" % (self.stage.root, interfaces.follow(self.stage.root, path))
+        return os.path.isfile(full) and interfaces.identity(full) in self.files
 
     def run(self, command, environment, directory, wrapper=()):
-        if not self.files:
+        if not self.files and not self.integration_tools:
             super().run(command, environment, directory, wrapper)
         elif not wrapper:
             # Integration commands of other elements. ldconfig opens all libraries,
@@ -100,7 +78,7 @@ class PartialBuild(interfaces.Build):
                     self.DIRECTORY + "/build-tracer", "--out", self.DIRECTORY + "/trace",
                     "--out-reads", self.DIRECTORY + "/reads.json", "--source-root", "/nonexistent", "--"])
             finally:
-                self.needed |= self.read(reads, libraries=False)
+                self.needed |= self.read(reads, integrates=True)
         else:
             reads = self.tmp + "/reads.json"
             try:
@@ -110,7 +88,7 @@ class PartialBuild(interfaces.Build):
                 raise
             self.check(self.read(reads))
 
-    def read(self, reads, libraries=True):
+    def read(self, reads, integrates=False):
         """Returns the elements of which a command read placeholders, given what build-tracer lists."""
         if not os.path.exists(reads):
             return set()
@@ -118,10 +96,13 @@ class PartialBuild(interfaces.Build):
             reads = json.load(f)
         result, queue = set(), []
         for path in reads:
-            full = "%s/%s" % (self.stage.root, follow(self.stage.root, path))
-            name = self.files.get(identity(full)) if os.path.isfile(full) else None
+            full = "%s/%s" % (self.stage.root, interfaces.follow(self.stage.root, path))
+            name = self.files.get(interfaces.identity(full)) if os.path.isfile(full) else None
+            if integrates and self.integration_tools and not name:
+                # An earlier command may have created it.
+                name = self.integration_placeholder(full)
             library = interfaces.LIBRARY.fullmatch(path)
-            if name and (libraries or not library):
+            if name and not (integrates and library):
                 result.add(name)
                 if library:
                     queue.append(name)
@@ -143,7 +124,7 @@ class PartialBuild(interfaces.Build):
             self.check({
                 self.files[key]
                 for directory, _, names in os.walk(root)
-                for key in (identity(os.path.join(directory, name)) for name in names)
+                for key in (interfaces.identity(os.path.join(directory, name)) for name in names)
                 if key in self.files})
         super().collect(root)
 
@@ -160,10 +141,21 @@ def execute(build):
     return True
 
 
+def parse_options(arguments):
+    """Removes options from the arguments, and returns these."""
+    result = {"record": None, "integration": None}
+    while arguments[0].startswith("--"):
+        name, _, value = arguments.pop(0)[2:].partition("=")
+        result[name] = value.split(",")
+    if result["record"]:
+        result["record"] = [os.path.abspath(p) for p in result["record"]]
+    return result
+
+
 def main():
-    arguments, recording = sys.argv[1:], None
-    if arguments[0].startswith("--record="):
-        recording = [os.path.abspath(p) for p in arguments.pop(0).removeprefix("--record=").split(",")]
+    arguments = sys.argv[1:]
+    options = parse_options(arguments)
+    recording = options["record"]
     element, *paths = arguments[:5]
     with open(element, encoding="utf-8") as f:
         spec = json.load(f)
@@ -172,7 +164,10 @@ def main():
     for directory in [paths[-1]] + (recording[1:] if recording else []):
         os.makedirs(directory, exist_ok=True)
     with build_element.limited_output():
-        execute(PartialBuild(spec, *paths, interfaces.load_all(arguments[5:]), recording))
+        build = PartialBuild(spec, *paths, interfaces.load_all(arguments[5:]), recording)
+        if options["integration"]:
+            build.use_integration(options["integration"][0], options["integration"][1:])
+        execute(build)
 
 
 if __name__ == "__main__":

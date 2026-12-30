@@ -15,11 +15,14 @@ also tells what it installs. Otherwise, or if that refuses to convert it, this
 uses the recording of its built_element(). That tells which other elements it
 uses, of which there are typically far fewer than there are in its sandbox. Only
 those have to be converted first.
+
+Filter elements refer to the targets of the element that they filter. That doesn't
+have to be built either, if its converter tells what it installs.
 """
 
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
-load(":introspected_element.bzl", "attempts", "introspection_path")
+load(":introspected_element.bzl", "attempts", "interface_name", "introspection_path")
 load(":names.bzl", "repository_name")
 
 SCRIPTS = "conversion_scripts"
@@ -78,6 +81,10 @@ def _bst_element_impl(rctx):
             introspection, refusal = "", json.decode(rctx.read(failure))
         elif rctx.path(introspection + "/interface/complete").exists:
             artifact = introspection + "/interface"
+    if rctx.attr.filters_interface:
+        interface = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository)))) + "/interface"
+        if rctx.path(interface + "/complete").exists:
+            artifact = interface
     if not artifact:
         # This builds the element.
         built = _directory(rctx, rctx.attr.built)
@@ -141,6 +148,7 @@ bst_element = repository_rule(
         "converter": attr.string(doc = "Name of the converter for its build system, if there is an introspected_element()."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+        "filters_interface": attr.bool(doc = "Whether there is a filtered_interface()."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
     },

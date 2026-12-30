@@ -403,6 +403,7 @@ genrule(
     srcs = ["%s"],
     outs = ["%s"],
     cmd = "cp $< $@",
+    visibility = ["//visibility:public"],
 )
 """ % (len(generated), output, generated[-1]))
     rules += ["""\

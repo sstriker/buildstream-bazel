@@ -83,6 +83,14 @@ def has_interface(name, element):
     """Whether the converter of an element can tell what it installs."""
     return source_converter(name, element) in ["cmake", "make", "meson", "pyproject"]
 
+def filtered_name(name, elements):
+    """Returns the name of the element that has the files of a filter element, or the same name for others."""
+    for _ in elements:
+        if elements[name].get("type") != "filter":
+            break
+        name = elements[name]["layout"][0][1][0]
+    return name
+
 def configure_interface_name(repository):
     """Returns the name of the configure_interface(), given that of the bst_element()."""
     return "configure_interface_" + repository.removeprefix("bst_")
@@ -117,6 +125,37 @@ one don't depend on anything else that its introspected_element() has.""",
     attrs = {
         "attempts": attr.int(default = 1, doc = "How many introspected_element() repositories there are."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
+    },
+)
+
+def _filtered_interface_impl(rctx):
+    name = rctx.attr.filtered
+    prefix = rctx.name.removesuffix(interface_name(rctx.attr.repository))
+    python = rootfs_python(rctx.path(rctx.attr._enter))
+    interfaces = interface_paths(rctx, prefix, [name])
+    if interfaces:
+        rctx.file("element.json", rctx.attr.element)
+        result = rctx.execute(
+            python.command + [rctx.path(rctx.attr.script), "element.json", repository_name(name), interfaces[name], "interface"],
+            environment = python.environment | {"PYTHONPATH": str(rctx.path(rctx.attr.script).dirname)},
+        )
+        if result.return_code != 0:
+            fail("Failed to filter the interface of {}:\n{}".format(name, result.stderr[-4000:]))
+        rctx.delete("element.json")
+        rctx.delete("stage")
+    rctx.file("BUILD.bazel", """exports_files(["interface"], visibility = ["//visibility:public"])\n""" if interfaces else "")
+
+filtered_interface = repository_rule(
+    implementation = _filtered_interface_impl,
+    doc = """The element_interface() of a filter element: a selection of the files of another interface.
+
+It is empty if the other one is. See filter_interface.py.""",
+    attrs = {
+        "element": attr.string(mandatory = True, doc = "The filter element, in the format of resolve.py."),
+        "filtered": attr.string(mandatory = True, doc = "Name of the element that it filters, such as components/libpng.bst."),
+        "repository": attr.string(mandatory = True, doc = "Name of the bst_element() of the filter element."),
+        "script": attr.label(mandatory = True, doc = "The script filter_interface.py, in a repository with what it uses."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 
@@ -247,6 +286,13 @@ def _artifact_paths(rctx, element, interfaces, built):
         for name in {name: None for _, names in element["layout"] for name in names}
     }
 
+def _integration(rctx, built):
+    """Returns the option of the same name of introspect.py, given what doesn't suffice."""
+    return {
+        "actual": [name for name in built if name.startswith("integration:")],
+        "tools": str(rctx.path(rctx.attr.integration).dirname),
+    }
+
 def _configured_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     rootfs = rctx.path(rctx.attr._enter)
@@ -265,14 +311,15 @@ def _configured_element_impl(rctx):
     # The last attempt has all headers.
     has_headers = attempt == _CONFIGURE_ATTEMPTS - 1
     interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces, interface_name if has_headers else configure_interface_name)
-    rctx.file("options.json", json.encode({
+    options = {
         "element": element,
         "headers": "" if has_headers else str(directory(configure_headers_name(rctx.attr.repository, attempt))) + "/headers",
         "kept": str(directory(kept_name(rctx.attr.repository, attempt, configures = True))) + "/kept" if attempt else "",
         "repositories": _repositories(rctx.attr.dependencies),
-    }))
+    }
     sources = directory(configure_sources_name(rctx.attr.repository))
-    for _ in range(len(interfaces) + 1):
+    for _ in range(len(interfaces) + 2):
+        rctx.file("options.json", json.encode(options | {"integration": _integration(rctx, built)}))
         _run_script(rctx, python, sources, rootfs, "configuration", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("configuration/needed.json")
         if needed.exists:
@@ -297,6 +344,7 @@ of other elements, by way of configure_headers().""",
         "converter": attr.label(mandatory = True, doc = "The program build-tracer."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py, with only the commands that configure it."),
+        "integration": attr.label(mandatory = True, doc = "BUILD file of the repository with integration-stand-in."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
         "script": attr.label(mandatory = True, doc = "The script configure.py, in a repository with what it uses."),
@@ -369,8 +417,8 @@ def _introspected_element_impl(rctx):
 
     # Some projects read their own code while they build. These get all of it.
     has_code = rctx.attr.profile
-    for _ in range(len(interfaces) + 2):
-        rctx.file("options.json", json.encode(options))
+    for _ in range(len(interfaces) + 3):
+        rctx.file("options.json", json.encode(options | {"integration": _integration(rctx, built)}))
         sources = directory((complete_name if has_code else narrowed_name)(rctx.attr.repository))
         _run_script(rctx, python, sources, rootfs, "introspection", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("introspection/needed.json")
@@ -433,7 +481,8 @@ introspected_element = repository_rule(
 
 The format is that of introspect.py. This only uses the narrowed_sources() of the
 element, unless the converter fails with these, and the interfaces of its
-dependencies, or artifacts of those for which these don't suffice.
+dependencies, or artifacts of those for which these don't suffice. The same goes
+for what integration commands of these create.
 
 If the converter is dry_run.py, it can tell which code it needs in addition. The
 next attempt gets that as kept_sources(). See introspection_path(). It continues with
@@ -444,6 +493,7 @@ what configured_element() wrote, if there is one that succeeded.""",
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "integration": attr.label(mandatory = True, doc = "BUILD file of the repository with integration-stand-in."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "profile": attr.bool(doc = "Whether to only write what commands spend their time on. This is with all code, so all tools run."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),

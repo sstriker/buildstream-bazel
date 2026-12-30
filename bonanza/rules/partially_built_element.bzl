@@ -33,10 +33,12 @@ def _partially_built_element_impl(rctx):
     interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
     rctx.file("element.json", json.encode(element))
 
-    def build(script, arguments, actual):
+    def build(script, arguments, actual, integration):
         # Those that are in actual are there as built, others as an interface.
         result = rctx.execute(
-            python.command + [script] + options + arguments + [
+            python.command + [script] + options + (
+                ["--integration=" + ",".join([directory("integration_tools")] + integration)] if integration != None else []
+            ) + arguments + [
                 "element.json",
                 sources,
                 project,
@@ -62,17 +64,27 @@ def _partially_built_element_impl(rctx):
     # of date. After that it takes less time to wait for everything, like BuildStream does,
     # than to start again each time that a command needs more.
     needed = {dependency: None for dependency in rctx.attr.needed}
+
+    # Integration commands of images are part of these. For others it depends on whether
+    # their commands read what these create.
+    def is_integration(name):
+        return name.startswith("integration:")
+
+    integrates = element["type"] == "build"
+    learned = {}
     unknown = {dependency: interfaces[dependency] for dependency in rctx.attr.unknown if dependency in interfaces}
     failed = False
     for attempt in range(3):
         if attempt == 2 or failed:
-            needed, unknown = {}, interfaces
+            learned = {name: None for name in needed if is_integration(name)}
+            needed, unknown, integrates = {}, interfaces, False
         if unknown:
             rctx.file("interfaces.json", json.encode(unknown))
             script, arguments = directory("find_needed") + "/find_needed.py", ["interfaces.json", "found.json"]
         else:
             script, arguments = driver + "/partial_build.py", []
-        result = build(script, arguments, needed | unknown)
+        integration = [name for name in needed if is_integration(name)] if integrates else None
+        result = build(script, arguments, needed | unknown, integration)
         file = rctx.path("artifact/needed.json")
         if result.return_code == 0 and not file.exists:
             break
@@ -80,7 +92,7 @@ def _partially_built_element_impl(rctx):
         # Commands may depend on files that an interface doesn't list, which can't
         # be told from any other failure. So let all elements be built in that case.
         if result.return_code != 0:
-            if not [d for d in interfaces if d not in needed and d not in unknown]:
+            if not integrates and not [d for d in interfaces if d not in needed and d not in unknown]:
                 fail("Failed to build {}:\n{}".format(name, result.stderr[-4000:]))
             failed = True
         else:
@@ -102,6 +114,7 @@ def _partially_built_element_impl(rctx):
         outputs.append("differences.json")
         rctx.delete("interfaces.json")
         rctx.delete("found.json")
+    needed |= learned
     if unknown or attempt > 0:
         rctx.file("needed.json", json.encode(sorted(needed)))
         outputs.append("needed.json")
@@ -114,8 +127,9 @@ partially_built_element = repository_rule(
 
 The others are in the sandbox as an element_interface(). If a command reads what that
 only has a placeholder for, partial_build.py notices, and the build starts again with
-the actual files. That's costly, so needed.json of the project has the elements that
-this is known to happen for.
+the actual files. The same goes for what integration commands create, such as indexes.
+That's costly, so needed.json of the project has the elements that this is known to
+happen for, and the programs that create what is needed.
 
 Those that it doesn't tell about get built first, and find_needed.py finds out which of
 them are needed. That includes the ones with an interface that isn't accurate. If there

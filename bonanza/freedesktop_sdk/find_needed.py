@@ -1,6 +1,6 @@
 """Builds an element, and finds out which others it needs more than an interface of.
 
-    find_needed.py [--record=...] <interfaces.json> <needed.json> <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
+    find_needed.py [--record=...] [--integration=...] <interfaces.json> <needed.json> <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
 
 This is for elements that needed.json doesn't tell all about yet. partial_build.py could
 find out as well, but has to start again each time that a placeholder gets used. Here,
@@ -8,7 +8,8 @@ the elements that interfaces.json has the interfaces of are there as built. The 
 only keeps track of which files would have been a placeholder. Next time,
 partial_build.py can then use the interfaces of those that needed.json doesn't get.
 
-Others may be there as an interface. This does the same as partial_build.py for these.
+Others may be there as an interface. This does the same as partial_build.py for these,
+and for what integration commands create.
 """
 
 import json
@@ -65,8 +66,8 @@ class Build(partial_build.PartialBuild):
         return False
 
     def is_placeholder(self, path):
-        full = "%s/%s" % (self.stage.root, partial_build.follow(self.stage.root, path))
-        return super().is_placeholder(path) and self.files[partial_build.identity(full)] not in self.tracked
+        full = "%s/%s" % (self.stage.root, interfaces.follow(self.stage.root, path))
+        return super().is_placeholder(path) and self.files[interfaces.identity(full)] not in self.tracked
 
     def run(self, command, environment, directory, wrapper=()):
         super().run(command, environment, directory, wrapper)
@@ -81,7 +82,7 @@ class Build(partial_build.PartialBuild):
         with open(trace, encoding="utf-8", errors="replace") as f:
             result = {os.path.join(directory or "/", path) for directory, path in EXECUTED.findall(f.read())}
         for path in list(result):
-            full = "%s/%s" % (self.stage.root, partial_build.follow(self.stage.root, path))
+            full = "%s/%s" % (self.stage.root, interfaces.follow(self.stage.root, path))
             if os.path.isfile(full):
                 with open(full, "rb") as f:
                     script = re.match(rb"#! *(/\S+)", f.read(256))
@@ -95,9 +96,9 @@ class Build(partial_build.PartialBuild):
 
 
 def main():
-    arguments, recording = sys.argv[1:], None
-    if arguments[0].startswith("--record="):
-        recording = [os.path.abspath(p) for p in arguments.pop(0).removeprefix("--record=").split(",")]
+    arguments = sys.argv[1:]
+    options = partial_build.parse_options(arguments)
+    recording = options["record"]
     with open(arguments[0], encoding="utf-8") as f:
         interface_paths = json.load(f)
     needed = os.path.abspath(arguments[1])
@@ -114,6 +115,8 @@ def main():
         artifacts[name] = Artifact(path, os.path.abspath(interface)) if interface else interfaces.load(path)
     with build_element.limited_output():
         build = Build(spec, *paths, artifacts, recording)
+        if options["integration"]:
+            build.use_integration(options["integration"][0], options["integration"][1:])
         if not partial_build.execute(build):
             return
     build_element.write(needed, json.dumps(sorted(build.found)))

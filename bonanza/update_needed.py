@@ -12,8 +12,11 @@ An element that isn't in there gets built with everything, so gets built again i
 anything in its sandbox changes. One that needs more than what is in there has to be
 built twice. Rules find out about both, but can only tell in the form of an error.
 
-Elements in partly_known are ones that this hasn't been done for since interfaces of
-elements that use Autotools, Make or scripts are there as well. This also prints which
+Names that start with "integration:" are programs. These are for elements that read what
+integration commands create with that program.
+
+Elements in partly_known are ones that this hasn't been done for since there are interfaces
+of elements that filter others, or that use Autotools, Make or scripts. This also prints which
 interfaces aren't accurate, and don't get used for that reason.
 """
 
@@ -39,7 +42,7 @@ def merge(known, found, elements):
     """Returns the new contents of needed.json, without elements that are gone."""
     return {
         "needed": {
-            name: [other for other in names if other in elements]
+            name: [other for other in names if other in elements or other.startswith("integration:")]
             for name, names in sorted((known["needed"] | found).items()) if name in elements},
         "partly_known": [name for name in known["partly_known"] if name in elements and name not in found],
     }

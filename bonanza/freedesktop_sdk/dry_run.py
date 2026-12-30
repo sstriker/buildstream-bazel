@@ -92,6 +92,8 @@ class DryRun(introspect.Introspection):
         self.copied = set()
         with open(self.sources + "/narrowed.json", encoding="utf-8") as f:
             self.narrowed = set(json.load(f))
+        # Files that commands of the element read, of those that integration commands create.
+        self.integration_reads = set()
         self.kept = os.path.abspath(self.options["kept"]) if self.options["kept"] else None
 
     @property
@@ -190,8 +192,15 @@ class DryRun(introspect.Introspection):
             trace = wrapper[wrapper.index("--out") + 1]
             wrapper = [*wrapper[:-1], "--out-processes", trace.removesuffix(".trace") + ".processes", wrapper[-1]]
         self.change_libtool(LIBTOOL_SETTINGS, LIBTOOL_SETTINGS + self.LIBTOOL_LINE)
-        super().run(command, environment, directory, wrapper)
+        try:
+            super().run(command, environment, directory, wrapper)
+        finally:
+            if wrapper:
+                self.integration_reads |= self.read_integrated(self.tmp + "/reads.json")
         self.change_libtool(self.LIBTOOL_LINE, b"")
+
+    def used(self):
+        return super().used() | self.integration_reads
 
     # Scripts that got installed may still have it.
     LIBTOOL_LINE = b"[ ! -e %s/libtool.sh ] || . %s/libtool.sh\n" % ((introspect.DIRECTORY.encode(),) * 2)
@@ -227,7 +236,7 @@ class DryRun(introspect.Introspection):
             match = READ.match(line)
             if match:
                 path = os.path.join(self.spec["build-root"], match[1])
-                path = "/" + partial_build.follow(self.stage.root, path).lstrip("/")
+                path = "/" + interfaces.follow(self.stage.root, path).lstrip("/")
                 read.add(os.path.relpath(path, self.spec["build-root"]))
         read &= self.narrowed - needed
         needed |= read - self.only_installed(read)
@@ -289,7 +298,7 @@ class DryRun(introspect.Introspection):
                     raise Refused("%s uses %s" % (inspects[1], os.path.relpath(path, self.spec["build-root"])))
 
     def is_compiled(self, path):
-        full = "%s/%s" % (self.stage.root, partial_build.follow(self.stage.root, path))
+        full = "%s/%s" % (self.stage.root, interfaces.follow(self.stage.root, path))
         return os.path.isfile(full) and record.is_compiled(full)
 
     # Conversion
@@ -387,7 +396,7 @@ class DryRun(introspect.Introspection):
                 path = os.path.relpath(full, root)
                 if not interfaces.LIBRARY.fullmatch(path) or re.search(r"/(debug|gconv)/", path):
                     continue
-                resolved = partial_build.follow(root, path)
+                resolved = interfaces.follow(root, path)
                 if os.path.isfile("%s/%s" % (root, resolved)):
                     result[path] = "" if resolved == path else "/" + resolved
         return result

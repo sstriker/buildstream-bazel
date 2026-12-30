@@ -35,6 +35,7 @@ import shutil
 import stat
 
 import build_element
+import interfaces
 import introspect
 import namespaces
 import narrow
@@ -77,10 +78,7 @@ class Configuration(introspect.Introspection):
 
     def run(self, command, environment, directory, wrapper=()):
         """Records which files with a marker the command uses."""
-        self.commands += 1
-        super().run(command, environment, directory, [
-            introspect.DIRECTORY + "/build-tracer", "--marker", narrow.MARKER,
-            "--out-marked", "%s/%d.marked" % (introspect.DIRECTORY, self.commands), "--", *wrapper])
+        super().run(command, environment, directory, [*self.track_marked(), *wrapper])
 
     def add_kept_sources(self, root):
         kept = self.options["kept"]
@@ -98,9 +96,15 @@ class Configuration(introspect.Introspection):
             return
         directory, error = self.directory, None
         # Integration commands of other elements could use some as well.
-        self.commands = 0
         shutil.copy(self.converter, directory + "/build-tracer")
-        self.stage_for_commands()
+        self.needed = set()
+        try:
+            self.stage_for_commands()
+        except SystemExit:
+            # Integration commands can use placeholders as well.
+            if not self.report_needed(directory):
+                raise
+            return
         self.before = self.snapshot()
         build_element.write(directory + "/started", "")
         try:
@@ -140,15 +144,20 @@ class Configuration(introspect.Introspection):
 
     def report_needed_contents(self):
         """Writes the names of files that commands did more with than copying these."""
-        for name in os.listdir(self.directory):
-            if name.endswith(".marked"):
-                with open("%s/%s" % (self.directory, name), encoding="utf-8") as f:
-                    self.needed.update(json.load(f))
+        # Files can have more on the same line, if a command wrote these.
+        self.needed = {
+            integration[0] if (integration := interfaces.INTEGRATED.match(name)) else name
+            for name in self.needed | self.marked()}
         headers = {name for name in self.needed if name.startswith("//")}
-        for kind, names in (("headers", headers), ("sources", self.needed - headers)):
+        # What report_needed() tells about.
+        integration = {name for name in self.needed if name.startswith(interfaces.INTEGRATION)}
+        for kind, names in (("headers", headers), ("sources", self.needed - headers - integration)):
             if names:
                 build_element.write("%s/needed_%s.json" % (self.output, kind), json.dumps(sorted(names)))
         return bool(self.needed)
+
+    def used(self):
+        return super().used() | {name for name in self.needed if name.startswith(interfaces.INTEGRATION)}
 
     def snapshot(self):
         """Like that of record.py, and tells which files are executable."""
@@ -159,7 +168,6 @@ class Configuration(introspect.Introspection):
     def changes(self):
         """Returns what commands changed."""
         root, after = self.root, self.snapshot()
-        self.needed = set()
         result = {"copies": {}, "deleted": [], "directories": [], "files": [], "links": {}}
         result["deleted"] = sorted(path for path in self.before if path not in after)
         for path, (kind, content, executable) in sorted(after.items()):
@@ -171,7 +179,7 @@ class Configuration(introspect.Introspection):
             data = read("%s/%s" % (root, path))
             copy = MARKED.fullmatch(data)
             # The result can't refer to files of other elements.
-            if copy and not executable and not copy[1].startswith(b"//"):
+            if copy and not executable and not copy[1].startswith((b"//", interfaces.INTEGRATION.encode())):
                 result["copies"][path] = os.fsdecode(copy[1])
             else:
                 # Commands don't need to read one to append to it, or to make it executable.

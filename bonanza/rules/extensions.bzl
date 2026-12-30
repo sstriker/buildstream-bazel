@@ -6,7 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
+load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "filtered_interface", "filtered_name", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "compared_element", "compared_name", "needed_elements", "partially_built_element")
@@ -139,11 +139,15 @@ def _partially_built(elements, interfaces):
 def _used_interfaces(elements):
     """Returns the names of elements of which others can have the interface in their sandbox."""
     build_tools = _build_tools(elements)
-    return {
-        name: None
-        for name, element in elements.items()
-        if has_interface(name, element) and (source_converter(name, element) != "make" or name not in build_tools)
-    }
+    result = {}
+    for name in elements:
+        # Filter elements have the interface of what they filter.
+        source = filtered_name(name, elements)
+        if has_interface(source, elements[source]) and not (
+            source_converter(source, elements[source]) == "make" and (name in build_tools or source in build_tools)
+        ):
+            result[name] = None
+    return result
 
 def _build_tools(elements):
     """Returns the names of elements that many others use to build, such as shells and Make.
@@ -168,7 +172,7 @@ def _elements_impl(module_ctx):
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
 
     # What is there for elements in partly_known only takes others into account that get
-    # converted from their sources.
+    # converted from their sources, by asking their build system.
     known = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:needed.json")))
     needed = known["needed"]
     partly_known = {name: None for name in known["partly_known"]}
@@ -184,6 +188,14 @@ def _elements_impl(module_ctx):
         interfaces = [d for d in dependencies if d in used_interfaces]
         if name in partially_built:
             offered = interfaces if element["type"] == "build" else []
+            learned = needed.get(name, [])
+
+            # Those that are needed get built anyway, so check whether that's still true.
+            unknown = [
+                d
+                for d in offered
+                if name not in needed or name in partly_known and (d in learned or source_converter(d, elements[d]) in ["make", None])
+            ]
             partially_built_element(
                 name = built_name(name),
                 base = base,
@@ -191,12 +203,8 @@ def _elements_impl(module_ctx):
                 element = json.encode(element),
                 element_name = name,
                 interfaces = offered,
-                needed = needed.get(name, []),
-                unknown = [
-                    d
-                    for d in offered
-                    if name not in needed or name in partly_known and source_converter(d, elements[d]) == "make"
-                ],
+                needed = [d for d in learned if d not in unknown],
+                unknown = unknown,
             )
             artifact(name = artifact_name(name), element_name = name)
             artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
@@ -230,6 +238,7 @@ def _elements_impl(module_ctx):
                 ),
                 dependencies = dependencies,
                 element = json.encode({key: value for key, value in element.items() if key != "sources"}),
+                integration = base + "integration_tools//:BUILD.bazel",
                 interfaces = interfaces,
                 repository = repository_name(name),
                 script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
@@ -258,6 +267,7 @@ def _elements_impl(module_ctx):
                     element = json.encode({key: value for key, value in element.items() if key != "sources"} | {
                         "commands": element["commands"][:element["configure"]],
                     }),
+                    integration = introspection["integration"],
                     interfaces = introspection["interfaces"],
                     repository = repository_name(name),
                     script = base + "configure//:configure.py",
@@ -287,18 +297,6 @@ def _elements_impl(module_ctx):
                     name = interface_name(repository_name(name)),
                     repository = repository_name(name),
                 )
-                if name in used_interfaces:
-                    compared_element(
-                        name = compared_name(name),
-                        artifact = artifacts[name],
-                        element_name = name,
-                        script = base + "comparison//:compare.py",
-                    )
-                configure_interface(
-                    name = configure_interface_name(repository_name(name)),
-                    element_name = name,
-                    script = base + "configure_headers//:headers.py",
-                )
             conversion["converter"] = converter
             element_sandbox(
                 name = sandbox_name(name),
@@ -308,6 +306,29 @@ def _elements_impl(module_ctx):
                 environment = json.encode(element["public"]["environment"]),
                 layout = json.encode(element["layout"]),
                 script = base + "sandbox//:in_sandbox.py",
+            )
+        source = filtered_name(name, elements)
+        if has_interface(source, elements[source]):
+            if source != name:
+                filtered_interface(
+                    name = interface_name(repository_name(name)),
+                    element = json.encode(element),
+                    filtered = element["layout"][0][1][0],
+                    repository = repository_name(name),
+                    script = base + "interface_filter//:filter_interface.py",
+                )
+                conversion["filters_interface"] = True
+            configure_interface(
+                name = configure_interface_name(repository_name(name)),
+                element_name = name,
+                script = base + "configure_headers//:headers.py",
+            )
+        if name in used_interfaces:
+            compared_element(
+                name = compared_name(name),
+                artifact = artifacts[name],
+                element_name = name,
+                script = base + "comparison//:compare.py",
             )
         bst_element(
             name = repository_name(name),
