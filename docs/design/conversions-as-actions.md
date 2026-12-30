@@ -185,8 +185,8 @@ circular dependency. Of the eight:
 
 - *Binutils* (twice) converts without changes to the converter. A dry run of version 2.42,
   without gold and gprofng, took 28 s, most of it for `configure` scripts. It yields 374
-  files to compile and 31 to link. Only 3 small programs had to be compiled for it, as the
-  build runs these.
+  files to compile and 31 to link. Only 5 of these 405 had to be done during the dry run,
+  for small programs that the build runs.
 - *The headers of Linux* are copied by a script, which compiles hardly anything.
 - *Glibc* has not been tried. Its makefiles are unusual, but use the same commands.
 - *GCC* (four times) has not been tried either. It uses the compiler that it has just built
