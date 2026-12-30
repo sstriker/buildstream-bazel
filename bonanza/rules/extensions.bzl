@@ -1,12 +1,13 @@
 """Module extensions that declare the projects to convert."""
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "lock_elements", "source_programs", "sources_name", "target_name")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layouts", "rust_layout", "stage_languages")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "rust_layout", "stages")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
+load(":compilers.bzl", "compiler_name")
+load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":inspected_toolchains.bzl", "inspected_name", "inspected_toolchains")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
 load(":integration_plan.bzl", "integration_plan", "integration_plan_name", "runs_integration")
 load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "filtered_interface", "filtered_name", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
@@ -14,7 +15,7 @@ load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "compared_element", "compared_name", "needed_elements", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
-load(":sdk_toolchain.bzl", "sdk_toolchain", "sdk_toolchains")
+load(":sdk_toolchain.bzl", "sdk_toolchain", "sdk_toolchains", "toolchain_name")
 
 _ARCHIVE_ATTRS = {
     "name": attr.string(mandatory = True),
@@ -180,6 +181,7 @@ def _elements_impl(module_ctx):
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
     lock = json.decode(module_ctx.read(Label("@bst_elements//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
+    order = {name: i for i, name in enumerate(lock["order"])}
 
     # What is there for elements in partly_known only takes others into account that get
     # converted from their sources, by asking their build system.
@@ -247,11 +249,28 @@ def _elements_impl(module_ctx):
             )
         attributes = {}
         if element["type"] == "build":
-            inspected_toolchains(
+            inspected_compiler(
                 name = inspected_name(repository_name(name)),
                 dependencies = dependencies,
-                element = json.encode({"environment": element["public"]["environment"], "layout": element["layout"]}),
-                script = base + "toolchain_inspection//:inspect_toolchains.py",
+                element = json.encode({
+                    "commands": element["commands"],
+                    "layout": element["layout"],
+                    "order": sorted(dependencies, key = order.get),
+                    "public": {"environment": element["public"]["environment"]},
+                    "type": "compiler",
+                }),
+                interfaces = interfaces,
+                program = base + "compiler_inspection//:inspect-compiler",
+                repository = repository_name(name),
+            )
+            element_compiler(name = compiler_name(repository_name(name)), element_name = name)
+            sdk_toolchain(
+                name = toolchain_name(stages()[name]),
+                dependencies = dependencies,
+                element_name = name,
+                layout = json.encode(element["layout"]),
+                script = base + "toolchain//:toolchain.py",
+                stage = stages()[name],
             )
             if element["sources"]:
                 attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
@@ -382,21 +401,7 @@ def _elements_impl(module_ctx):
             element_name = name,
             **(attributes | conversion)
         )
-    stages = compiler_layouts([e for e in elements.values() if e["type"] == "build"])
-    for stage, layout in stages.items():
-        sdk_toolchain(
-            name = "sdk_toolchain_" + stage,
-            elements = {
-                name: artifacts[name]
-                for _, names in layout
-                for name in names
-            },
-            languages = stage_languages(stage),
-            layout = json.encode(layout),
-            script = base + "toolchain//:toolchain.py",
-            stage = stage,
-        )
-    sdk_toolchains(name = "sdk_toolchains", stages = stages.keys())
+    sdk_toolchains(name = "sdk_toolchains", stages = stages().values())
 
     # All elements that use Rust have the same compiler.
     layouts = [rust_layout(e) for e in elements.values() if e["type"] == "build" and rust_layout(e)]
@@ -434,10 +439,9 @@ def _elements_impl(module_ctx):
         target = "integrated",
     )
     _elements_hub(
-        name = "toolchains_sdk",
-        others = ["report"],
+        name = "compilers_sdk",
         repositories = {name: inspected_name(repository_name(name)) for name, element in elements.items() if element["type"] == "build"},
-        target = "toolchains.json",
+        target = "compiler.json",
     )
     _elements_hub(
         name = "analyzed_sdk",

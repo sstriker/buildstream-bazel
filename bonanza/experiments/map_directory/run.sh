@@ -1,6 +1,7 @@
 #!/bin/bash
 # run.sh DIRECTORY: builds the experiment in a new directory, makes some edits, and
 # lists the actions that run after each. It needs Bazel 9, Go, GCC, m4 and unshare.
+# With GROUPS_PER_ELEMENT, it doesn't use map_directory().
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 directory=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -34,7 +35,7 @@ EOF
 build() {
   local start=$(date +%s.%N)
   bazel --output_user_root="$directory/out" build --disk_cache= --jobs=4 --noshow_progress --verbose_failures \
-    --execution_log_json_file="$directory/log.json" //:prog //:ordinary > "$directory/build.log" 2>&1 || { tail -30 "$directory/build.log"; exit 1; }
+    --//:groups="${GROUPS_PER_ELEMENT:-0}" --execution_log_json_file="$directory/log.json" //:prog //:ordinary > "$directory/build.log" 2>&1 || { tail -30 "$directory/build.log"; exit 1; }
   python3 - "$directory/log.json" "$(echo "$(date +%s.%N) - $start" | bc)" "$1" <<'EOF'
 import collections, json, sys
 text, at, ran = open(sys.argv[1]).read(), 0, collections.Counter()

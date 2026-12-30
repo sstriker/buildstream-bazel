@@ -10,12 +10,6 @@
 // traces of build-tracer, which tell what compilers a build runs. With --runnable,
 // it ignores those that don't run, and it's fine if there are none.
 //
-//	recognize-toolchain converge [--sources sources.json] --out stages.json <element>=<toolchains.json>...
-//
-// This writes the different toolchains among those of all elements: what elements
-// each is from, which one built it, which others have the same files, and what uses
-// it. The sources are lists of the elements that others consist of, by name.
-//
 // See docs/design/toolchains.md.
 package main
 
@@ -37,15 +31,10 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) > 0 {
-		switch args[0] {
-		case "inspect":
-			return inspect(args[1:])
-		case "converge":
-			return converge(args[1:])
-		}
+	if len(args) == 0 || args[0] != "inspect" {
+		return fmt.Errorf("the first argument has to be inspect")
 	}
-	return fmt.Errorf("the first argument has to be inspect or converge")
+	return inspect(args[1:])
 }
 
 func inspect(args []string) error {
@@ -115,41 +104,6 @@ func traced(paths []string) ([]recognize.Compiler, error) {
 		result = append(result, drivers...)
 	}
 	return result, nil
-}
-
-func converge(args []string) error {
-	flags := flag.NewFlagSet("converge", flag.ContinueOnError)
-	sources := flags.String("sources", "", "JSON file with lists of the elements that others consist of")
-	out := flags.String("out", "", "file to write")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if *out == "" {
-		return fmt.Errorf("--out is missing")
-	}
-	consists := map[string][]string{}
-	if *sources != "" {
-		if err := read(*sources, &consists); err != nil {
-			return err
-		}
-	}
-	uses := map[string][]*recognize.Toolchain{}
-	for _, argument := range flags.Args() {
-		element, path, ok := strings.Cut(argument, "=")
-		if !ok {
-			return fmt.Errorf("%s doesn't have the form <element>=<path>", argument)
-		}
-		var toolchains []*recognize.Toolchain
-		if err := read(path, &toolchains); err != nil {
-			return err
-		}
-		uses[element] = toolchains
-	}
-	stages, err := recognize.Converge(uses, consists)
-	if err != nil {
-		return err
-	}
-	return write(*out, map[string]any{"toolchains": stages})
 }
 
 func read(path string, value any) error {

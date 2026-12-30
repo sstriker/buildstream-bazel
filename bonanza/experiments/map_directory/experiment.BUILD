@@ -1,10 +1,16 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary")
-load(":element.bzl", "element", "element_library")
+load(":element.bzl", "element", "element_library", "groups_flag")
 
 exports_files([
     "element.py",
     "stand-in",
 ])
+
+groups_flag(
+    name = "groups",
+    build_setting_default = 0,
+    visibility = ["//visibility:public"],
+)
 
 element(
     name = "gen",

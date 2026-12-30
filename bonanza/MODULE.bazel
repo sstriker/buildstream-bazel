@@ -612,7 +612,6 @@ use_repo(
     "needed_7",
     "profiled_sdk",
     "sdk_toolchains",
-    "toolchains_sdk",
 )
 
 register_toolchains(

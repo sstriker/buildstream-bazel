@@ -22,8 +22,9 @@ have to be built either, if its converter tells what it installs.
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "source_programs")
 load("@bonanza_freedesktop_sdk//:sources.bzl", "source_directories")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "is_toolchain")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
+load(":compilers.bzl", "read_compiler")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
 load(":introspected_element.bzl", "attempts", "interface_name", "introspection_path")
 load(":names.bzl", "repository_name")
@@ -65,6 +66,9 @@ def _bst_element_impl(rctx):
 
     # Repositories of other elements are of the same module extension.
     prefix = rctx.name.removesuffix(repository)
+    compiler = {"parts": {}, "stage": "", "without_libc": False}
+    if element["type"] == "build":
+        compiler = read_compiler(rctx, prefix, repository)
 
     def package_path(name):
         # Commands get executed in the parent directory of external/.
@@ -96,7 +100,7 @@ def _bst_element_impl(rctx):
     if recording:
         reads = json.decode(rctx.read(recording + "/reads.json"))
         for name, files in reads.items():
-            if is_toolchain(name, files):
+            if is_toolchain(compiler, name, files):
                 system_libraries += [f for f in files if f.endswith((".a", ".so"))]
             elif name:
                 dependencies[name] = {
@@ -128,10 +132,10 @@ def _bst_element_impl(rctx):
         "repository": repository,
         "sources": _directory(rctx, rctx.attr.sources) + "/sources" if rctx.attr.sources else "",
         "source_programs": programs,
-        "stage": stage_of(element) or "",
+        "stage": compiler["stage"],
         "system_libraries": system_libraries,
         "toolchain_copts": COMMON_COPTS,
-        "without_libc": stage_of(element) in STAGES_WITHOUT_LIBC,
+        "without_libc": compiler["without_libc"],
     }
     rctx.file("options.json", json.encode(options))
     run_in_rootfs(

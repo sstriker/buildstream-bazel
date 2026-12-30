@@ -233,6 +233,51 @@ def link_unit(compiler, recipe, output, *pairs):
     shutil.copy("/mnt/tmp/program", output)
 
 
+def distribute(*arguments):
+    """Divides what there is to compile, together with the files that it needs."""
+    *groups, units, sources, generated = arguments
+    directories = {"sources": sources, "generated": generated}
+    for group in groups:
+        os.makedirs(f"{group}/units")
+    for unit in sorted(os.listdir(f"{units}/compile")):
+        group = groups[int(unit, 16) % len(groups)]
+        shutil.copytree(f"{units}/compile/{unit}", f"{group}/units/{unit}")
+        for name, _ in files(f"{units}/compile/{unit}/needs"):
+            kind, _, path = name.partition("/")
+            copy(f"{directories[kind]}/{path}", f"{group}/files/{name}")
+
+
+def separately(*command):
+    subprocess.run([sys.executable, os.path.abspath(__file__), *command], check=True)
+
+
+def compile_group(output, compiler, group):
+    os.makedirs(output, exist_ok=True)
+    for unit in sorted(os.listdir(f"{group}/units")):
+        needs = [a for name, _ in files(f"{group}/units/{unit}/needs") for a in (name, f"{group}/files/{name}")]
+        separately("compile", compiler, f"{group}/units/{unit}/recipe.json", f"{output}/{unit}.o", *needs)
+
+
+def link_all(programs, libraries, compiler, units, dependencies, *objects):
+    dependencies = json.loads(dependencies)
+    paths = {name.removesuffix(".o"): path for directory in objects for name, path in files(directory)}
+    for kind, output in (("programs", programs), ("libraries", libraries)):
+        os.makedirs(output, exist_ok=True)
+        if not os.path.isdir(f"{units}/{kind}"):
+            continue
+        for name in sorted(os.listdir(f"{units}/{kind}")):
+            unit = f"{units}/{kind}/{name}"
+            pairs = [a for o, _ in files(f"{unit}/objects") for a in ("objects/" + o, paths[o])]
+            for need, _ in files(f"{unit}/needs"):
+                _, dependency, library = need.split("/")
+                pairs += [need, f"{dependencies[dependency]}/{library}"]
+            separately("link", compiler, f"{unit}/recipe.json", f"{output}/{name}", *pairs)
+
+
+# These run some of the others.
+if sys.argv[1] in ("compile_group", "distribute", "link_all"):
+    globals()[sys.argv[1]](*sys.argv[2:])
+    sys.exit()
 COMMANDS = {"compile": compile_unit, "configure": configure, "convert": convert, "link": link_unit, "narrow": narrow}
 if sys.argv[1] in COMMANDS:
     os.execv("/usr/bin/unshare", ["unshare", "-rm", sys.executable, os.path.abspath(__file__), "in", *sys.argv[1:]])

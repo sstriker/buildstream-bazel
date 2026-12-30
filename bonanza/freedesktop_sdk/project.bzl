@@ -15,6 +15,7 @@ If the root module has a project, that's the one to build. There can be a single
 repositories are named after elements.
 """
 
+load(":repositories.bzl", "artifact_name")
 load(":sources.bzl", "run_in_network")
 
 def _buildstream_impl(rctx):
@@ -141,35 +142,43 @@ def _common_flags(lock):
     return [flag for flag in common.split(" ") if flag and flag not in _OWN_FLAGS]
 
 _SETTINGS = """\
-load("{toolchains}", _COMPILER_ELEMENTS = "COMPILER_ELEMENTS", _TOOLCHAINS = "TOOLCHAINS")
-
-COMPILER_ELEMENTS = _COMPILER_ELEMENTS
-TOOLCHAINS = _TOOLCHAINS
-
 # Flags that nearly all elements have.
 COMMON_COPTS = {copts}
 
 RUST_COMPILER = {rust}
 RUST_COMPILER_PARTS = {rust_parts}
+
+# Names of compilers, by the element that they are named after.
+STAGES = {stages}
+
+# Elements not to convert before they get built.
+WHOLE_ELEMENTS = {whole}
 """
 
+def _sandboxes(order, elements):
+    """Returns which elements have others in their sandbox, by index in the order of the build."""
+    indexes = {}
+    for index, name in enumerate(order):
+        for dependency in {name: None for _, names in elements[name]["layout"] for name in names}:
+            indexes.setdefault(dependency, []).append(index)
+    return {"elements": order, "indexes": indexes}
+
 def _project_settings_impl(rctx):
-    toolchains = ":toolchains.bzl"
-    if rctx.attr.toolchains:
-        toolchains = str(rctx.attr.toolchains)
-    else:
-        rctx.file("toolchains.bzl", "COMPILER_ELEMENTS = {}\n\nTOOLCHAINS = []\n")
+    lock = json.decode(rctx.read(rctx.path(rctx.attr.elements)))
+    order = [name for name in lock["order"] if lock["elements"][name].get("type") == "build"]
     rctx.file("settings.bzl", _SETTINGS.format(
-        copts = repr(_common_flags(json.decode(rctx.read(rctx.path(rctx.attr.elements))))),
+        copts = repr(_common_flags(lock)),
         rust = repr(rctx.attr.rust_compiler),
         rust_parts = repr(rctx.attr.rust_compiler_parts),
-        toolchains = toolchains,
+        stages = repr({name: artifact_name(name).removeprefix("artifact_") for name in order}),
+        whole = repr({name: None for name in rctx.attr.whole}),
     ))
+    rctx.file("sandboxes.json", json.encode(_sandboxes(order, lock["elements"])))
     if rctx.attr.needed:
         rctx.symlink(rctx.attr.needed, "needed.json")
     else:
         rctx.file("needed.json", json.encode({"needed": {}, "partly_known": []}))
-    rctx.file("BUILD.bazel", """exports_files(["needed.json"])\n""")
+    rctx.file("BUILD.bazel", """exports_files(["needed.json", "sandboxes.json"])\n""")
 
 project_settings = repository_rule(
     implementation = _project_settings_impl,
@@ -179,7 +188,7 @@ project_settings = repository_rule(
         "needed": attr.label(),
         "rust_compiler": attr.string(),
         "rust_compiler_parts": attr.string_list(),
-        "toolchains": attr.label(),
+        "whole": attr.string_list(),
     },
 )
 
@@ -196,7 +205,6 @@ _project = tag_class(
         "sha256": attr.string(),
         "strip_prefix": attr.string(),
         "targets": attr.string_list(doc = "Elements to build, including what these need. The default is what BuildStream builds."),
-        "toolchains": attr.label(doc = "The output of update_toolchains.py."),
         "urls": attr.string_list(),
     },
 )
@@ -207,6 +215,7 @@ _element = tag_class(
         "command_changes": attr.string_dict(doc = "Regular expressions, and what to replace what matches by. Each has to match a single command."),
         "jobs": attr.int(doc = "The number of jobs, instead of that of the project."),
         "name": attr.string(mandatory = True),
+        "whole": attr.bool(doc = "Whether not to try to convert it before it gets built, as it uses what it builds. This only saves time."),
     },
 )
 
@@ -244,7 +253,7 @@ def _bst_impl(mctx):
         needed = project.needed,
         rust_compiler = project.rust_compiler,
         rust_compiler_parts = project.rust_compiler_parts,
-        toolchains = project.toolchains,
+        whole = [element.name for element in changes if element.whole],
     )
 
 bst = module_extension(

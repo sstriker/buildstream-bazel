@@ -63,6 +63,8 @@ type Element struct {
 	ComponentType   string                       `json:"component-type"`
 	ComponentIDs    []string                     `json:"component-ids"`
 	Metadata        map[string]map[string]string `json:"metadata"`
+	// Order has the names of those in the layout, with what builds others first.
+	Order []string `json:"order"`
 
 	// What its commands run with, and these, which can depend on the worker.
 	environment       map[string]string

@@ -24,12 +24,9 @@ directory instead of a URL.
 
 In [`bonanza/`](../../bonanza/README.md), elements are repositories that get evaluated once
 something needs them, which obtain sources, convert, and fall back to the commands of the
-element. The name of the module is still that of freedesktop-sdk. What a person still runs is:
-
-| What | Why it isn't part of the build |
-| --- | --- |
-| `update_toolchains.py`, which writes `toolchains.bzl` | It seemed that Bazel has to know compilers up front |
-| `update_needed.py`, which writes `needed.json` | It is about earlier builds. Without it, those only take longer |
+element. The name of the module is still that of freedesktop-sdk. What a person still runs is
+`update_needed.py`, which writes `needed.json`. That is about earlier builds: without it, builds
+only take longer.
 
 `resolve.py` runs as part of the build, unless `bst.project()` has its output already.
 freedesktop-sdk still has that, so that a new cluster doesn't start with loading it.
@@ -99,47 +96,22 @@ Nothing evaluates that label, until a target chooses the toolchain. So what has 
 up front is which names there can be, not what they stand for.
 
 **The names are those of elements.** The project gives these, without building anything. There
-is a declaration for each element that builds something, and one platform with its
-constraint. Most of them never get used.
+is a declaration for each element that builds something, and a platform with its constraint.
+Most of them never get used.
 
-**The repository of an element finds its compiler.** Before it converts anything:
-
-1. `recognize-toolchain` inspects the sandbox, and tells which elements the compiler consists
-   of. As for conversions, the sandbox has interfaces, and only what the compiler consists
-   of has to be built.
-2. Of all elements that have these in their sandbox, take the one with the fewest others, and
-   the first in the order of the build if there are several. Layouts tell, so this doesn't
-   evaluate anything else. That element gives the name.
-3. `BUILD` files get the constraint with that name.
-
-So elements with the same compiler use the same name, and share what they compile. The
-repository behind a name inspects the sandbox of that element in turn, and assembles the
-compiler. It fails if that consists of something else.
-
-For freedesktop-sdk, this gives the same as `toolchains.bzl`. For each of its compilers, the
-element with the name has that same compiler:
-
-| Compiler | Used by | Name |
-| --- | --- | --- |
-| Seed | 29 | `bootstrap/gnu-config` |
-| `gcc-stage1`, before there is a C library | 1 | `bootstrap/glibc` |
-| `gcc-stage1` | 1 | `bootstrap/libxcrypt` |
-| `gcc-stage2` | 27 | `bootstrap/zstd` |
-| `gcc-stage2`, with the actual `libgcc_s` | 1 | `bootstrap/binutils` |
-| `bootstrap/gcc` | 13 | `components/m4` |
-| `components/gcc` | 576 | `components/sign-file` |
-| Seed for i686 | 25 | `bootstrap/gnu-config` of the junction |
-| `gcc-stage1` for i686 | 1 | `bootstrap/glibc` of the junction |
-
-The seeds have the same files, which `toolchains.bzl` knows, so uses one. Here, the second
-has a name of its own, and what uses it compiles again. If that matters, the repository behind
-a name can compare the files with those of names that precede it, and be an alias.
+**The compiler of an element is a repository.** `inspected_compiler()` finds out what it is,
+by asking the compiler in the sandbox. Only what that consists of has to be built.
+`element_compiler()` gives it the name of the first element that has the same one, and
+conversions put a constraint with that name in `BUILD` files. So elements with the same
+compiler share a toolchain, which has that compiler assembled once something gets compiled.
+[Recognizing toolchains](toolchains.md#what-the-rules-use) has the details.
 
 To find out:
 
 - What 789 declarations and platforms cost. Elements have 509 different sandboxes, so there
   could be fewer.
-- What it costs to inspect the sandbox of each element. `toolchains.bzl` only needs 15.
+- What it costs to inspect the sandbox of each element. A file with all compilers took 15 of
+  these, but had to be updated by hand.
 
 ## What is specific to a project
 
@@ -151,7 +123,8 @@ To find out:
 - The Rust compiler is the name of an element, and those of what it needs. A recognizer,
   like GCC and Clang have, would make that unnecessary.
 - The number of jobs, and changes of commands, are optional.
-- `needed.json` is optional as well.
+- `needed.json` is optional as well. So is telling which elements to build whole, as they use
+  what they build: a conversion finds out, but only once it has tried.
 
 ## Go instead of Python
 
@@ -193,14 +166,13 @@ the output for real elements of freedesktop-sdk.
 
 ## Steps
 
-1. Find compilers upon use, instead of in `toolchains.bzl`.
-2. Try all of this on a cluster, with a small set of elements. After that, have
+1. Try all of this on a cluster, with a small set of elements. After that, have
    freedesktop-sdk load without its `elements.json`.
-3. Port conversions to Go.
-4. Give the rules a module of their own, `rules_buildstream`, apart from the settings of
+2. Port conversions to Go.
+3. Give the rules a module of their own, `rules_buildstream`, apart from the settings of
    freedesktop-sdk.
-5. Consider the loader in Go.
+4. Consider the loader in Go.
 
 A project of eight elements builds with Bazel, without anything but `bst.project()`. It has a
 junction, a patch, a library with a filter, a program that uses it and an image. Neither the
-library nor the program gets built whole.
+library nor the program gets built whole, and they get compiled by the project's own compiler.

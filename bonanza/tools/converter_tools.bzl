@@ -20,6 +20,7 @@ _TOOLS = {
     "convert-element-pyproject": "./converter/cmd/convert-element-pyproject",
     "convert-element-trace": "./cmd/convert-element-trace",
     "fetch-container-image": "./cmd/fetch-container-image",
+    "inspect-compiler": "./cmd/inspect-compiler",
     "recognize-toolchain": "./converter/cmd/recognize-toolchain",
     "stage-cargo2": "./cmd/stage-cargo2",
     "stage-go-mod-vendor": "./cmd/stage-go-mod-vendor",

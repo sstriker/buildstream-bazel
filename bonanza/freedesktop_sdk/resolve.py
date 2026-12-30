@@ -326,6 +326,22 @@ def set_public_data(element, domain, data):
     element._Element__dynamic_public[domain] = data
 
 
+def build_order(elements):
+    """Returns the names of elements, with those that others need first.
+
+    It hardly depends on others whether one element precedes another."""
+    depths = {}
+
+    def depth(name):
+        if name not in depths:
+            depths[name] = 1 + max(
+                (depth(d) for _, names in elements[name].get("layout", []) for d in names if d in elements), default=0)
+        return depths[name]
+
+    # Depths of elements are at most those of BuildStream, which recurses as well.
+    return sorted(elements, key=lambda name: (depth(name), name))
+
+
 def main():
     settings_path, output = sys.argv[1:]
     with open(settings_path, encoding="utf-8") as f:
@@ -363,6 +379,7 @@ def main():
         f.write("{\n")
         for key, values in shared.items():
             f.write("%s: [\n%s\n],\n" % (json.dumps(key), ",\n".join(map(json.dumps, values))))
+        f.write('"order": [\n%s\n],\n' % ",\n".join(map(json.dumps, build_order(elements))))
         f.write('"elements": {\n')
         f.write(",\n".join(
             "%s: %s" % (json.dumps(name), json.dumps(elements[name], sort_keys=True))

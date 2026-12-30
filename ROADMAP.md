@@ -109,8 +109,7 @@ transition cleanly.
     come from converted targets as well. By estimate, that leaves 8 to 10 of the 89 whole
     builds that `oci/layers/minimal` takes. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
-    has an experiment and the order of steps. It needs `ctx.actions.map_directory()`, which
-    Bazel 9 has and Bonanza lacks.
+    has an experiment and the order of steps. The first is to run that experiment on Bonanza.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).
@@ -142,10 +141,10 @@ transition cleanly.
   See [`docs/design/buildstream-project-ruleset.md`](docs/design/buildstream-project-ruleset.md),
   which also has the order in which to port the scripts of `bonanza/` from Python to Go.
   `bst.project()` loads a project as part of the build. What remains:
-  - Find compilers once something uses them. Other projects than freedesktop-sdk don't use
-    their own compiler for converted targets until then, unless `update_toolchains.py`
-    wrote down what there is.
-  - Try it on a cluster. So far, only Bazel has loaded and built another project.
+  - Try it on a cluster. So far, only Bazel has loaded and built another project. That goes
+    for finding compilers once something uses them too, which adds a step for each element.
+  - `inspect-compiler` goes by the names of compilers and what commands mention. An
+    element that runs another one than that gets the wrong toolchain, and nothing checks it.
   - `recognize-toolchain` finds out about GCC and Clang only, so a project has to name its
     Rust compiler.
   - The names of repositories are fixed, so there can only be one project. So are

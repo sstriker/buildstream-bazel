@@ -180,7 +180,8 @@ func copyProgram(from, to string) error {
 	return os.WriteFile(to, data, 0o755)
 }
 
-func quote(s string) string {
+// Quote returns a word for use in a command of a shell.
+func Quote(s string) string {
 	if unquoted.MatchString(s) {
 		return s
 	}
@@ -227,7 +228,7 @@ func (t *tracker) stage(b *Build) error {
 		}
 		switch {
 		case kind == "program" || kind == "link" && strings.Contains(file, "/bin/"):
-			err = replace(full, fmt.Sprintf(placeholderProgram, quote(name)), 0o755)
+			err = replace(full, fmt.Sprintf(placeholderProgram, Quote(name)), 0o755)
 		case compiledFile.MatchString(file):
 			err = replace(full, "#error placeholder of "+name+"\n", 0o644)
 		}
@@ -401,12 +402,12 @@ func (t *tracker) run(b *Build, command string, environment map[string]string, d
 }
 
 // runTraced runs a command that gets recorded, which writes a trace.
-func (t *tracker) runTraced(b *Build, command string, wrapper []string, trace string) error {
+func (t *tracker) runTraced(b *Build, command string, environment map[string]string, directory string, wrapper []string, trace string) error {
 	reads := b.temporary + "/reads.json"
 	if err := removeOld(reads); err != nil {
 		return err
 	}
-	err := b.execute(command, b.Element.environment, b.Element.Directory, wrapper)
+	err := b.execute(command, environment, directory, wrapper)
 	if len(t.files) == 0 {
 		return err
 	}

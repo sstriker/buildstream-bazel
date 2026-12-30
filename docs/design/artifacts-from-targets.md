@@ -344,8 +344,6 @@ This is about the 89 whole builds that `oci/layers/minimal` still takes. They ar
 
 Of the 71, 63 have a converter. They get built as a whole only because the commands of
 repository rules can't use outputs of targets. If converters were actions, they could.
-Bazel has `ctx.actions.map_directory()`, with which an action's output determines what
-other actions there are. Bonanza doesn't have it.
 [Conversions as actions](conversions-as-actions.md) is a design for that, with an experiment.
 
 **Alternatives that this doesn't choose:**

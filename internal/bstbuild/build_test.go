@@ -86,8 +86,8 @@ func TestImportFilterStack(t *testing.T) {
 
 func TestQuote(t *testing.T) {
 	for text, want := range map[string]string{"a-b": "a-b", "a b": "'a b'", "it's": `'it'"'"'s'`, "": "''"} {
-		if got := quote(text); got != want {
-			t.Errorf("quote(%q) = %s instead of %s", text, got, want)
+		if got := Quote(text); got != want {
+			t.Errorf("Quote(%q) = %s instead of %s", text, got, want)
 		}
 	}
 }
@@ -175,6 +175,34 @@ func TestPlaceholders(t *testing.T) {
 		check(t, err)
 		if needed, err := b.Execute(kinds["script"]); err != nil || !reflect.DeepEqual(needed, test.needed) {
 			t.Errorf("%s needs %v instead of %v (%v)", test.command, needed, test.needed, err)
+		}
+	}
+}
+
+// The interface has a marker instead of the contents of a header, without saying so.
+func TestTrackNarrowed(t *testing.T) {
+	base := createSandbox(t)
+	for _, test := range []struct {
+		content string
+		tracked bool
+	}{
+		{marker + "library.h\n", true},
+		{"#define LIBRARY\n", false},
+	} {
+		library := createLibrary(t, test.content)
+		library.Interface, library.Built = &artifact.Interface{}, false
+		t.Chdir(t.TempDir())
+		b, err := New(parseElement(t, command), Paths{Output: "artifact"}, map[string]*artifact.Artifact{"base.bst": base, "library.bst": library}, t.Output())
+		check(t, err)
+		check(t, b.StageDependencies())
+		owners, err := b.Owners()
+		check(t, err)
+		check(t, b.TrackNarrowed(owners))
+		if got := b.interfaces.isPlaceholder(b, "/usr/library"); got != test.tracked {
+			t.Errorf("%q is a placeholder: %v", test.content, got)
+		}
+		if data, err := os.ReadFile(b.Stage.Root + "/usr/library"); err != nil || strings.HasPrefix(string(data), "#error") != test.tracked {
+			t.Errorf("%q became %q, %v", test.content, data, err)
 		}
 	}
 }

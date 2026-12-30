@@ -26,5 +26,4 @@ exports_files([
     "resolve.py",
     "rust_toolchain.py",
     "toolchain.py",
-    "toolchains.bzl",
 ])

@@ -196,7 +196,7 @@ func (b *Build) record() error {
 	reads := map[string]bool{}
 	for i, command := range e.commandsToExecute {
 		trace := fmt.Sprintf("%d.trace", i)
-		if err := b.interfaces.runTraced(b, command, []string{
+		if err := b.interfaces.runTraced(b, command, e.environment, e.Directory, []string{
 			"/tmp/build-tracer", "--out", "/tmp/" + trace, "--out-reads", "/tmp/reads.json",
 			"--out-generated", "/tmp/generated", "--source-root", e.BuildRoot, "--",
 		}, trace); err != nil {

@@ -1,4 +1,4 @@
-load("//:stages.bzl", "STAGES")
+load("//:stages.bzl", "stages")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -11,5 +11,5 @@ constraint_setting(name = "stage")
         name = stage,
         constraint_setting = ":stage",
     )
-    for stage in STAGES
+    for stage in stages().values()
 ]

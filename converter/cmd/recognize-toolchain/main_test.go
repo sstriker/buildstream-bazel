@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestInspectAndConverge(t *testing.T) {
+func TestInspectTraces(t *testing.T) {
 	gcc, err := exec.LookPath("gcc")
 	if err != nil {
 		t.Skip("there is no gcc")
@@ -22,24 +22,18 @@ func TestInspectAndConverge(t *testing.T) {
 	if err := run([]string{"inspect", "--traces", "--files", "--out", path("a.json"), path("0.trace")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"converge", "--out", path("stages.json"), "a.bst=" + path("a.json"), "b.bst=" + path("a.json")}); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path("stages.json"))
+	data, err := os.ReadFile(path("a.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var result struct {
-		Toolchains []struct {
-			Family string
-			Files  []string
-			UsedBy []string `json:"used_by"`
-		}
+	var result []struct {
+		Family string
+		Files  []string
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Toolchains) != 1 || len(result.Toolchains[0].UsedBy) != 2 || result.Toolchains[0].Files != nil {
+	if len(result) != 1 || result[0].Family != "gcc" || len(result[0].Files) == 0 {
 		t.Errorf("got %s", data)
 	}
 }
@@ -58,7 +52,7 @@ func TestRunnable(t *testing.T) {
 }
 
 func TestArguments(t *testing.T) {
-	for _, args := range [][]string{nil, {"other"}, {"inspect"}, {"converge"}, {"converge", "--out", "x", "a.bst"}} {
+	for _, args := range [][]string{nil, {"other"}, {"inspect"}} {
 		if err := run(args); err == nil {
 			t.Errorf("run(%q) has to fail", args)
 		}

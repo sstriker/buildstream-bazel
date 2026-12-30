@@ -9,10 +9,11 @@ from the previous one, as actions of a single build with plain Bazel 9.
 This builds everything, makes some edits to copies of the sources, and lists which actions
 run after each. It needs Go, GCC, m4 and `unshare`, as actions run in a namespace of their
 own. It takes about a minute. If the environment variable `FLEX` is set, that directory has
-the sources of flex, instead of it being downloaded.
+the sources of flex, instead of it being downloaded. With `GROUPS_PER_ELEMENT=8`, it compiles
+each element in 8 groups instead of using `map_directory()`.
 
 - `element.bzl`: the rule `element()`. `_run_units()` creates the actions for compiling and
-  linking. `element_library()` is a library of an element, for other rules to depend on.
+  linking, and `_run_groups()` those for groups. `element_library()` is a library of an element, for other rules to depend on.
 - `element.py`: the commands of all actions.
 - `gen`, `prog`: the small projects. `ordinary.c` is for a `cc_binary()` that uses flex's library.
 

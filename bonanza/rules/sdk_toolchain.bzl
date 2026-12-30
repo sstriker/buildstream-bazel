@@ -1,8 +1,9 @@
-"""A repository with a compiler of freedesktop-sdk, for use without a sandbox."""
+"""A repository with a compiler of the project, for use without a sandbox."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
+load(":element_compiler.bzl", "read_toolchain")
 
 _BUILD = """\
 load("@bonanza_freedesktop_sdk//:cc_config.bzl", "sdk_cc_config")
@@ -44,16 +45,26 @@ cc_toolchain(
 )
 """
 
+def toolchain_name(stage):
+    """Returns the name of the sdk_toolchain() of a compiler."""
+    return "sdk_toolchain_" + stage
+
 def _sdk_toolchain_impl(rctx):
-    rctx.file("layout.json", rctx.attr.layout)
+    toolchain = read_toolchain(rctx, rctx.name.removesuffix(toolchain_name(rctx.attr.stage)), rctx.attr.element_name)["toolchain"]
+    if not toolchain:
+        fail("There is no compiler in the sandbox of {}".format(rctx.attr.element_name))
+    rctx.file("layout.json", json.encode([
+        [location, [name for name in names if name in toolchain["providers"]]]
+        for location, names in json.decode(rctx.attr.layout)
+    ]))
     python = rootfs_python(rctx.path(rctx.attr._enter))
 
     # Don't use the rootfs as the root directory: mounting the repository and
     # artifacts there would prevent creating hard links to files.
     result = rctx.execute(
-        python.command + [rctx.path(rctx.attr.script), "layout.json", ",".join(rctx.attr.languages), "toolchain"] + [
-            "{}={}".format(name, artifact_path(rctx, build_file))
-            for name, build_file in rctx.attr.elements.items()
+        python.command + [rctx.path(rctx.attr.script), "layout.json", ",".join(toolchain["links"]), "toolchain"] + [
+            "{}={}".format(name, artifact_path(rctx, Label(rctx.attr.dependencies[name])))
+            for name in toolchain["providers"]
         ],
         environment = python.environment,
         timeout = 1800,
@@ -71,15 +82,13 @@ def _sdk_toolchain_impl(rctx):
 
 sdk_toolchain = repository_rule(
     implementation = _sdk_toolchain_impl,
+    doc = "The compiler that the element which it is named after uses, as found by inspected_compiler().",
     attrs = {
-        "elements": attr.string_keyed_label_dict(
-            mandatory = True,
-            doc = "Names of the elements that the compiler consists of, and BUILD files of their artifact().",
-        ),
-        "languages": attr.string_list(mandatory = True, doc = "Those that it can link programs of. Without any, it can only compile C."),
-        "layout": attr.string(mandatory = True, doc = "Where to stage these."),
+        "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
+        "element_name": attr.string(mandatory = True, doc = "The element that it is named after."),
+        "layout": attr.string(mandatory = True, doc = "The layout of the sandbox of that element."),
         "script": attr.label(mandatory = True, doc = "The path of toolchain.py."),
-        "stage": attr.string(mandatory = True),
+        "stage": attr.string(mandatory = True, doc = "The name of the compiler."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

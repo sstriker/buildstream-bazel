@@ -13,6 +13,14 @@ ElementInfo = provider(
     },
 )
 
+BuildSettingInfo = provider(doc = "The value of a flag.", fields = ["value"])
+
+groups_flag = rule(
+    implementation = lambda ctx: BuildSettingInfo(value = ctx.build_setting_value),
+    build_setting = config.int(flag = True),
+    doc = "In how many groups to compile an element. With 0, this uses map_directory() instead.",
+)
+
 def _children(expanded):
     """Returns the files of a directory by their path in it."""
     start = len(expanded.directory.path) + 1
@@ -67,6 +75,27 @@ def _run_units(template_ctx, input_directories, output_directories, additional_i
                 "Linking",
             )
 
+def _run_groups(directory, run, count, units, sources, generated, libraries_of, toolchain):
+    """Does the same as _run_units() with a fixed number of actions, for any version of Bazel.
+
+    What there is to compile gets divided over groups by the hash of its name. Each group has
+    a directory with everything that it needs, so only repeats after an edit of that."""
+    groups = [directory("group_{}".format(i)) for i in range(count)]
+    run("Distribute", "distribute", [units, sources, generated], groups, [units.path, sources.path, generated.path])
+    compiler = toolchain.compiler_executable
+    objects = [directory("objects_{}".format(i)) for i in range(count)]
+    for group, output in zip(groups, objects):
+        run("CompileGroup", "compile_group", depset([group], transitive = [toolchain.all_files]), [output], [compiler, group.path])
+    programs, libraries = directory("programs"), directory("libraries")
+    run(
+        "LinkAll",
+        "link_all",
+        depset([units] + objects + libraries_of.values(), transitive = [toolchain.all_files]),
+        [programs, libraries],
+        [compiler, units.path, json.encode({n: d.path for n, d in libraries_of.items()})] + [o.path for o in objects],
+    )
+    return programs, libraries
+
 def _element_impl(ctx):
     name = ctx.label.name
 
@@ -118,16 +147,21 @@ def _element_impl(ctx):
 
     # The compiler is that of the toolchain which Bazel selects, and not that of the dry run.
     toolchain = find_cc_toolchain(ctx)
-    objects, built_programs, libraries = directory("objects"), directory("programs"), directory("libraries")
-    ctx.actions.map_directory(
-        mnemonic = "RunUnit",
-        implementation = _run_units,
-        input_directories = {"generated": generated, "sources": sources, "units": units} |
-                            {"deps/" + d.label.name: d[ElementInfo].libraries for d in ctx.attr.deps},
-        output_directories = {"libraries": libraries, "objects": objects, "programs": built_programs},
-        tools = {"script": ctx.file._script, "toolchain": toolchain.all_files},
-        additional_params = {"compiler": toolchain.compiler_executable, "name": name},
-    )
+    libraries_of = {d.label.name: d[ElementInfo].libraries for d in ctx.attr.deps}
+    groups = ctx.attr._groups[BuildSettingInfo].value
+    if groups:
+        built_programs, libraries = _run_groups(directory, run, groups, units, sources, generated, libraries_of, toolchain)
+    else:
+        objects, built_programs, libraries = directory("objects"), directory("programs"), directory("libraries")
+        ctx.actions.map_directory(
+            mnemonic = "RunUnit",
+            implementation = _run_units,
+            input_directories = {"generated": generated, "sources": sources, "units": units} |
+                                {"deps/" + n: d for n, d in libraries_of.items()},
+            output_directories = {"libraries": libraries, "objects": objects, "programs": built_programs},
+            tools = {"script": ctx.file._script, "toolchain": toolchain.all_files},
+            additional_params = {"compiler": toolchain.compiler_executable, "name": name},
+        )
     return [
         DefaultInfo(files = depset([built_programs, libraries])),
         ElementInfo(interface = interface, libraries = libraries, programs = built_programs),
@@ -143,6 +177,7 @@ element = rule(
         "kept": attr.string_list(doc = "C sources that the build needs the contents of."),
         "srcs": attr.label_list(allow_files = True),
         "tools": attr.label_list(providers = [ElementInfo], doc = "Elements with programs that the build runs."),
+        "_groups": attr.label(default = "@//:groups"),
         "_script": attr.label(allow_single_file = True, default = "//:element.py"),
         "_stand_in": attr.label(allow_single_file = True, default = "//:stand-in"),
     },

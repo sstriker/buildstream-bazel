@@ -49,7 +49,6 @@ bst.project(
         "zstd",
     ],
     strip_prefix = "freedesktop-sdk-77d5b0009ea8631220372f2e90a5be3a4f0e87ef",
-    toolchains = "//:toolchains.bzl",
     urls = ["https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/archive/77d5b0009ea8631220372f2e90a5be3a4f0e87ef/freedesktop-sdk-77d5b0009ea8631220372f2e90a5be3a4f0e87ef.tar.gz"],
 )
 
@@ -59,22 +58,27 @@ bst.project(
 bst.element(
     name = "bootstrap/build/gcc-stage1.bst",
     jobs = 16,
+    whole = True,
 )
 bst.element(
     name = "bootstrap/build/gcc-stage2.bst",
     jobs = 16,
+    whole = True,
 )
 bst.element(
     name = "bootstrap/gcc.bst",
     jobs = 16,
+    whole = True,
 )
 bst.element(
     name = "bootstrap/glibc.bst",
     jobs = 16,
+    whole = True,
 )
 bst.element(
     name = "components/_private/gcc-base.bst",
     jobs = 12,
+    whole = True,
 )
 bst.element(
     name = "components/grpc.bst",
@@ -95,6 +99,7 @@ bst.element(
 bst.element(
     name = "cross-compilers/gcc-i686.bst",
     jobs = 16,
+    whole = True,
 )
 bst.element(
     name = "extensions/platform-vaapi-intel/intel-media-driver.bst",
@@ -158,6 +163,28 @@ bst.element(
 done' sh {} +
 \1""",
     },
+)
+
+# Parts of compilers, which compile their own libraries. The others of these are above.
+bst.element(
+    name = "bootstrap/binutils.bst",
+    whole = True,
+)
+bst.element(
+    name = "bootstrap/build/binutils-stage1.bst",
+    whole = True,
+)
+bst.element(
+    name = "bootstrap/linux-headers.bst",
+    whole = True,
+)
+bst.element(
+    name = "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/binutils-stage1.bst",
+    whole = True,
+)
+bst.element(
+    name = "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst",
+    whole = True,
 )
 use_repo(bst, "bst_buildstream", "bst_elements", "bst_project", "bst_settings")
 

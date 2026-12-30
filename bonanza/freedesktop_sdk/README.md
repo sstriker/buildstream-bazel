@@ -82,8 +82,23 @@ bst = use_extension("@bonanza_freedesktop_sdk//:project.bzl", "bst")
 bst.project(directory = "//:project.conf")
 ```
 
-`project.bzl` describes the other settings. All are optional. As long as there is no
-`toolchains`, targets use the compiler that Bazel finds, instead of that of the project.
+`project.bzl` describes the other settings, which are all optional. To have targets use the
+compilers of the project, register these too:
+
+```starlark
+elements = use_extension("@bonanza_rules//:extensions.bzl", "elements")
+use_repo(elements, "converted_sdk", "sdk_toolchains")
+register_toolchains("@sdk_toolchains//:all")
+register_execution_platforms("//:worker", "//compilers:all")
+```
+
+`//:worker` is the platform of your workers, and `compilers/BUILD.bazel` has a macro:
+
+```starlark
+load("@bonanza_freedesktop_sdk//:platforms.bzl", "compiler_platforms")
+
+compiler_platforms(parent = "//:worker")
+```
 
 ## Differences with BuildStream
 

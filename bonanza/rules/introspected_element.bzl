@@ -2,8 +2,9 @@
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "load_together")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "is_built_whole", "is_toolchain")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
+load(":compilers.bzl", "read_compiler")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name")
 
@@ -34,7 +35,7 @@ def source_converter(name, element):
         return "cargo"
 
     # These can't tell what they would do. Compilers mostly use what they build themselves.
-    if element["kind"] in ["autotools", "make", "makemaker", "manual", "modulebuild"] and not is_toolchain(name, []):
+    if element["kind"] in ["autotools", "make", "makemaker", "manual", "modulebuild"] and not is_built_whole(name):
         return "make"
     return None
 
@@ -276,9 +277,9 @@ each edit of the element, but attempts that use it only if one of these files ch
     },
 )
 
-def _repositories(dependencies):
+def _repositories(compiler, dependencies):
     """Returns the names of repositories that converted targets can refer to, by element."""
-    return {name: repository_name(name) for name in dependencies if not is_toolchain(name, ["/include/"])}
+    return {name: repository_name(name) for name in dependencies if not is_toolchain(compiler, name, ["/include/"])}
 
 def _artifact_paths(rctx, element, interfaces, built):
     """Returns the paths of what the sandbox has, by element: an interface, unless that doesn't suffice."""
@@ -303,6 +304,7 @@ def _configured_element_impl(rctx):
     python = rootfs_python(rootfs)
     attempt = rctx.attr.attempt
     prefix = rctx.name.removesuffix(configured_name(rctx.attr.repository, attempt))
+    compiler = read_compiler(rctx, prefix, rctx.attr.repository)
 
     def directory(name):
         return rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, name))).dirname
@@ -319,7 +321,7 @@ def _configured_element_impl(rctx):
         "element": element,
         "headers": "" if has_headers else str(directory(configure_headers_name(rctx.attr.repository, attempt))) + "/headers",
         "kept": str(directory(kept_name(rctx.attr.repository, attempt, configures = True))) + "/kept" if attempt else "",
-        "repositories": _repositories(rctx.attr.dependencies),
+        "repositories": _repositories(compiler, rctx.attr.dependencies),
     }
     sources = directory(configure_sources_name(rctx.attr.repository))
     for _ in range(len(interfaces) + 2):
@@ -382,6 +384,7 @@ def _introspected_element_impl(rctx):
     attempt = rctx.attr.attempt
     name = profiled_name(rctx.attr.repository) if rctx.attr.profile else introspected_name(rctx.attr.repository, attempt)
     prefix = rctx.name.removesuffix(name)
+    compiler = read_compiler(rctx, prefix, rctx.attr.repository)
 
     def directory(name):
         return rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, name))).dirname
@@ -389,7 +392,7 @@ def _introspected_element_impl(rctx):
     options = {
         "element": element,
         "package_path": "external/{}{}".format(prefix, rctx.attr.repository),
-        "repositories": _repositories(rctx.attr.dependencies),
+        "repositories": _repositories(compiler, rctx.attr.dependencies),
     }
     is_dry_run = rctx.attr.attempts > 1
     if is_dry_run:
@@ -398,7 +401,7 @@ def _introspected_element_impl(rctx):
             "kept": str(directory(kept_name(rctx.attr.repository, attempt))) + "/kept" if attempt else "",
             "repository": rctx.attr.repository,
             "toolchain_copts": COMMON_COPTS,
-            "without_libc": stage_of(element) in STAGES_WITHOUT_LIBC,
+            "without_libc": compiler["without_libc"],
         }
 
     # Elements that use this one, or are used by it, have the same prefix.

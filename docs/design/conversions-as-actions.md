@@ -1,7 +1,8 @@
 # Conversions as actions
 
-Status: proposal. An [experiment](#experiment) with plain Bazel 9 works. Bonanza lacks a
-feature that this needs, see [below](#what-bonanza-needs). This builds on
+Status: proposal. An [experiment](#experiment) with plain Bazel 9 works. It can do without
+`map_directory()`, which Bonanza lacks: [groups](#without-map_directory) take its place, at
+the cost of compiling somewhat more after an edit. Bonanza hasn't run it yet. This builds on
 [artifacts from converted targets](artifacts-from-targets.md), which has the terms and
 estimates that this uses.
 
@@ -33,7 +34,9 @@ installs the same, they don't repeat. All of this is estimated, not measured.
 ## The missing link
 
 An action has to declare its outputs before it runs, while a conversion finds out what
-there is to compile. Bazel 9 has a solution for this: `ctx.actions.map_directory()`. An
+there is to compile. There are two solutions, which use the same conversions. One is
+to have [a fixed number of groups](#without-map_directory) of what gets compiled. The other
+only exists in Bazel 9: `ctx.actions.map_directory()`. An
 action writes a directory, and Bazel then calls a function with the names of the files in
 it, which creates further actions. That happens during execution, so the first action can
 use anything that was built.
@@ -57,6 +60,37 @@ arguments, directory, environment and inputs of each command. So there is no nee
 converter for elements that use Autotools, Make or scripts: the output is another way to
 write down the same. Those of CMake and Meson know the same, from `compile_commands.json`
 and the like.
+
+### Without `map_directory()`
+
+An element has a fixed number of groups, such as 8, and these actions instead of one for each
+file:
+
+| Action | Output | Repeats after |
+| --- | --- | --- |
+| Distribute | A directory for each group, with recipes and the files that these need | Any edit in the element. It only copies files |
+| Compile a group | A directory with objects | An edit of what is in its directory |
+| Link | All programs and libraries | A change of any object, or of a library that it uses |
+
+The hash of a recipe tells which group it is in. So nothing has to be known up front: no list of
+files, and no failure if that is out of date. An action that compiles a group only has the
+directory of that group as an input, so the others don't repeat.
+
+What this loses:
+
+- **An edit compiles a group**, instead of one file: with 8 of these, on average an eighth of
+  the element. An edit of a header that all files use compiles the same as before.
+- **An edit links all programs of an element.** Most elements have few, but coreutils has
+  a hundred. Groups can also be used here, for programs that only need libraries of others.
+- **A large element needs more groups.** Rules know how many sources there are before anything
+  runs, so the number can follow from that. Each group is an action, also if it is empty.
+- **Less gets compiled at once**, unless the action for a group runs several compilers.
+
+It doesn't change how many elements get built whole, or where an edit stops.
+
+A single action per element is the same with one group. Then an edit compiles the whole
+element, which is worse than what the rules do now. It does skip `configure`, and dependents
+don't notice if the output is the same.
 
 ## The graph of an element
 
@@ -159,6 +193,26 @@ gets linked again after the edit in the library of flex, and after none of the o
 `gen` and `prog` have no `configure` script, so that action does nothing for them. For an
 element that does, it is most of the time that a changed tool costs.
 
+With `GROUPS_PER_ELEMENT=8`, `run.sh` uses groups. These are the times on one machine:
+
+| Edit | `map_directory()` | 8 groups |
+| --- | --- | --- |
+| None, first build | 22.4 s | 25.1 s |
+| None, again | 1.0 s | 1.1 s |
+| A comment in `gen.c` of flex | 2.2 s | 4.3 s |
+| A message in flex | 1.7 s | 2.9 s |
+| A comment that flex writes | 2.5 s | 5.2 s |
+| Code that flex writes | 3.0 s | 6.1 s |
+| The library of flex | 1.5 s | 3.4 s |
+| What `gen` writes | 1.4 s | 1.9 s |
+| A function of `prog` | 1.1 s | 1.4 s |
+| Data that `gen` reads | 1.2 s | 1.4 s |
+| A header of flex | 5.4 s | 7.6 s |
+
+The same elements get configured, converted, compiled and linked after each edit, and the
+program flex is identical. The 23 files of flex are in groups of 1 to 5. Each action compiles
+its files one after the other.
+
 What it showed about `map_directory()`:
 
 - It does what this needs: actions can use single files of a directory, objects can be
@@ -259,7 +313,10 @@ all of them.
 
 ## What Bonanza needs
 
-`ctx.actions` in Bonanza has no `map_directory()`. As it follows Bazel, that is a missing
+For groups, nothing that is known to be missing: it has `declare_directory()`, and actions
+can have directories as inputs. That it works still has to be tried.
+
+`map_directory()` would make edits cheaper, as each compiles one file. `ctx.actions` in Bonanza has no `map_directory()`. As it follows Bazel, that is a missing
 feature and not a decision, as far as known. Two parts of it exist: `declare_directory()`, and
 taking a single file from the output directory of an action (`fileAndDependenciesCopier`).
 What is missing:
@@ -297,16 +354,15 @@ this should first be discussed with those who develop Bonanza.
 
 ## Order
 
-1. Discuss `map_directory()` with the developers of Bonanza. Without it, the rest only
-   works with Bazel.
+1. Run the experiment with groups on Bonanza.
 2. With plain Bazel: have the dry run write `units` as well as BUILD files, and
    the elements of the local test use these in their own sandbox. Includes the retries for
    contents of sources.
 3. Try this for toolchains: Binutils, then glibc, then GCC in two stages. Each toolchain
    consists of what the previous one compiled.
-4. `map_directory()` in Bonanza.
-5. The base chain of freedesktop-sdk, which are the 71 elements above, on a cluster.
-6. CMake and Meson, for Python, LLVM and the like.
+4. The base chain of freedesktop-sdk, which are the 71 elements above, on a cluster. This also
+   tells what groups cost for large elements, and so whether `map_directory()` is worth it.
+5. CMake and Meson, for Python, LLVM and the like.
 
 ## What the Bazel Central Registry has
 
@@ -334,7 +390,7 @@ can differ. [Recognizing toolchains](toolchains.md) has where modules could fit 
 
 ## To decide
 
-- **Whether Bonanza should get this**, and who does it.
+- **Whether Bonanza should get `map_directory()`.** It isn't needed to start.
 - **Whether modules of the Bazel Central Registry may replace parts of toolchains.**
 - **Where the list of libraries and programs comes from.** The proposal is a file that a tool
   updates, as for `needed.json`.

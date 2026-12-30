@@ -38,7 +38,8 @@ The things you actually run.
 | `cmd/cmake-configure-file` | Bazel-time tool that emits the lifted `configure_file` genrule's output (template + values dict → rendered file). |
 | `converter/cmd/render-project-a` | Sibling renderer to write-a; emits project A only (research path). |
 | `converter/cmd/probe-cell`, `probe-cell-fixture` | cmake-probe-cell helpers used by the toolchain probe-skip cache. |
-| `converter/cmd/recognize-toolchain` | Finds out what the compilers in a sandbox consist of by asking them (GCC, Clang, and cross compilers of either), and which toolchains of several elements are the same. See [`design/toolchains.md`](design/toolchains.md). `bonanza/rules/inspected_toolchains.bzl` runs it. |
+| `converter/cmd/recognize-toolchain` | Finds out what the compilers in a sandbox consist of by asking them (GCC, Clang, and cross compilers of either). See [`design/toolchains.md`](design/toolchains.md). |
+| `cmd/inspect-compiler` | Finds out which compiler an element builds with, and has `recognize-toolchain` ask that one. Its options are those of `build-element`. The code is in `internal/bstbuild/compilers`. `bonanza/rules/element_compiler.bzl` runs it. |
 | `converter/cmd/fold-element`, `unify-toolchains` | Multi-platform conditional folding (`select()` synthesis). |
 
 ## Shared packages (`internal/` and `converter/internal/`)

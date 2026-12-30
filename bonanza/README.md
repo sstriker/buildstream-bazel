@@ -311,37 +311,28 @@ script of a crate.
 
 freedesktop-sdk builds its compiler in stages, starting from a binary seed. An
 element's stage is that of the compiler in its sandbox, and its targets use the
-same one, as built by `freedesktop_sdk`. `freedesktop_sdk/toolchains.bzl` lists them:
+same one, as built by `freedesktop_sdk`. A compiler has the name of an element that uses it:
 
-| Stage | Compiler |
+| Name | Compiler |
 | --- | --- |
-| `bootstrap_base-sdk_binary-seed` | GCC 13.2.0 of the binary seed. That for i686 has the same files, so uses this one. |
-| `bootstrap_build_gcc-stage1_2` | The first cross compiler, before there is a C library |
-| `bootstrap_build_gcc-stage1` | The same with a C library, but without one for C++ |
-| `bootstrap_build_gcc-stage2_2`, `bootstrap_build_gcc-stage2` | The second cross compiler. The latter has the actual `libgcc_s` as well. |
-| `bootstrap_gcc` | `bootstrap/gcc.bst` |
-| `components_gcc` | `components/gcc.bst`, which nearly all elements use |
-| `…-i686.bst_bootstrap_build_gcc-stage1_x86_32` | The first cross compiler for i686, before there is a C library |
+| `bootstrap_base-sdk_perl` | GCC 13.2.0 of the binary seed. That for i686 has the same files, but a name of its own. |
+| `bootstrap_glibc` | The first cross compiler, before there is a C library |
+| `bootstrap_libxcrypt` | The same with a C library, but without one for C++ |
+| `bootstrap_attr`, `bootstrap_binutils` | The second cross compiler. The latter has the actual `libgcc_s` as well. |
+| `components_gettext` | `bootstrap/gcc.bst` |
+| `components__private_gnu-efi` | `components/gcc.bst`, which nearly all elements use |
+| `…-i686_bst_bootstrap_glibc` | The first cross compiler for i686, before there is a C library |
 
-`update_toolchains.py` writes that file. It finds out by asking the compilers, instead
-of by names of elements, see
-[`docs/design/toolchains.md`](../docs/design/toolchains.md). To update it, run this in
-the directory `bonanza` after a change to what the compilers of the project consist of:
+No file has these. Once something needs to know the compiler of an element,
+`inspected_compiler()` finds out by asking the compilers in its sandbox, instead of by names of
+elements. `element_compiler()` then picks the name, which is that of the first element with
+the same compiler. See [`docs/design/toolchains.md`](../docs/design/toolchains.md).
 
-```sh
-python3 update_toolchains.py
-```
-
-This inspects enough elements to have seen all dependencies, so builds nearly everything.
-With `--elements=components/ninja.bst`, it starts from that one and only follows what
-builds the compilers that it finds. Together with
-`cross-compilers/freedesktop-sdk-i686.bst:bootstrap/glibc.bst`, separated by a comma, that
-suffices to find the ones above.
-
-Each stage has a toolchain in `@sdk_toolchains` and an execution platform in
-`stages`. Targets have the constraint of their stage in `exec_compatible_with`, so
-that a single build can use all of them. `toolchain.py` makes a compiler usable
-outside of its sandbox. Only the compilers that a build needs get assembled.
+`@compilers_sdk//components/ninja` has what the first of these finds for an element. There is
+a toolchain in `@sdk_toolchains` for each element that builds something, and an execution
+platform in `stages`. Targets have the constraint of their compiler in `exec_compatible_with`,
+so that a single build can use all of them. `toolchain.py` makes a compiler usable outside of
+its sandbox. Only the compilers that a build needs get inspected and assembled.
 
 To see which flags targets have, without compiling anything:
 

@@ -1,10 +1,3 @@
-load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES")
+load("@bonanza_freedesktop_sdk//:platforms.bzl", "compiler_platforms")
 
-[
-    platform(
-        name = "worker_" + stage,
-        constraint_values = ["@bonanza_freedesktop_sdk//stages:" + stage],
-        parents = ["//:worker"],
-    )
-    for stage in STAGES
-]
+compiler_platforms(parent = "//:worker")

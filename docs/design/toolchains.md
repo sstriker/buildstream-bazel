@@ -1,8 +1,7 @@
 # Recognizing toolchains, and having these converge
 
-Status: `recognize-toolchain` does what "Recognize" has for GCC and Clang, and part of
-"Converge". The rules in `bonanza/` get the compilers of freedesktop-sdk from it, by way of a
-file that `update_toolchains.py` writes. The rest is a design.
+Status: `recognize-toolchain` does what "Recognize" has for GCC and Clang, and the rules in
+`bonanza/` do the first part of "Converge". The rest is a design.
 [Conversions as actions](conversions-as-actions.md) builds on it.
 
 A project like freedesktop-sdk builds its own compilers, several times over. Elements that
@@ -44,8 +43,7 @@ Rust and Go need recognizers of their own. A recognizer could also know what is 
 so its build has a stage inside.
 
 `recognize-toolchain inspect` runs in the sandbox of an element. It has each compiler build a
-small program, and adds what that uses to what the compiler tells. `recognize-toolchain
-converge` then combines the results for all elements.
+small program, and adds what that uses to what the compiler tells.
 
 **Paths aren't enough.** In freedesktop-sdk, two builds of GCC are at
 `/cross/bin/x86_64-unknown-linux-gnu-gcc`, and two at `/usr/bin`, all of the same version.
@@ -60,8 +58,7 @@ as the names did, without exceptions. The two others are for i686, which has no 
 
 ### Results for freedesktop-sdk
 
-`@toolchains_sdk//components/ninja` has the toolchains in the sandbox of that element. On a
-cluster, a sandbox for each of 19 of the 22 sets has been inspected. A later run started at
+On a cluster, a sandbox for each of 19 of the 22 sets has been inspected. A later run started at
 that element and one of the junction for i686, and followed what these lead to. That took 15
 inspections, with the same results and the compilers for i686.
 
@@ -82,7 +79,7 @@ Compared to the eleven names that `stages.bzl` had:
 - **Not needed:** GMP, MPFR, MPC and ISL, and `symlinks`. GCC runs in sandboxes that don't
   have GMP. These names are the reason for most of the 22 sets.
 - **Missing:** elfutils, of which the last two compilers use a library.
-- **A duplicate:** the seed for i686 has the same files as the other one, so both can use one
+- **A duplicate:** the seed for i686 has the same files as the other one, so both could use one
   toolchain. This is an example of the second way to converge.
 - **Several for one compiler:** `gcc-stage1` gets a C library in its sysroot after its first
   use. Neither can link C++, as there is no library for that yet. One sandbox with
@@ -92,13 +89,31 @@ Compared to the eleven names that `stages.bzl` had:
 
 ### What the rules use
 
-Bazel has to know toolchains before anything runs. So `update_toolchains.py` writes them to
-`toolchains.bzl`, as for `needed.json`. It inspects a few elements, then those that build what
-these compilers consist of, and so on. That finds all compilers that build each other. For each
-element, the rules take the last toolchain of which everything is in its sandbox. They fail
-if a compiler is there without all that it needs, as the file is outdated then.
+Bazel and Bonanza read the declarations of all toolchains before they choose one, but not what
+these refer to. So the names have to be known up front, and nothing else. The rules use those
+of elements: each one that builds something could give its name to a compiler.
 
-A part of a compiler can have three roles, which the file tells apart:
+What compiler an element uses gets known when something needs that:
+
+1. `inspect-compiler` looks in the sandbox of the element for programs that have the name of a
+   compiler. Those with a prefix, such as `x86_64-unknown-linux-gnu-gcc`, only count if the
+   commands of the element or their environment mention that. If several are left, it is
+   the one that gets built last. GCC goes before Clang, which is often there for its libraries.
+2. It has `recognize-toolchain` inspect that one. Everything else in the sandbox can be there
+   as an interface, so only what the compiler consists of has to be built.
+3. Others can have the same elements in their sandbox. The first of these in the order of the
+   build gives the name, if it turns out to have the same compiler.
+
+As the order puts elements after the ones that they need, this never waits for an element that
+waits for this one. For the 789 elements of freedesktop-sdk that build something, the choice in
+the first step is the same as when a file listed all compilers, and in the last step the first
+element is always the right one. This follows from `elements.json` and those earlier
+inspections: only small projects have been built this way yet, with Bazel.
+
+The first step goes by names, where a dry run or recording would tell what runs. But a dry run
+already has to know whether the compiler has a C library.
+
+A part of a compiler can have three roles, which the rules tell apart:
 
 - **Drivers**, which make it a compiler.
 - **What any program uses** without asking for it, such as the C library and its headers.
@@ -116,15 +131,16 @@ There are three ways in which toolchains can be the same, each with another answ
 | The same | Known | Answer |
 | --- | --- | --- |
 | Elements, at the same paths | Before the build | One `cc_toolchain()`: 22 become 9 |
-| Files, from other elements | After building them | Use the first. Record it in the file, and have an action check it |
+| Files, from other elements | After building them | Have the second be an alias of the first |
 | Sources, built by another compiler | Before the build | One set of targets, with the stage as setting |
 
-`recognize-toolchain converge` does the first and the second. For the latter, the rules don't
-have an action that checks it yet. That leaves 8 compilers for freedesktop-sdk.
+The rules do the first. The second isn't worth it now: converted targets have the name of their
+repository in all paths, so elements never share what they compile, whatever their toolchain.
+That leaves 9 compilers for freedesktop-sdk.
 
 **The same files.** Actions only have the same key if the paths are the same too. Toolchains
 of two stages have a repository each, so compiling something with either is never a cache hit,
-not even if both are identical. So elements of both stages use one, as those with either seed.
+not even if both are identical.
 
 GCC checks its own build this way: the compilers of the second and third stage have to be
 the same. Here `bootstrap/gcc` and `gcc-base` have the same sources, prefix and `--host`, but
@@ -162,7 +178,7 @@ sysroot for the same architecture.
 What the rules in `bonanza/` lack:
 
 - **Platforms.** Only x86_64 and the stages exist, and the compiler for i686 is a stage, though
-  `toolchains.bzl` has its architecture. An element should get
+  its architecture is known. An element should get
   a target platform from its toolchain, with the stage in addition to that.
 - **Programs that run during the build.** Bazel compiles these for the execution platform, so
   that needs a toolchain too. These are the 4 elements above. If the architectures differ, a
