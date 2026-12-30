@@ -194,18 +194,19 @@ def place(pairs):
     return objects
 
 
-def compile_unit(recipe, output, *pairs):
-    r, output = json.loads(read(recipe)), os.path.abspath(output)
+def compile_unit(compiler, recipe, output, *pairs):
+    r, output, compiler = json.loads(read(recipe)), os.path.abspath(output), os.path.abspath(compiler)
     place(pairs)
     os.makedirs(r["directory"], exist_ok=True)
     args = list(r["args"])
     args[r["output"]] = "/mnt/tmp/code.s"
     environment = dict(e.split("=", 1) for e in r["environment"])
-    run([r["compiler"], *args], cwd=r["directory"], env=environment)
-    run([r["driver"], *r.get("machine", []), "-c", "-x", "assembler", "-o", output, "/mnt/tmp/code.s"], cwd=r["directory"], env=environment)
+    program = subprocess.run([compiler, "-print-prog-name=" + os.path.basename(r["compiler"])], capture_output=True, text=True, check=True)
+    run([program.stdout.strip(), *args], cwd=r["directory"], env=environment)
+    run([compiler, *r.get("machine", []), "-c", "-x", "assembler", "-o", output, "/mnt/tmp/code.s"], cwd=r["directory"], env=environment)
 
 
-def link_unit(recipe, output, *pairs):
+def link_unit(compiler, recipe, output, *pairs):
     r, output = json.loads(read(recipe)), os.path.abspath(output)
     objects = place(pairs)
 

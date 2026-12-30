@@ -12,8 +12,8 @@ own. It takes about a minute. If the environment variable `FLEX` is set, that di
 the sources of flex, instead of it being downloaded.
 
 - `element.bzl`: the rule `element()`. `_run_units()` creates the actions for compiling and
-  linking.
+  linking. `element_library()` is a library of an element, for other rules to depend on.
 - `element.py`: the commands of all actions.
-- `gen`, `prog`: the small projects.
+- `gen`, `prog`: the small projects. `ordinary.c` is for a `cc_binary()` that uses flex's library.
 
 Nothing else uses this.

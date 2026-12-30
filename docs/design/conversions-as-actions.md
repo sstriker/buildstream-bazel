@@ -81,20 +81,47 @@ programs instead, as each is a file of its own now.
 Actions run in the sandbox of the element, which `in_sandbox.py` creates from inputs, as
 actions for generated files do now. Paths in it don't depend on where the action runs.
 
-**A recipe uses the compiler that is in the sandbox.** So it needs no `cc_toolchain()`. That
-matters for the toolchain itself: targets like `cc_library()` can't build the compiler that
-they need, but these actions can use the previous one.
+## Compilers are toolchains
+
+Each stage of the bootstrap is a `cc_toolchain()`, and what it compiles makes up the next:
+
+| Toolchain | Its compiler | Compiles | Elements |
+| --- | --- | --- | --- |
+| seed | `binary-seed` | Binutils of stage 1, GCC of stages 1 and 2, tools like m4 and Perl | 29 |
+| stage 1 | `bootstrap/build/gcc-stage1` | Glibc and libxcrypt | 2 |
+| stage 2 | `bootstrap/build/gcc-stage2` | Most of `bootstrap`, with its Binutils and GCC | 28 |
+| bootstrap | `bootstrap/gcc` | `gcc-base`, and tools like m4 and Perl again | 13 |
+| sdk | `components/gcc`, from `gcc-base` | The rest of `components` | 576 |
+
+There are toolchains like this now. `stages.bzl` tells which one an element uses, and
+`sdk_toolchain()` creates them. What they consist of comes from whole builds, though. That
+has to become the output of converted targets, which Bazel allows: the files of a toolchain
+can be those of any target.
+
+The compile and link actions above use the toolchain of their element, rather than the
+compiler that the dry run had. `map_directory()` has a parameter for it. This way:
+
+- An action has the compiler as input, instead of the entire sandbox.
+- Someone can use another compiler, as with any other rule.
+- An edit in GCC goes up through the stages, and stops at the first that comes out the same.
+
+Actions that configure and convert run the compiler too, for example to check what it
+supports. That is why toolchains from targets don't suffice by themselves: as long as
+conversions are repository rules, these need a compiler from a whole build.
 
 ## Experiment
 
-[`bonanza/experiments/map_directory`](../../bonanza/experiments/map_directory) has a rule
-`element()` of 140 lines, and the commands that it runs. It uses the actual
-`compiler-stand-in`, and no other part of `bonanza`. There are three elements, each of
-which needs a program that the previous one builds in order to be converted:
+[`bonanza/experiments/map_directory`](../../bonanza/experiments/map_directory) has the rules
+`element()` and `element_library()`, 190 lines in total, and the commands that these run.
+It uses the actual `compiler-stand-in`, and no other part of `bonanza`. There are three
+elements. Two of these need a program that the previous one builds in order to be
+converted:
 
 - `flex` is the actual one, version 2.6.4, with its `configure` script and makefiles.
 - `gen` has a scanner that flex generates, and links to the library of flex.
 - `prog` has a file that `gen` generates.
+
+An ordinary `cc_binary()` links to the library of flex as well.
 
 `run.sh` builds all of it, and then makes one edit after the other. These are the actions
 that ran, on 4 cores:
@@ -113,13 +140,16 @@ that ran, on 4 cores:
 | Data that `gen` reads | | | Convert, compile 1, link | 1.2 s |
 | A header of flex | Convert, compile 21, link | Configure, convert | | 4.7 s |
 
-The narrow action of the edited element isn't listed. So:
+The narrow action of the edited element isn't listed, and neither is the `cc_binary()`. That
+gets linked again after the edit in the library of flex, and after none of the others. So:
 
 - **Nothing gets built as a whole**, while two of the three get converted by programs that
   come from converted targets.
 - **Edits stop where outputs are the same.** With whole builds, each edit of flex would
   repeat all of it. Here, a changed message only repeats the conversions that run flex, and
   these compile nothing.
+- **It works with other rules.** The compiler is that of the `cc_toolchain()` which Bazel
+  selects, and `element_library()` provides `CcInfo`.
 - **The result is the same.** The program flex is identical to that of an ordinary build
   with `make`, and so are both object files in its library.
 
@@ -140,6 +170,7 @@ What the experiment leaves out:
   creates another file from it. The rules in `bonanza/rules` find out by trying, for which
   they need several repositories per element. The same is possible with a fixed number of
   actions, each of which has the previous one's output as an input.
+- Several toolchains, of which one builds the next.
 - Headers of other elements, shared libraries, generated files as actions of their own,
   and languages other than C.
 - A sandbox. It uses the compiler and tools of the machine.
@@ -150,7 +181,8 @@ What the experiment leaves out:
 ## The eight that remain
 
 The chain starts with `bootstrap/base-sdk/binary-seed`, an image with an existing compiler
-and shell. These have no converter now, since they are what a `cc_toolchain()` consists of:
+and shell. The rules don't convert these, because of what GCC does, see below. For the
+others, that is just how `is_toolchain()` in `stages.bzl` is used:
 
 | | Element | Waits for | Elements below it that aren't one of these |
 | --- | --- | --- | --- |
@@ -180,7 +212,7 @@ build, which is a reason to convert them too.
 **If GCC itself changes,** everything that it compiled gets compiled again. That is correct,
 and no design avoids it. It does stop at the first stage whose output is the same.
 
-**These can be converted too.** As recipes use the compiler in the sandbox, there is no
+**These can be converted too.** Each uses the toolchain of the stage before it, so there is no
 circular dependency. Of the eight:
 
 - *Binutils* (twice) converts without changes to the converter. A dry run of version 2.42,
@@ -191,22 +223,36 @@ circular dependency. Of the eight:
 - *Glibc* has not been tried. Its makefiles are unusual, but use the same commands.
 - *GCC* (four times) has not been tried either. It uses the compiler that it has just built
   to build its libraries, such as libgcc. In one dry run, that would compile most of it. So
-  it needs two conversions: one of the compiler, and one of the libraries that runs that.
-  Files that both have in common, like those that `configure` creates, are an output of
-  the first.
+  it is two stages: the compiler, and the libraries, with a toolchain that has that
+  compiler. Files that both have in common, like those that `configure` creates, are an
+  output of the first.
 
 With all of these, the only thing that isn't built from separate files is the seed.
 
-## What this gives up
+## Which targets there are
 
-Converted targets are an output of this project in their own right: `cc_library()` and the
-like, that people can read, edit and maintain. The actions above aren't targets. No other
-rule can refer to a single library, and `bazel query` only shows elements.
+Targets have to be known in the loading phase, before anything runs. A conversion only runs
+later, so it can't create a `cc_library()` for each library that it finds. This is a matter of
+when names are known, and not of how things get built:
 
-So this doesn't replace conversions to BUILD files. Both come from the same dry run, and
-an element can have both. But mixing them in one build has a limit: a repository rule can
-never use what these actions build. So all elements whose conversion runs a program that
-gets built have to use actions for this to be of use, which is nearly all of them.
+- **Libraries and programs that an element installs can be targets.** Their names hardly ever
+  change, so the build can have a list, like `needed.json`. Each entry becomes an
+  `element_library()`: a target with `CcInfo`, that rules like `cc_binary()` can depend on
+  like on any `cc_library()`, and that takes just this library from the output. If the list
+  is out of date, the build says so.
+- **What is internal to an element can't.** There is no target for a library that only its own
+  programs use, or for a single object. The actions are there, but `bazel query` doesn't
+  show them, while `bazel aquery` only does after a build.
+- **BUILD files remain an output.** The dry run that yields `units` also yields these, for
+  who wants to maintain a project with Bazel from then on. That is a goal of its own.
+
+To have actual `cc_library()` targets in the same build, their BUILD files would have to be
+known before, so these would be stored like a lock file, and updated by a tool. An edit that
+changes what there is to compile then needs that tool to run first.
+
+A repository rule can never use what these actions build. So all elements whose conversion
+runs a program that gets built have to use actions for this to be of use, which is nearly
+all of them.
 
 ## What Bonanza needs
 
@@ -253,7 +299,8 @@ this should first be discussed with those who develop Bonanza.
 2. With plain Bazel: have the dry run write `units` as well as BUILD files, and
    the elements of the local test use these in their own sandbox. Includes the retries for
    contents of sources.
-3. Try this for the toolchain: Binutils, then glibc, then GCC in two parts.
+3. Try this for toolchains: Binutils, then glibc, then GCC in two stages. Each toolchain
+   consists of what the previous one compiled.
 4. `map_directory()` in Bonanza.
 5. The base chain of freedesktop-sdk, which are the 71 elements above, on a cluster.
 6. CMake and Meson, for Python, LLVM and the like.
@@ -261,6 +308,5 @@ this should first be discussed with those who develop Bonanza.
 ## To decide
 
 - **Whether Bonanza should get this**, and who does it.
-- **Whether targets stay the default.** With actions, a build is finer than now, but what it
-  consists of isn't visible as targets. The proposal is: actions for building, and BUILD
-  files as an output that one can ask for.
+- **Where the list of libraries and programs comes from.** The proposal is a file that a tool
+  updates, as for `needed.json`.

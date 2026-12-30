@@ -1,5 +1,9 @@
 """Converts the build of a project as an action, and runs what it consists of as other actions."""
 
+load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+
 ElementInfo = provider(
     doc = "What others can use of an element.",
     fields = {
@@ -37,13 +41,14 @@ def _run_units(template_ctx, input_directories, output_directories, additional_i
 
     def run(unit, output, inputs, what):
         args = template_ctx.args()
-        args.add_all(["compile" if what == "Compiling" else "link", unit.recipe[0], output])
+        args.add_all(["compile" if what == "Compiling" else "link", additional_params["compiler"], unit.recipe[0], output])
         for name, file in inputs.items():
             args.add_all([name, file])
         template_ctx.run(
             outputs = [output],
             inputs = unit.recipe + inputs.values(),
             executable = tools["script"],
+            tools = [tools["toolchain"]],
             arguments = [args],
             progress_message = "{} {} of {}".format(what, output.basename, additional_params["name"]),
         )
@@ -111,6 +116,8 @@ def _element_impl(ctx):
         common + [narrowed.path, configured.path],
     )
 
+    # The compiler is that of the toolchain which Bazel selects, and not that of the dry run.
+    toolchain = find_cc_toolchain(ctx)
     objects, built_programs, libraries = directory("objects"), directory("programs"), directory("libraries")
     ctx.actions.map_directory(
         mnemonic = "RunUnit",
@@ -118,8 +125,8 @@ def _element_impl(ctx):
         input_directories = {"generated": generated, "sources": sources, "units": units} |
                             {"deps/" + d.label.name: d[ElementInfo].libraries for d in ctx.attr.deps},
         output_directories = {"libraries": libraries, "objects": objects, "programs": built_programs},
-        tools = {"script": ctx.file._script},
-        additional_params = {"name": name},
+        tools = {"script": ctx.file._script, "toolchain": toolchain.all_files},
+        additional_params = {"compiler": toolchain.compiler_executable, "name": name},
     )
     return [
         DefaultInfo(files = depset([built_programs, libraries])),
@@ -139,4 +146,45 @@ element = rule(
         "_script": attr.label(allow_single_file = True, default = "//:element.py"),
         "_stand_in": attr.label(allow_single_file = True, default = "//:stand-in"),
     },
+    toolchains = use_cc_toolchain(),
+)
+
+def _element_library_impl(ctx):
+    element = ctx.attr.element[ElementInfo]
+
+    # An action of its own, so that what uses it doesn't depend on other libraries.
+    library = ctx.actions.declare_file(ctx.label.name + "/" + ctx.attr.library)
+    ctx.actions.run_shell(
+        mnemonic = "PickLibrary",
+        command = 'cp "$1" "$2"',
+        arguments = ["{}/{}".format(element.libraries.path, ctx.attr.library), library.path],
+        inputs = [element.libraries],
+        outputs = [library],
+    )
+    toolchain = find_cc_toolchain(ctx)
+    features = cc_common.configure_features(ctx = ctx, cc_toolchain = toolchain)
+    return [
+        DefaultInfo(files = depset([library])),
+        CcInfo(linking_context = cc_common.create_linking_context(
+            linker_inputs = depset([cc_common.create_linker_input(
+                owner = ctx.label,
+                libraries = depset([cc_common.create_library_to_link(
+                    actions = ctx.actions,
+                    cc_toolchain = toolchain,
+                    feature_configuration = features,
+                    static_library = library,
+                )]),
+            )]),
+        )),
+    ]
+
+element_library = rule(
+    implementation = _element_library_impl,
+    doc = "One library of an element, for rules like cc_binary() to depend on.",
+    attrs = {
+        "element": attr.label(mandatory = True, providers = [ElementInfo]),
+        "library": attr.string(mandatory = True),
+    },
+    fragments = ["cpp"],
+    toolchains = use_cc_toolchain(),
 )

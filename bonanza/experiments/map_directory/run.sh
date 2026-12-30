@@ -7,7 +7,7 @@ directory=$(mkdir -p "$1" && cd "$1" && pwd)
 cd "$directory"
 [ -z "$(ls -A)" ] || { echo "$directory is not empty" >&2; exit 1; }
 mkdir ws sources
-(cd "$here" && cp -r element.bzl element.py gen prog "$directory/ws")
+(cd "$here" && cp -r element.bzl element.py ordinary.c gen prog "$directory/ws")
 (cd "$here/../../.." && CGO_ENABLED=0 go build -o "$directory/ws/stand-in" ./cmd/compiler-stand-in)
 if [ -n "${FLEX:-}" ]; then
   cp -r "$FLEX/." sources
@@ -20,6 +20,8 @@ cd ws
 cp "$here/flex.BUILD" flex.BUILD
 cp "$here/experiment.BUILD" BUILD.bazel
 cat > MODULE.bazel <<EOF
+bazel_dep(name = "rules_cc", version = "0.2.14")
+
 new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
 
 new_local_repository(
@@ -32,7 +34,7 @@ EOF
 build() {
   local start=$(date +%s.%N)
   bazel --output_user_root="$directory/out" build --disk_cache= --jobs=4 --noshow_progress --verbose_failures \
-    --execution_log_json_file="$directory/log.json" //:prog > "$directory/build.log" 2>&1 || { tail -30 "$directory/build.log"; exit 1; }
+    --execution_log_json_file="$directory/log.json" //:prog //:ordinary > "$directory/build.log" 2>&1 || { tail -30 "$directory/build.log"; exit 1; }
   python3 - "$directory/log.json" "$(echo "$(date +%s.%N) - $start" | bc)" "$1" <<'EOF'
 import collections, json, sys
 text, at, ran = open(sys.argv[1]).read(), 0, collections.Counter()
@@ -42,12 +44,14 @@ while at < len(text.rstrip()):
     if not spawn.get("cacheHit"):
         output = spawn["listedOutputs"][0].split("/bin/")[1].removeprefix("external/+new_local_repository+flex/")
         element, _, rest = output.partition(".")
+        if element not in ("flex", "gen", "prog"):
+            element = "ordinary"
         kind = spawn["mnemonic"]
         if kind == "RunUnit":
             kind = "Compile" if rest.startswith("objects") else "Link " + rest.split("/")[-1]
         ran[element, kind] += 1
 print("{}: {:.1f} s".format(sys.argv[3], float(sys.argv[2])))
-for element in sorted({e for e, _ in ran}, key=["flex", "gen", "prog"].index):
+for element in sorted({e for e, _ in ran}, key=["flex", "gen", "prog", "ordinary"].index):
     print("  {}: {}".format(element, ", ".join(k + (" ({})".format(n) if n > 1 else "") for (e, k), n in ran.items() if e == element)))
 EOF
 }
@@ -62,6 +66,7 @@ edit() { # DESCRIPTION FILE EXPRESSION
 flex=$directory/sources
 build "Everything"
 bazel-bin/prog.programs/prog
+bazel-bin/ordinary
 build "Nothing"
 edit "A comment in flex/src/gen.c" "$flex/src/gen.c" '$a /* A comment. */'
 edit "A message of flex that no build prints" "$flex/src/main.c" 's/fatal parse error/fatal error/'
