@@ -25,6 +25,16 @@ def _directories(cmd):
         included = following
     return (None if included else result), patterns
 
+def _default(cmd):
+    """Returns the directories that it uses without configuration."""
+
+    # Its own can be another one. That is where glibc installs itself.
+    return _DEFAULT + [
+        path[:-len("/libc.so.6")]
+        for directory in _DEFAULT
+        for path in cmd.glob(directory + "/*/libc.so.6")
+    ]
+
 def integrate(cmd):
     parsed = options(cmd.args, ["X", "v=verbose"])
     if parsed == None or parsed.others:
@@ -39,7 +49,7 @@ def integrate(cmd):
         files = ["/etc/ld.so.cache"],
         reads = patterns + [
             directory + pattern
-            for directory in _DEFAULT + directories
+            for directory in _default(cmd) + directories
             for pattern in ["/*.so*", "/glibc-hwcaps/**"]
         ],
     )

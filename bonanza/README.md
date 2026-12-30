@@ -187,7 +187,10 @@ needs to run. So an edit of a `.desktop` file only repeats `update-desktop-datab
 `ldconfig` and programs that load plugins read libraries, which have to be built for these.
 
 `@integrated_sdk//oci/layers/platform:compared` compares this to the actual image, so
-builds everything that it consists of. Nothing uses these actions yet: images still
+builds everything that it consists of. Do so after changing a stand-in: a program that isn't
+given a file may well succeed without it. For `oci/layers/minimal` without its `os-release`,
+this has no differences on a cluster. At first, `ld.so.cache` had 54 libraries instead of 95,
+as glibc has a directory for each architecture built in. Nothing uses these actions yet: images still
 come from repository rules, that run all commands. See
 [the design](../docs/design/artifacts-from-targets.md).
 

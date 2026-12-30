@@ -2,6 +2,8 @@ package recognize
 
 import (
 	"debug/elf"
+	"encoding/binary"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,21 +13,29 @@ import (
 // addNeededLibraries adds what the programs and libraries of the toolchain need to
 // run. Those that only get linked to are among these, which does no harm: what
 // needs them does so when it runs.
+//
+// The programs run here, but the libraries are for the target. With a sysroot, that
+// is where theirs are, even if this system has the same ones.
 func (i *inspection) addNeededLibraries() error {
-	var files []string
-	for file := range i.files {
-		files = append(files, file)
+	runs := map[string]bool{}
+	for _, paths := range []map[string]string{i.toolchain.Drivers, i.toolchain.Programs} {
+		for _, path := range paths {
+			runs[final(path)] = true
+		}
 	}
-	slices.Sort(files)
-	for _, file := range files {
-		if err := i.addNeeded(file); err != nil {
+	for _, file := range slices.Sorted(maps.Keys(i.files)) {
+		root := i.toolchain.Sysroot
+		if runs[file] {
+			root = ""
+		}
+		if err := i.addNeeded(file, root); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (i *inspection) addNeeded(path string) error {
+func (i *inspection) addNeeded(path, root string) error {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return err
@@ -39,12 +49,12 @@ func (i *inspection) addNeeded(path string) error {
 		if program.Type == elf.PT_INTERP {
 			name := make([]byte, program.Filesz)
 			if _, err := program.ReadAt(name, 0); err == nil {
-				i.add(strings.TrimRight(string(name), "\x00"))
+				i.add(root + strings.TrimRight(string(name), "\x00"))
 			}
 		}
 	}
 	libraries, _ := file.ImportedLibraries()
-	directories := searchPath(file, path)
+	directories := searchPath(file, path, root)
 	for _, library := range libraries {
 		found := locate(library, directories, file)
 		if found == "" || i.files[found] {
@@ -52,7 +62,7 @@ func (i *inspection) addNeeded(path string) error {
 		}
 		i.add(found)
 		if resolved, err := filepath.EvalSymlinks(found); err == nil {
-			if err := i.addNeeded(resolved); err != nil {
+			if err := i.addNeeded(resolved, root); err != nil {
 				return err
 			}
 		}
@@ -60,8 +70,9 @@ func (i *inspection) addNeeded(path string) error {
 	return nil
 }
 
-// searchPath returns where the dynamic linker looks for libraries.
-func searchPath(file *elf.File, path string) []string {
+// searchPath returns where the dynamic linker looks for libraries, if the root was
+// another directory.
+func searchPath(file *elf.File, path, root string) []string {
 	var result []string
 	for _, tag := range []elf.DynTag{elf.DT_RPATH, elf.DT_RUNPATH} {
 		values, _ := file.DynString(tag)
@@ -70,9 +81,11 @@ func searchPath(file *elf.File, path string) []string {
 			result = append(result, filepath.SplitList(value)...)
 		}
 	}
-	result = append(result, filepath.SplitList(os.Getenv("LD_LIBRARY_PATH"))...)
-	result = append(result, configured("/etc/ld.so.conf", 0)...)
-	for _, prefix := range []string{"/lib", "/usr/lib"} {
+	if root == "" {
+		result = append(result, filepath.SplitList(os.Getenv("LD_LIBRARY_PATH"))...)
+	}
+	result = append(result, configured(root, "/etc/ld.so.conf", 0)...)
+	for _, prefix := range []string{root + "/lib", root + "/usr/lib"} {
 		result = append(result, prefix+"64", prefix)
 		// For each architecture, such as x86_64-linux-gnu.
 		matches, _ := filepath.Glob(prefix + "/*-linux-*")
@@ -82,8 +95,8 @@ func searchPath(file *elf.File, path string) []string {
 }
 
 // configured returns the directories that a file like ld.so.conf has.
-func configured(path string, depth int) []string {
-	data, err := os.ReadFile(path)
+func configured(root, path string, depth int) []string {
+	data, err := os.ReadFile(root + path)
 	if err != nil || depth > 4 {
 		return nil
 	}
@@ -96,12 +109,12 @@ func configured(path string, depth int) []string {
 			if !filepath.IsAbs(pattern) {
 				pattern = filepath.Join(filepath.Dir(path), pattern)
 			}
-			files, _ := filepath.Glob(strings.TrimSpace(pattern))
+			files, _ := filepath.Glob(root + strings.TrimSpace(pattern))
 			for _, file := range files {
-				result = append(result, configured(file, depth+1)...)
+				result = append(result, configured(root, strings.TrimPrefix(file, root), depth+1)...)
 			}
 		case strings.HasPrefix(line, "/"):
-			result = append(result, strings.TrimSpace(line))
+			result = append(result, root+strings.TrimSpace(line))
 		}
 	}
 	return result
@@ -124,4 +137,39 @@ func locate(library string, directories []string, user *elf.File) string {
 		}
 	}
 	return ""
+}
+
+// execCPU returns what the compiler runs on. The driver can be a script.
+func (i *inspection) execCPU() string {
+	for _, paths := range []map[string]string{i.toolchain.Drivers, i.toolchain.Programs} {
+		for _, name := range slices.Sorted(maps.Keys(paths)) {
+			if result := cpu(final(paths[name])); result != "" {
+				return result
+			}
+		}
+	}
+	return ""
+}
+
+// cpus has the names of architectures that Bazel has another one for.
+var cpus = map[elf.Machine]string{elf.EM_386: "x86_32", elf.EM_S390: "s390x"}
+
+// cpu returns the architecture that an ELF file is for, or nothing for others.
+func cpu(path string) string {
+	file, err := elf.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	name, ok := cpus[file.Machine]
+	switch {
+	case ok:
+	case file.Machine == elf.EM_RISCV && file.Class == elf.ELFCLASS64:
+		name = "riscv64"
+	case file.Machine == elf.EM_PPC64 && file.ByteOrder == binary.LittleEndian:
+		name = "ppc64le"
+	default:
+		name = strings.ToLower(strings.TrimPrefix(file.Machine.String(), "EM_"))
+	}
+	return name
 }

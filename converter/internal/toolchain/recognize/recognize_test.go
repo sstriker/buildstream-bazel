@@ -1,6 +1,7 @@
 package recognize
 
 import (
+	"debug/elf"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,13 +45,16 @@ func TestDrivers(t *testing.T) {
 	trace := `cwd:"/b"  execve("/usr/bin/gcc", ["gcc", "--version"], 0x0) = 0
 cwd:"/b"  execve("/usr/bin/cc", ["cc", "-o", "conftest", "conftest.c"], 0x0) = 0
 cwd:"/b"  execve("/cross/bin/x86_64-linux-gnu-gcc", ["x86_64-linux-gnu-gcc", "-c", "a.c"], 0x0) = 0
-cwd:"/b"  execve("/usr/bin/clang", ["clang", "a.o", "-o", "a"], 0x0) = 0
+cwd:"/b"  execve("/usr/bin/clang", ["clang", "a.o", "-target", "aarch64-linux-gnu", "--sysroot=/x \"y\"", "-o", "a"], 0x0) = 0
 cwd:"/b"  execve("/usr/bin/install", ["install", "-c", "a", "/usr/bin/a"], 0x0) = 0`
 	got, err := Drivers(strings.NewReader(trace))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"/cross/bin/x86_64-linux-gnu-gcc", "/usr/bin/clang"}; !slices.Equal(got, want) {
+	if want := []Compiler{
+		{Path: "/cross/bin/x86_64-linux-gnu-gcc"},
+		{Path: "/usr/bin/clang", Options: []string{`--sysroot=/x "y"`, "--target=aarch64-linux-gnu"}},
+	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Drivers() = %q, want %q", got, want)
 	}
 }
@@ -67,7 +71,7 @@ func compiler(t *testing.T, name string) string {
 func TestInspect(t *testing.T) {
 	for family, name := range map[string]string{"gcc": "g++", "clang": "clang++"} {
 		t.Run(family, func(t *testing.T) {
-			toolchains, err := Inspect([]string{compiler(t, name)})
+			toolchains, err := Inspect([]Compiler{{Path: compiler(t, name)}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,11 +106,11 @@ func TestInspectOtherNames(t *testing.T) {
 	if err := os.Symlink(gcc, link); err != nil {
 		t.Fatal(err)
 	}
-	both, err := Inspect([]string{compiler(t, "gcc"), link})
+	both, err := Inspect([]Compiler{{Path: compiler(t, "gcc")}, {Path: link}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	one, err := Inspect([]string{compiler(t, "gcc")})
+	one, err := Inspect([]Compiler{{Path: compiler(t, "gcc")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +120,7 @@ func TestInspectOtherNames(t *testing.T) {
 }
 
 func TestInspectSeveral(t *testing.T) {
-	toolchains, err := Inspect([]string{compiler(t, "gcc"), compiler(t, "clang")})
+	toolchains, err := Inspect([]Compiler{{Path: compiler(t, "gcc")}, {Path: compiler(t, "clang")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,5 +201,61 @@ func TestAttribute(t *testing.T) {
 	}
 	if !slices.Equal(tc.DriverProviders, []string{"gcc.bst"}) || !slices.Equal(tc.Unknown, []string{"/x/other"}) {
 		t.Errorf("got %+v", tc)
+	}
+}
+
+// The libraries of the target aren't the ones that the compiler itself uses.
+func TestInspectCross(t *testing.T) {
+	cross := compiler(t, "aarch64-linux-gnu-gcc")
+	toolchains, err := Inspect([]Compiler{{Path: cross}, {Path: compiler(t, "gcc")}, {Path: compiler(t, "gcc"), Options: []string{"-m64"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toolchains) != 2 {
+		t.Fatalf("got %d toolchains", len(toolchains))
+	}
+	for _, tc := range toolchains {
+		want := tc.ExecCPU
+		if tc.Drivers["c"] == cross {
+			want = "aarch64"
+		}
+		if tc.ExecCPU == "" || tc.TargetCPU != want {
+			t.Errorf("%s runs on %q and compiles for %q", tc.Drivers["c"], tc.ExecCPU, tc.TargetCPU)
+		}
+	}
+}
+
+// Clang can compile for others by itself.
+func TestInspectTarget(t *testing.T) {
+	clang := compiler(t, "clang")
+	toolchains, err := Inspect([]Compiler{{Path: clang, Options: []string{"--target=riscv64-linux-gnu"}}, {Path: clang}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(toolchains) != 2 || toolchains[0].TargetCPU == "riscv64" || toolchains[1].TargetCPU != "riscv64" {
+		t.Errorf("got %+v", toolchains)
+	}
+}
+
+func TestSearchPathSysroot(t *testing.T) {
+	root := t.TempDir()
+	for path, body := range map[string]string{
+		"etc/ld.so.conf": "include ld.so.conf.d/*.conf\n", "etc/ld.so.conf.d/a.conf": "/opt/lib\n", "usr/lib/x86_64-linux-gnu/x": "",
+	} {
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := searchPath(&elf.File{}, "/x", root)
+	want := []string{"/opt/lib", "/lib64", "/lib", "/usr/lib64", "/usr/lib", "/usr/lib/x86_64-linux-gnu"}
+	for i := range want {
+		want[i] = root + want[i]
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

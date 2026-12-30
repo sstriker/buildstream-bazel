@@ -49,35 +49,41 @@ type Creates struct {
 	Loads []string
 }
 
-var integrationTools = sync.OnceValue(func() map[string]string {
-	tools := map[string]string{}
-	names, err := fs.Glob(integrationFS, "integration/*.star")
-	if err != nil {
-		panic(err)
-	}
-	for _, name := range names {
-		src, err := integrationFS.ReadFile(name)
-		if err != nil {
-			panic(err)
-		}
-		first, _, _ := strings.Cut(string(src), "\n")
-		list, ok := strings.CutPrefix(first, "# Integrates: ")
-		if !ok {
-			panic(name + " doesn't start with what it integrates")
-		}
-		for _, tool := range strings.Split(list, ", ") {
-			tools[tool] = name
-		}
-	}
-	return tools
-})
+var (
+	integrationToolsOnce sync.Once
+	integrationTools     map[string]string
+)
 
 // IntegrationTools maps the names of the programs that Integrate knows to the
 // file of the recognizer that does. That has to be its first line, as in
 //
 //	# Integrates: glib-compile-schemas
+//
+// This doesn't use sync.OnceValue, as each program that imports this package
+// then has these recognizers. An edit of one would repeat what any of these do.
 func IntegrationTools() map[string]string {
-	return integrationTools()
+	integrationToolsOnce.Do(func() {
+		integrationTools = map[string]string{}
+		names, err := fs.Glob(integrationFS, "integration/*.star")
+		if err != nil {
+			panic(err)
+		}
+		for _, name := range names {
+			src, err := integrationFS.ReadFile(name)
+			if err != nil {
+				panic(err)
+			}
+			first, _, _ := strings.Cut(string(src), "\n")
+			list, ok := strings.CutPrefix(first, "# Integrates: ")
+			if !ok {
+				panic(name + " doesn't start with what it integrates")
+			}
+			for _, tool := range strings.Split(list, ", ") {
+				integrationTools[tool] = name
+			}
+		}
+	})
+	return integrationTools
 }
 
 // Integrate returns what a program would create, or nil if there is no telling

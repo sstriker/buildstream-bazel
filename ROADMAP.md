@@ -112,11 +112,11 @@ transition cleanly.
     has an experiment and the order of steps. It needs `ctx.actions.map_directory()`, which
     Bazel 9 has and Bonanza lacks.
   - Use `recognize-toolchain` instead of the names of elements in `stages.bzl`, and one
-    toolchain where several are the same. See
-    [`docs/design/toolchains.md`](docs/design/toolchains.md).
-  - Try interfaces of `filter` elements, and the stand-ins for integration commands, on a
-    cluster, and compare images with `@integrated_sdk`. Whether Bonanza supports the
-    directories that these actions create is unknown.
+    toolchain where several are the same. Support projects that compile for another
+    architecture. See [`docs/design/toolchains.md`](docs/design/toolchains.md).
+  - Compare more images with `@integrated_sdk`. `oci/layers/minimal` without its
+    `os-release` equals the actual one, but `ldconfig` is the only index in there.
+    `oci/layers/platform` has the others.
 - **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes
   `convert-dockerfile`. Of 29 Dockerfiles from six projects, 14 got converted, but only
   the image of cpp-httplib builds. (Of the others, 8 are for registries or hosts that

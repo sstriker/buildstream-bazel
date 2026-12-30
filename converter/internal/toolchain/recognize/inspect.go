@@ -22,6 +22,16 @@ type Toolchain struct {
 	Family  string `json:"family"`
 	Version string `json:"version"`
 	Target  string `json:"target"`
+	// Options are the ones that select what this compiles for, such as --target of
+	// Clang. With others, the same compiler is another toolchain.
+	Options []string `json:"options,omitempty"`
+	// ExecCPU is the architecture that the compiler runs on, and TargetCPU the one
+	// that it compiles for, by the names that Bazel's @platforms//cpu has.
+	ExecCPU   string `json:"exec_cpu"`
+	TargetCPU string `json:"target_cpu"`
+	// Sysroot is the directory with the headers and libraries of the target, if
+	// that isn't the root. A cross compiler has one, even for the same architecture.
+	Sysroot string `json:"sysroot,omitempty"`
 	// Private is the directory with headers and libraries that only this compiler
 	// uses. It tells apart several of the same version.
 	Private string `json:"private"`
@@ -67,34 +77,36 @@ type inspection struct {
 
 // candidate is a driver that turned out to be a compiler.
 type candidate struct {
-	path, language, version, target, private string
-	family                                   *family
+	Compiler
+	language, version, target, private string
+	family                             *family
 }
 
-// Inspect asks compilers what they are and what they use, given the paths of
-// drivers. An element can use several toolchains, such as one for programs that it
+// Inspect asks compilers what they are and what they use, given the
+// drivers that a build runs. An element can use several toolchains, such as one for programs that it
 // only runs while it builds. This needs to run where the compilers do.
 //
 // The result for a toolchain doesn't depend on which of its drivers this gets.
-func Inspect(drivers []string) ([]*Toolchain, error) {
+func Inspect(drivers []Compiler) ([]*Toolchain, error) {
 	directory, err := os.MkdirTemp("", "recognize-toolchain")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(directory)
 	inspections := map[string]*inspection{}
-	for _, path := range withCounterparts(drivers) {
-		c, err := identifyDriver(path)
+	for _, compiler := range withCounterparts(drivers) {
+		c, err := identifyDriver(compiler)
 		if err != nil {
 			return nil, err
 		}
 		if c == nil {
 			continue
 		}
-		i, ok := inspections[c.private]
+		key := strings.Join(append([]string{c.private}, c.Options...), "\x00")
+		i, ok := inspections[key]
 		if !ok {
 			i = newInspection(c, directory)
-			inspections[c.private] = i
+			inspections[key] = i
 		}
 		if _, ok := i.toolchain.Drivers[c.language]; ok {
 			continue // Another name of the same compiler.
@@ -104,15 +116,21 @@ func Inspect(drivers []string) ([]*Toolchain, error) {
 		}
 	}
 	if len(inspections) == 0 {
-		return nil, fmt.Errorf("no compiler of a known family among %s", strings.Join(drivers, ", "))
+		return nil, fmt.Errorf("no compiler of a known family among %v", drivers)
 	}
 	var result []*Toolchain
-	for _, private := range slices.Sorted(maps.Keys(inspections)) {
-		t, err := inspections[private].finish()
+	digests := map[string]bool{}
+	// This has the ones with the fewest options first.
+	for _, key := range slices.Sorted(maps.Keys(inspections)) {
+		t, err := inspections[key].finish()
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, t)
+		// Options can ask for what is the default, such as -m64.
+		if !digests[t.Digest] {
+			digests[t.Digest] = true
+			result = append(result, t)
+		}
 	}
 	return result, nil
 }
@@ -121,6 +139,7 @@ func newInspection(c *candidate, directory string) *inspection {
 	return &inspection{
 		toolchain: &Toolchain{
 			Family: c.family.name, Version: c.version, Target: c.target, Private: c.private,
+			Options: c.Options, Sysroot: sysroot(c),
 			Drivers: map[string]string{}, Programs: map[string]string{}, IncludeDirectories: map[string][]string{}, Links: []string{},
 		},
 		family:    c.family,
@@ -131,6 +150,7 @@ func newInspection(c *candidate, directory string) *inspection {
 
 func (i *inspection) finish() (*Toolchain, error) {
 	t := i.toolchain
+	t.ExecCPU = i.execCPU()
 	if err := i.addNeededLibraries(); err != nil {
 		return nil, err
 	}
@@ -143,10 +163,10 @@ func (i *inspection) finish() (*Toolchain, error) {
 
 // withCounterparts adds the drivers for other languages that are next to those that
 // a build uses.
-func withCounterparts(drivers []string) []string {
+func withCounterparts(drivers []Compiler) []Compiler {
 	result := slices.Clone(drivers)
-	for _, path := range drivers {
-		base := filepath.Base(path)
+	for _, c := range drivers {
+		base := filepath.Base(c.Path)
 		match := driver.FindStringSubmatchIndex(base)
 		if match == nil {
 			continue
@@ -156,44 +176,64 @@ func withCounterparts(drivers []string) []string {
 		if !ok {
 			continue
 		}
-		counterpart := filepath.Join(filepath.Dir(path), base[:match[2]]+other+base[match[3]:])
-		if _, err := os.Stat(counterpart); err == nil && !slices.Contains(result, counterpart) {
-			result = append(result, counterpart)
+		counterpart := filepath.Join(filepath.Dir(c.Path), base[:match[2]]+other+base[match[3]:])
+		// If it is among the others already, the first one counts.
+		if _, err := os.Stat(counterpart); err == nil {
+			result = append(result, Compiler{counterpart, c.Options})
 		}
 	}
 	return result
 }
 
 // identifyDriver returns what a driver is, or nil if its family isn't known.
-func identifyDriver(path string) (*candidate, error) {
-	lang := language(filepath.Base(path))
+func identifyDriver(c Compiler) (*candidate, error) {
+	lang := language(filepath.Base(c.Path))
 	if lang == "" {
-		return nil, fmt.Errorf("%s doesn't have the name of a compiler", path)
+		return nil, fmt.Errorf("%s doesn't have the name of a compiler", c.Path)
 	}
-	output, err := run(path, "-v")
+	output, err := c.run("-v")
 	if err != nil {
-		return nil, fmt.Errorf("%s -v: %w\n%s", path, err, output)
+		return nil, fmt.Errorf("%s -v: %w\n%s", c.Path, err, output)
 	}
 	f, version := identify(output)
 	if f == nil {
 		return nil, nil
 	}
-	private, err := run(path, f.private)
+	private, err := c.run(f.private)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w\n%s", path, f.private, err, private)
+		return nil, fmt.Errorf("%s %s: %w\n%s", c.Path, f.private, err, private)
 	}
 	private = strings.TrimSpace(private)
 	if info, err := os.Stat(private); err == nil && !info.IsDir() {
 		private = filepath.Dir(private)
 	}
-	return &candidate{path, lang, version, value(output, "Target: "), final(filepath.Clean(private)), f}, nil
+	return &candidate{c, lang, version, value(output, "Target: "), final(filepath.Clean(private)), f}, nil
+}
+
+// sysroot returns where a compiler has the headers and libraries of its target, or
+// nothing if that is the root.
+func sysroot(c *candidate) string {
+	result := ""
+	// Clang only has the option to set it.
+	if output, err := c.run("-print-sysroot"); err == nil {
+		result = strings.TrimSpace(output)
+	}
+	for _, option := range c.Options {
+		if path, ok := strings.CutPrefix(option, "--sysroot="); ok {
+			result = path
+		}
+	}
+	if result == "" || filepath.Clean(result) == "/" {
+		return ""
+	}
+	return final(filepath.Clean(result))
 }
 
 // run returns what a compiler prints, of which most goes to the standard error.
-func run(program string, args ...string) (string, error) {
+func (c Compiler) run(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, program, args...)
+	command := exec.CommandContext(ctx, c.Path, slices.Concat(c.Options, args)...)
 	command.Env = append(os.Environ(), "LC_ALL=C")
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
@@ -202,14 +242,14 @@ func run(program string, args ...string) (string, error) {
 }
 
 func (i *inspection) driver(c *candidate) error {
-	i.toolchain.Drivers[c.language] = c.path
+	i.toolchain.Drivers[c.language] = c.Path
 	// Not the link that has the name that a build uses, as others may use another.
-	i.add(final(c.path))
-	i.addPrograms(c.path)
+	i.add(final(c.Path))
+	i.addPrograms(c.Compiler)
 	if err := i.addPrivate(); err != nil {
 		return err
 	}
-	return i.addUsed(c.path, c.language)
+	return i.addUsed(c.Compiler, c.language)
 }
 
 // value returns the rest of the line that starts with a text.
@@ -222,9 +262,9 @@ func value(output, prefix string) string {
 	return ""
 }
 
-func (i *inspection) addPrograms(driver string) {
+func (i *inspection) addPrograms(driver Compiler) {
 	for _, name := range i.family.programs {
-		output, err := run(driver, "-print-prog-name="+name)
+		output, err := driver.run("-print-prog-name=" + name)
 		if err != nil {
 			continue
 		}
@@ -254,7 +294,7 @@ func (i *inspection) addPrivate() error {
 
 // addUsed adds the headers and libraries that compiling and linking a small
 // program uses.
-func (i *inspection) addUsed(driver, lang string) error {
+func (i *inspection) addUsed(driver Compiler, lang string) error {
 	source := i.directory + "/main." + map[string]string{"c": "c", "c++": "cc"}[lang]
 	var body strings.Builder
 	for _, name := range strings.Fields(headers[lang]) {
@@ -267,7 +307,7 @@ func (i *inspection) addUsed(driver, lang string) error {
 		return err
 	}
 	// Without a C library, some headers of the compiler refer to absent ones.
-	rule, _ := run(driver, "-v", "-E", "-M", "-MF", i.directory+"/main.d", source)
+	rule, _ := driver.run("-v", "-E", "-M", "-MF", i.directory+"/main.d", source)
 	i.toolchain.IncludeDirectories[lang] = searched(rule)
 	if dependencies, err := os.ReadFile(i.directory + "/main.d"); err == nil {
 		for _, file := range prerequisites(string(dependencies)) {
@@ -280,7 +320,10 @@ func (i *inspection) addUsed(driver, lang string) error {
 	if err := os.WriteFile(main, []byte("int main(void) { return 0; }\n"), 0o666); err != nil {
 		return err
 	}
-	output, err := run(driver, "-o", i.directory+"/program", main, "-Wl,--trace")
+	if _, err := driver.run("-c", "-o", i.directory+"/object.o", main); err == nil {
+		i.toolchain.TargetCPU = cpu(i.directory + "/object.o")
+	}
+	output, err := driver.run("-o", i.directory+"/program", main, "-Wl,--trace")
 	if err != nil {
 		return nil
 	}
@@ -292,7 +335,7 @@ func (i *inspection) addUsed(driver, lang string) error {
 			i.add(file)
 		}
 	}
-	return i.addNeeded(i.directory + "/program")
+	return i.addNeeded(i.directory+"/program", i.toolchain.Sysroot)
 }
 
 // searched returns the directories that -v lists.
@@ -352,14 +395,16 @@ func (i *inspection) add(path string) {
 	}
 }
 
-// digest identifies a toolchain by the paths and contents of its files. Drivers
-// can have several names, so for these it is just the contents.
+// digest identifies a toolchain by the paths and contents of its files, and what it
+// compiles for. Drivers can have several names, so for these it is just the
+// contents.
 func digest(t *Toolchain) (string, error) {
 	drivers := map[string]bool{}
 	for _, path := range t.Drivers {
 		drivers[final(path)] = true
 	}
 	all := sha256.New()
+	fmt.Fprintf(all, "%s\x00%s\x00", t.ExecCPU, t.TargetCPU)
 	for _, path := range t.Files {
 		name := path
 		if drivers[path] {

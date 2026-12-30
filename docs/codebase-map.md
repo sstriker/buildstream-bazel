@@ -34,7 +34,7 @@ The things you actually run.
 | `cmd/cmake-configure-file` | Bazel-time tool that emits the lifted `configure_file` genrule's output (template + values dict → rendered file). |
 | `converter/cmd/render-project-a` | Sibling renderer to write-a; emits project A only (research path). |
 | `converter/cmd/probe-cell`, `probe-cell-fixture` | cmake-probe-cell helpers used by the toolchain probe-skip cache. |
-| `converter/cmd/recognize-toolchain` | Finds out what the compilers in a sandbox consist of by asking them (GCC, Clang), and which toolchains of several elements are the same. See [`design/toolchains.md`](design/toolchains.md). Nothing uses it yet. |
+| `converter/cmd/recognize-toolchain` | Finds out what the compilers in a sandbox consist of by asking them (GCC, Clang, and cross compilers of either), and which toolchains of several elements are the same. See [`design/toolchains.md`](design/toolchains.md). Nothing uses it yet. |
 | `converter/cmd/fold-element`, `unify-toolchains` | Multi-platform conditional folding (`select()` synthesis). |
 
 ## Shared packages (`internal/` and `converter/internal/`)

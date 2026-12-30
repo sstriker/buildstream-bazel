@@ -5,7 +5,8 @@
 //
 // This runs in the sandbox of an element. It writes what the compilers are, which
 // files belong to each, and which elements these are from. The owners are the names
-// of the elements that provide files, by path. With --traces, the arguments are
+// of the elements that provide files, by path. A driver can have the options that
+// select what it compiles for, as in "clang --target=aarch64-linux-gnu". With --traces, the arguments are
 // traces of build-tracer, which tell what compilers a build runs.
 //
 //	recognize-toolchain converge [--sources sources.json] --out stages.json <element>=<toolchains.json>...
@@ -22,7 +23,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/toolchain/recognize"
@@ -56,7 +56,12 @@ func inspect(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	drivers := flags.Args()
+	var drivers []recognize.Compiler
+	for _, argument := range flags.Args() {
+		if words := strings.Fields(argument); len(words) > 0 && !*traces {
+			drivers = append(drivers, recognize.NewCompiler(words[0], words[1:]))
+		}
+	}
 	if *traces {
 		var err error
 		if drivers, err = traced(flags.Args()); err != nil {
@@ -88,8 +93,8 @@ func inspect(args []string) error {
 }
 
 // traced returns the compilers that traces have.
-func traced(paths []string) ([]string, error) {
-	var result []string
+func traced(paths []string) ([]recognize.Compiler, error) {
+	var result []recognize.Compiler
 	for _, path := range paths {
 		file, err := os.Open(path)
 		if err != nil {
@@ -102,8 +107,7 @@ func traced(paths []string) ([]string, error) {
 		}
 		result = append(result, drivers...)
 	}
-	slices.Sort(result)
-	return slices.Compact(result), nil
+	return result, nil
 }
 
 func converge(args []string) error {

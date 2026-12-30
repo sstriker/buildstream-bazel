@@ -88,24 +88,40 @@ i686. GCC is built 5 times, Binutils 3 times, M4 and Perl twice. One set of targ
 conversions, not compilation: another compiler or option is another action. Options such as
 the prefix differ too, so what is shared are the targets, with settings for the differences.
 
-## Building with another compiler
+## Cross compiling
 
-Once compilation uses whichever `cc_toolchain()` Bazel selects, that can be another one than
-the project has, such as Clang of the `llvm` module. This is a choice for a project to make,
-rather than something that conversions decide:
+The compilers in `/cross` of freedesktop-sdk are cross compilers. They run in the seed, and
+compile for the new system in `/cross-installation`. Both are x86_64, but `configure` gets
+different values for `--build` and `--host`, so it doesn't run what it compiles. The junction
+for i686 has another architecture as target. Other projects may only have a cross compiler,
+for a device.
 
-- **What it gives.** A compiler that gets downloaded doesn't need the bootstrap, which is
-  most of the 8 builds of whole elements that remain. Bazel can build Clang from targets too.
-- **What it costs.** The result isn't what the project defines, and not all code or options
-  that GCC supports work with Clang. How much of freedesktop-sdk does hasn't been tried.
-- **What it needs.** `configure` finds out what the compiler supports, so the conversion has
-  to run with the same compiler as the compilation. The compiler thereby is an input of all
-  conversions, and there can't be a `select()` on it afterwards.
+A cross compiler has two sets of libraries: those that it runs with, and those of its target.
+`inspect` keeps these apart, and has for each toolchain:
 
-A project can also have both. freedesktop-sdk builds LLVM with GCC, for elements that need
-Clang. Those get a toolchain of the family `clang`, which came from one of the family `gcc`.
-On Ubuntu, `inspect` shows that Clang isn't independent of GCC by default: it uses the C++
-library and startup files of GCC.
+- **`exec_cpu` and `target_cpu`**, from the headers of the compiler and of what it compiles.
+  These are the values for `exec_compatible_with` and `target_compatible_with`.
+- **`sysroot`**, which most cross compilers have built in. Libraries of the target are only
+  looked up in there. If both architectures are the same, those of the system would be
+  mistaken for these.
+- **`options`** that select a target. A single Clang compiles for any target with
+  `--target=`, and GCC can have `-m32`. The same program thus can be several toolchains.
+
+This has been tried with GCC for aarch64, Clang for aarch64 and riscv64, and GCC with a
+sysroot for the same architecture.
+
+What the rules in `bonanza/` lack:
+
+- **Platforms.** Only x86_64 and the stages exist, and i686 is a stage. An element should get
+  a target platform from its toolchain, with the stage in addition to that.
+- **Programs that run during the build.** Bazel compiles these for the execution platform, so
+  that needs a toolchain too. These are the 4 elements above. If the architectures differ, a
+  program for the target can't run at all.
+- **Whole builds for another architecture**, without a cross compiler. This needs workers of
+  that architecture, or emulation.
+
+Conversions can run on any architecture that has the cross compiler. The same goes for
+actions, so a project for aarch64 can use the workers for x86_64.
 
 ## Modules of the Bazel Central Registry
 
@@ -119,7 +135,7 @@ project allows it. This is for later, as it changes what gets built.
    above, and write the file. It should have the 7 compilers. The names then can go from
    `stages.bzl`.
 2. Compare `bootstrap/gcc` with `gcc-base` file by file, to see what convergence can give.
-3. Have a toolchain for programs that only run during the build.
+3. Platforms for targets, and a toolchain for programs that only run during the build. The
+   junction for i686 can test this.
 4. Toolchains from converted targets, with GCC's libraries as a stage.
 5. Rust and Go.
-6. Let a project choose another compiler.

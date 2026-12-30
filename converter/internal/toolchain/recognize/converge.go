@@ -50,7 +50,7 @@ type Stage struct {
 
 // definition identifies a toolchain before anything gets built.
 func definition(t *Toolchain) string {
-	return fmt.Sprintf("%q", [][]string{{t.Family, t.Version, t.Target, t.Private}, t.Providers, t.DriverProviders})
+	return fmt.Sprintf("%q", [][]string{{t.Family, t.Version, t.Target, t.ExecCPU, t.TargetCPU, t.Private}, t.Options, t.Providers, t.DriverProviders})
 }
 
 // Converge returns the different toolchains among those that elements use, with the
@@ -159,6 +159,9 @@ func name(stages []*Stage) {
 		base := stage.Family + "-" + stage.Version
 		if len(stage.DriverProviders) > 0 {
 			base = strings.TrimSuffix(stage.DriverProviders[0], ".bst")
+		}
+		if stage.ExecCPU != stage.TargetCPU {
+			base += "_" + stage.TargetCPU
 		}
 		base = strings.Trim(special.ReplaceAllString(base, "_"), "_")
 		count[base]++

@@ -160,6 +160,16 @@ func TestIntegrate(t *testing.T) {
 				"/usr/lib/*.so*", "/usr/lib/glibc-hwcaps/**", "/usr/lib64/*.so*", "/usr/lib64/glibc-hwcaps/**", "/x/*.so*", "/x/glibc-hwcaps/**",
 			}},
 		},
+		{
+			// Debian and freedesktop-sdk have a directory for each architecture.
+			command: "ldconfig",
+			files:   map[string]string{"/usr/lib/x86_64-linux-gnu/libc.so.6": ""},
+			want: &Creates{Files: []string{"/etc/ld.so.cache"}, Reads: []string{
+				"/etc/ld.so.conf", "/lib/*.so*", "/lib/glibc-hwcaps/**", "/lib64/*.so*", "/lib64/glibc-hwcaps/**",
+				"/usr/lib/*.so*", "/usr/lib/glibc-hwcaps/**", "/usr/lib/x86_64-linux-gnu/*.so*",
+				"/usr/lib/x86_64-linux-gnu/glibc-hwcaps/**", "/usr/lib64/*.so*", "/usr/lib64/glibc-hwcaps/**",
+			}},
+		},
 		{command: "ldconfig -r x"},
 		{command: "ldconfig", files: map[string]string{"/etc/ld.so.conf": "include /etc/ld.so.conf"}},
 	} {
