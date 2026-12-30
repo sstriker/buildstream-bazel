@@ -16,8 +16,8 @@ The things you actually run.
 | `converter/cmd/convert-element-meson` | The meson converter. `meson setup` + `meson introspect` → `BUILD.bazel.out`. |
 | `converter/cmd/convert-element-pyproject` | The pyproject converter. Static parse of `pyproject.toml` + source-tree walk per build-backend (flit / hatchling / setuptools / poetry-core). |
 | `cmd/convert-element-trace` | Trace-driven converter shared by `kind:autotools` / `make` / `manual` / `script` / `makemaker` / `modulebuild`. Parses execve trace + optional `make -np` db → `cc_library` / `cc_binary`. `--built-tree` converts with the tree of the finished build at hand instead, which yields headers and per-file flags as well; `bonanza/rules` uses that. |
-| `cmd/compiler-stand-in` | Takes the place of GCC's subprograms (`cc1`, `cc1plus`, `collect2`), by way of `COMPILER_PATH`. Lets the commands of a project run without compiling anything, with placeholders that compile themselves if the build runs them. `build-tracer` and `convert-element-trace` turn that into targets. `bonanza/freedesktop_sdk/dry_run.py` uses it. |
-| `cmd/build-tracer` | Process tracer. Native ptrace (Linux/amd64) with strace fallback; `--source-root` opts in to openat capture for the narrowing audit. |
+| `cmd/compiler-stand-in` | Takes the place of GCC's subprograms (`cc1`, `cc1plus`, `collect2`), by way of `COMPILER_PATH`. Also takes the place of tools like Bison that a recognizer has a `stand_in()` for. Lets the commands of a project run without compiling anything, with placeholders that compile themselves if the build runs them. `build-tracer` and `convert-element-trace` turn that into targets. `bonanza/freedesktop_sdk/dry_run.py` uses it. |
+| `cmd/build-tracer` | Process tracer. Native ptrace (Linux/amd64) with strace fallback; `--source-root` opts in to openat capture for the narrowing audit, `--out-processes` records which process read and wrote what, and how long it took. |
 | `cmd/trace-publish` | Writes a canonicalized trace + make-db to the REAPI ActionCache under `SyntheticActionDigest(srckey, platform)`. |
 | `cmd/trace-lookup` | Action-time AC reader the `trace_load` rule shells to. |
 | `cmd/stage-b` | Copies project A's `BUILD.bazel.out` files over project B's per-element BUILDs; reports the changed-element set. |
@@ -44,6 +44,7 @@ The things you actually run.
 | `internal/element` | `.bst` project loader, dep graph, kind filtering. |
 | `internal/shadow` | Path-only-stat shadow-tree creator + read-path tracer. |
 | `internal/synthprefix` | Per-element `CMAKE_PREFIX_PATH` stub trees (cmake-config bundle layout). |
+| `internal/recognize` | Recognizers of tools that generate code, in Starlark. See [`codegen-recognizers.md`](codegen-recognizers.md). |
 | `internal/readpaths` | Shared pattern matcher for write-a + audit-narrowing. |
 | `internal/tracenorm` | Trace canonicalization, openat filtering, synthetic AC key construction. |
 | `internal/sourcecheckout` | Resolves source spec → local tree (local / git / remote-asset). |

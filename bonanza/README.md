@@ -128,13 +128,25 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
 - `build-tracer` records this, and `convert-element-trace` converts the result, as it
   does for elements that were actually built. This is the same for all languages that
   GCC compiles in this way: C, C++, Objective-C and assembly that gets preprocessed.
-  Compilers for others just run, as do programs that generate code.
+  Compilers for others just run.
+- `compiler-stand-in` also takes the place of Bison, Flex, gperf, help2man and
+  makeinfo. A [recognizer](../docs/codegen-recognizers.md#stand-ins-for-tools)
+  states which files these would write. The result has a `genrule()` that runs the
+  actual tool, so an edit of a grammar doesn't repeat the conversion. Other programs
+  that generate code just run, and the conversion has what these wrote.
+- Data of tests and documentation is empty as well. That doesn't matter to commands
+  that install it: the interface has a placeholder.
 - The code of a program that the build runs isn't among the narrowed sources. The dry
   run tells which files it lacks. `kept1_<element>` has these, for `introspected1_<element>`
   to try again, and so on. The third attempt gets all code if it needs more than that. An
   edit of any other file repeats neither.
 - Interfaces of elements that at least 30% of the others have in their sandbox, such as
   shells and Make, don't get used: these need to be built anyway.
+
+To find out what makes a dry run slow, build `@profiled_sdk//components/file`, for
+example. Its `profile.json` lists the programs that took the most time, how much of
+that was for compiling programs of the project itself, and which sources nothing reads.
+Programs that take long, and only generate code, are candidates for a recognizer.
 
 If the commands use compiled code in ways that could affect the outcome, for example
 by loading a library that the element builds, `dry_run.py` refuses to convert it.
@@ -184,8 +196,12 @@ a single machine, they yield the same targets as actual builds for 12 projects, 
 install the same files: curl, expat, file, flex, jq, libevent, libffi, lz4, ncurses,
 pcre2, xz and zstd. The targets only list some more headers, as `compiler-stand-in`
 ignores conditions. With Bazel in place of Bonanza, and the compiler of that machine,
-these rules convert file, flex and xz, and the results work. Dry runs take from 5 to about 100% of the processor time that building takes,
-depending on how much a build does other than compiling.
+these rules convert file, flex, jq and xz, and the results work. Dry runs take from 5
+to about 100% of the processor time that building takes, depending on how much a build
+does other than compiling. An edit of the grammar of jq leaves the narrowed sources
+identical, so there is no need to convert it again, and only takes a run of Bison, a
+compilation and linking. That Bonanza doesn't repeat the conversion has yet to be
+confirmed on a cluster.
 
 A new commit has the same effect, as `narrow.py` leaves out the Git repository.
 That's not possible if any of the project's build files or scripts mention Git, as

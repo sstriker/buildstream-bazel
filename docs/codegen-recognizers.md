@@ -14,8 +14,8 @@ self-contained file — no new `ir.Kind`, no bespoke emit path, no recompile.
 There is one recognizer model with two homes, both feeding the same registry:
 
 - **Built-in recognizers** ship embedded in the binary
-  (`converter/internal/lower/builtinrecognizers/*.star`: `protoc`, `grpc_cpp`,
-  `grpc_only`). They're loaded first.
+  (`internal/recognize/builtin/*.star`: `protoc`, `grpc_cpp`, `grpc_only`).
+  They're loaded first.
 - **Operator recognizers** are `*.star` files you point `--recognizers` at —
   for a generator the built-ins don't cover, or to **override a built-in**: an
   operator recognizer whose name matches a built-in (e.g. `protoc.star`)
@@ -35,8 +35,11 @@ default.
 
 ## The moving parts
 
-All of these are in `converter/internal/lower/codegen_recognizer.go` unless
-noted.
+All of these are in `internal/recognize/recognize.go` unless noted. The Go
+snippets in this document call them by their former names: `CodegenCommand` is now
+`recognize.Command`, `CodegenResult` is `recognize.Result` and `CodegenRecognizer`
+is `recognize.Recognizer`. `recognizeCodegen` stayed in
+`converter/internal/lower/codegen_recognizer.go`.
 
 - **`CodegenCommand`** — the recognizer's authoritative view of one recovered
   custom-command: the generator `Driver` (argv[0] basename, e.g. `protoc`),
@@ -136,7 +139,7 @@ idiomatic target a `gazelle` pass resolves the `#include` to on its own.
 
 You add a recognizer by writing a `*.star` (see
 [Operator recognizers in Starlark](#operator-recognizers-in-starlark-no-recompile)
-for the runnable form, and `builtinrecognizers/protoc.star` for a full built-in).
+for the runnable form, and `internal/recognize/builtin/protoc.star` for a full built-in).
 The Go shape below shows the same logic in the underlying `CodegenRecognizer`
 substrate — useful for understanding the contract, not the way you'd ship one:
 
@@ -394,14 +397,49 @@ Schema + resolver: `internal/manifest/imports.go` (`Tools` / `Tool`,
 `converter/internal/lower/host_codegen_tool_todo.go`; gate:
 `scripts/meta-cmake-host-codegen-tool.sh`.
 
+## Stand-ins for tools
+
+A dry run runs the commands of a project without compiling anything, see
+[`bonanza/README.md`](../bonanza/README.md#how-it-works). It needn't run tools like
+Bison either, if a recognizer states what these would write. Such a file starts with a
+comment that lists the names of the tools, and has a function `stand_in()`:
+
+```starlark
+# Stands in for: gperf
+
+def stand_in(cmd):
+    opts = options(cmd.args, ["output-file:", "t=struct-type"])
+    ...
+    return writes(files = [output], inputs = [input])
+```
+
+- `cmd` has `driver`, `args` and `contents(path)`, which returns what a file contains.
+  Of grammars, only `#include` lines and directives are there.
+- `options(args, known)` parses arguments like `getopt_long()`. `"o:=output:"` is an
+  option with a value that has a short and a long name, and `::` makes the value
+  optional.
+- `writes()` has the `files` that the tool would write, the `inputs` that it would read,
+  what the code that it writes would `includes`, and whether it writes to `stdout`.
+- Return `None` for anything that you aren't sure of. The actual tool runs in that case.
+  It also does if the dry run has the contents of all inputs.
+
+The converter turns this into a `genrule()` that runs the actual command. If the build
+needs the contents of the result, for example because it runs a program that consists of
+it, the conversion starts again with the sources that it is generated from.
+
+`internal/recognize/standin_test.go` compares what these state to what the actual tools
+write. Add cases for each option that affects the names of files. To find out which
+tools are worth it, use `@profiled_sdk`. A stand-in only helps if running the tool is
+slow, or takes files that often get edited.
+
 ## Where it sits
 
 - Starlark host (loader, `match`/`lower` shim, builtins, the host-side output
-  cross-check): `converter/internal/lower/starlark_recognizer.go`; the
+  cross-check): `internal/recognize/starlark.go`; the
   `--recognizers` flag (`converter/internal/cli/flags.go`) →
   `loadOperatorRecognizers` (`converter/cmd/convert-element-cmake/main.go`) →
   `Options.ExtraCodegenRecognizers`.
-- Interface, registry, recognizers, dispatch helper:
+- Interface and registry: `internal/recognize/recognize.go`. Dispatch helper:
   `converter/internal/lower/codegen_recognizer.go`,
   `converter/internal/lower/standalone_genrules.go`
   (`dispatchCodegenRecognizer`). Built-ins, in registry order:

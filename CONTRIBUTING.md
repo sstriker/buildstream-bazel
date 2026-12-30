@@ -15,6 +15,7 @@ Decide based on what you touched:
 | `cmd/write-a/handler_*.go` (any handler) | the relevant `scripts/meta-*.sh` render gate (see [render gates](#render-gates)) |
 | `cmd/build-tracer/` | `go test ./cmd/build-tracer/...` plus a render gate that exercises the autotools native path (`scripts/meta-autotools-native.sh`) |
 | `dockerfile/` (a Go module of its own, so `./...` at the root doesn't include it) | `make lint-dockerfile` and `scripts/meta-dockerfile.sh` |
+| `internal/recognize/` | `go test ./internal/recognize/ ./converter/internal/lower/` (install bison, flex, gperf, help2man and texinfo, or it skips the comparison with these), `scripts/meta-cmake-protoc-recognize.sh` and `scripts/meta-cmake-recognizer-starlark.sh` |
 | `cmd/convert-element-trace/` | `go test ./cmd/convert-element-trace/...` plus the autotools render gates |
 | `cmd/audit-narrowing/`, `internal/readpaths/`, `internal/tracenorm/reads.go`, `converter/internal/ninja/configure_reads.go`, `cmd/write-a/expected_drift.go`, `scripts/audit-narrowing-walk.sh`, `scripts/meta-audit-narrowing.sh` | `go test ./cmd/audit-narrowing/... ./internal/readpaths/... ./internal/tracenorm/... ./converter/internal/ninja/...` plus `make e2e-audit-narrowing` (the soft-launch CI gate; recipe in [`docs/design/narrowing-audit.md`](docs/design/narrowing-audit.md)) |
 | `converter/...` (cmake-side) | `go test ./converter/...` (unit), `make e2e-hello-world` (needs cmake) |

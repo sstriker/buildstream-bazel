@@ -47,8 +47,13 @@ transition cleanly.
     - Have `compiler-stand-in` support Fortran, for which it would have to create
       `.mod` files, and Clang, which compiles without running another program. Code
       in other languages gets compiled, as before.
-    - Dry runs still compile what `configure` tests. If the interface of a dependency
-      has a header that declares a function, linking to it needn't build that.
+    - Make dry runs faster. According to `@profiled_sdk`, `configure` takes the most
+      time for all projects that were tried, half of it to compile tests. Libtool,
+      which is a shell script, is second. If the interface of a dependency has a header
+      that declares a function, linking to it needn't build that.
+    - Programs of the project that generate code get compiled by the dry run, and
+      again by Bazel. Stand-ins exist for Bison, Flex, gperf, help2man and makeinfo.
+      Add these for other tools, such as msgfmt and protoc, if profiles show a need.
     - Compare the interfaces of all these elements to what they install. So far
       only `libdrm`, `libva` and 88 Python elements have been built this way on a
       cluster. The other 35 need more elements to be built as a whole.

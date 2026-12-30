@@ -67,12 +67,12 @@ execute_process(COMMAND … [OUTPUT_FILE] [RESULT_VARIABLE] …)
 
 ## The codegen-recognizer registry and its reach
 
-The registry (`codegen_recognizer.go`) lifts a *known* codegen tool to
+The registry (`internal/recognize/recognize.go`) lifts a *known* codegen tool to
 its idiomatic native rule: a recognizer `Match`es on driver + argv shape
 and `Lower`s to the rule, **cross-checking** predicted outputs against
 cmake's recorded ones (`derivedOutputsConsistent`) so a match is proof,
 not a guess. It is operator-extensible via Starlark recognizers
-(`starlark_recognizer.go`, `--recognizers`).
+(`internal/recognize/starlark.go`, `--recognizers`).
 
 It is reached from a single chokepoint, `recognizeOrGenrule`
 (`codegen_recognizer.go`), wired into **all three** codegen-emit paths:
