@@ -31,7 +31,7 @@ import re
 import shutil
 import sys
 
-from buildstream import BuildElement, Element, ScriptElement
+from buildstream import BuildElement, Element, ScriptElement, utils
 from buildstream._frontend.app import App
 from buildstream.types import _PipelineSelection, _Scope
 
@@ -353,6 +353,8 @@ def main():
         "no_interactive": True, "colors": False, "directory": "", "config": "",
         "log_file": "", "option": list(settings["options"].items()),
     })
+    # The file system of Bonanza's workers doesn't permit it. Nothing reads who owns files.
+    utils._set_deterministic_user = lambda directory: None
     Element.get_public_data = get_public_data
     Element.set_public_data = set_public_data
     elements = {}

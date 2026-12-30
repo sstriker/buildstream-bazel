@@ -600,6 +600,7 @@ use_repo(
     "bst_components__private_freetype-stage1",
     "bst_components_brotli",
     "bst_components_libpng",
+    "compilers_sdk",
     "converted_sdk",
     "integrated_sdk",
     "needed_0",

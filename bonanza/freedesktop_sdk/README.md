@@ -68,7 +68,7 @@ jobs in `elements.json`, which `bst.element()` in `MODULE.bazel` can set.
 
 ## Updating
 
-Change the URL in `bst.project()` of `MODULE.bazel`, remove its `elements`, and set
+Change the URL in `bst.project()` of `MODULE.bazel`, and remove its `elements`. Compare
 `targets` to what `make build` of freedesktop-sdk builds. The build then loads the project
 itself. To save what it finds, build `@bst_elements//:elements.json`, and copy the result to
 `elements.json`.

@@ -113,6 +113,42 @@ To find out:
 - What it costs to inspect the sandbox of each element. A file with all compilers took 15 of
   these, but had to be updated by hand.
 
+## Git repositories in sandboxes
+
+Status: a proposal, of which nothing exists.
+
+BuildStream's `git_repo` source puts a Git repository in the sandbox, for `git describe` and
+`git log -1`. An edit of any file is another commit, so that alone repeats what has it as an
+input. `narrow.py` removes the repository for conversions if no file mentions Git, which
+leaves some that never use it. For the 557 elements that have no program `git` in their sandbox,
+only the directory `.git` could remain, without its contents. That is the first step, as it needs no stand-in.
+
+Of the 643 elements of freedesktop-sdk that have a Git source, 86 have the program `git` in
+their sandbox, and earlier builds of 80 of these opened it. That isn't what they ran: it wasn't
+recorded for all of them. The build files of 77 have been searched instead, so the following is what
+they could run, not all of which happens in a build:
+
+- 22 are Python projects. Most get their version from `setuptools-scm`, `hatch-vcs` or
+  `calver`, which run Git.
+- Of the others, most have `git describe`. `rev-parse` and `log`, for a commit and its date,
+  come next. `status`, `diff` and `update-index` find out if there are changes.
+- `submodule`, `config` and `archive` are in scripts for developers, for the most part.
+  `ls-files` is in a few.
+
+So a program could take the place of `git`, with a file that has the answers: the ref of the
+element, which has the output of `git describe`, and the author, dates and message of its commit.
+There are never changes. For anything else it fails, and says what it was asked, so that the
+element gets the actual one.
+
+- **`.git` has to remain, as an empty directory.** Many scripts look for it, and otherwise take
+  their version from elsewhere.
+- **It has to give the same output**, including for `--match`, `--abbrev` and the formats of
+  `git log`. Comparing both for these 80 elements tells.
+- **Git remains necessary to download a commit**, as that is what verifies it.
+
+An edit that keeps the ref then doesn't repeat conversions for the sake of Git. To start: have
+`build-tracer` list all commands that run `git` in one build of these 80.
+
 ## What is specific to a project
 
 `bst.project()` and `bst.element()` in

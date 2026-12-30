@@ -49,6 +49,20 @@ bst.project(
         "zstd",
     ],
     strip_prefix = "freedesktop-sdk-77d5b0009ea8631220372f2e90a5be3a4f0e87ef",
+    # What its `make build` needs. The other elements include images for virtual machines, which
+    # need files that its Makefile creates.
+    targets = [
+        "tests/check-platform.bst",
+        "tests/check-sdk.bst",
+        "components.bst",
+        "flatpak-release-repo.bst",
+        "public-stacks/buildsystems.bst",
+        "oci/layers/minimal.bst",
+        "oci/layers/debug.bst",
+        "oci/layers/platform.bst",
+        "oci/layers/sdk.bst",
+        "oci/layers/flatpak.bst",
+    ],
     urls = ["https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/archive/77d5b0009ea8631220372f2e90a5be3a4f0e87ef/freedesktop-sdk-77d5b0009ea8631220372f2e90a5be3a4f0e87ef.tar.gz"],
 )
 

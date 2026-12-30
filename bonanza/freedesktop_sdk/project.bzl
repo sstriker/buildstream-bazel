@@ -81,6 +81,12 @@ X
 # Archives don't always preserve that these are executable.
 mkdir "$HOME/bin"
 cp "$buildstream"/buildstream/subprojects/buildbox/* "$HOME/bin/"
+# BuildStream asks this one what sandboxes there can be, which needs bubblewrap. Loading a
+# project runs nothing in a sandbox.
+cat > "$HOME/bin/buildbox-run" <<X
+#!/bin/sh
+[ "\\$1" = --capabilities ] && echo platform:OSFamily=linux
+X
 chmod +x "$HOME"/bin/*
 export PATH="$HOME/bin:$PATH"
 mkdir work

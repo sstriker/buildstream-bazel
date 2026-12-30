@@ -141,8 +141,10 @@ transition cleanly.
   See [`docs/design/buildstream-project-ruleset.md`](docs/design/buildstream-project-ruleset.md),
   which also has the order in which to port the scripts of `bonanza/` from Python to Go.
   `bst.project()` loads a project as part of the build. What remains:
-  - Try it on a cluster. So far, only Bazel has loaded and built another project. That goes
-    for finding compilers once something uses them too, which adds a step for each element.
+  - Measure what it costs on a cluster to find out about the compiler of each element. This has
+    only been done for the first few elements of freedesktop-sdk.
+  - Have a stand-in for `git` answer what builds ask it, instead of having a Git repository in
+    sandboxes.
   - `inspect-compiler` goes by the names of compilers and what commands mention. An
     element that runs another one than that gets the wrong toolchain, and nothing checks it.
   - `recognize-toolchain` finds out about GCC and Clang only, so a project has to name its
