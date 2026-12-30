@@ -11,7 +11,7 @@ what the programs would write. For each there is an action, see index.py.
 
 Paths are those of interfaces, or of artifacts if there is none or it doesn't suffice.
 If it turns out that others don't either, the output is just needed.json, like that of
-partial_build.py. Otherwise it has:
+build-element. Otherwise it has:
 
     image.json         what the image consists of
         directories    paths of these

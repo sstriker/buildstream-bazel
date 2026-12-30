@@ -1,0 +1,205 @@
+package bstbuild
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/sandbox"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func parseElement(t *testing.T, text string) *Element {
+	t.Helper()
+	var element Element
+	check(t, json.Unmarshal([]byte(text), &element))
+	return &element
+}
+
+// run builds an element in the current directory, and returns its artifact.
+func run(t *testing.T, name, text string, paths Paths, artifacts map[string]*artifact.Artifact) *artifact.Artifact {
+	t.Helper()
+	element := parseElement(t, text)
+	directory := t.TempDir()
+	t.Chdir(directory)
+	paths.Output = directory + "/" + name
+	check(t, os.Mkdir(paths.Output, 0o755))
+	b, err := New(element, paths, artifacts, io.Discard)
+	check(t, err)
+	needed, err := b.Execute(kinds[element.Type])
+	check(t, err)
+	if len(needed) > 0 {
+		t.Fatalf("%s needs %v", name, needed)
+	}
+	a, err := artifact.Load(paths.Output)
+	check(t, err)
+	return a
+}
+
+func files(t *testing.T, a *artifact.Artifact) []string {
+	t.Helper()
+	result, err := a.Files()
+	check(t, err)
+	return result
+}
+
+func TestImportFilterStack(t *testing.T) {
+	project := t.TempDir()
+	check(t, os.MkdirAll(project+"/files/include", 0o755))
+	check(t, os.WriteFile(project+"/files/include/a.h", []byte("header"), 0o644))
+	check(t, os.WriteFile(project+"/files/a.txt", []byte("text"), 0o644))
+	imported := run(t, "import", `{
+		"type": "import", "source": "/", "target": "/usr",
+		"sources": [{"kind": "local", "path": "files"}],
+		"public": {"split-rules": {"devel": ["/usr/include/**"]}, "environment": {}, "integration-commands": ["true"]}
+	}`, Paths{Project: project}, nil)
+	if got := files(t, imported); !reflect.DeepEqual(got, []string{"usr/a.txt", "usr/include/a.h"}) {
+		t.Errorf("the import has %v", got)
+	}
+	if got := imported.IntegrationCommands(); !reflect.DeepEqual(got, []string{"true"}) {
+		t.Errorf("the import has integration commands %v", got)
+	}
+	filtered := run(t, "filter", `{
+		"type": "filter", "include": ["devel"], "layout": [["/", ["import.bst"]]],
+		"public": {"split-rules": {}, "environment": {}, "integration-commands": []}
+	}`, Paths{}, map[string]*artifact.Artifact{"import.bst": imported})
+	if got := files(t, filtered); !reflect.DeepEqual(got, []string{"usr/include/a.h"}) {
+		t.Errorf("the filter has %v", got)
+	}
+	stack := run(t, "stack", `{"type": "stack", "public": {}}`, Paths{}, nil)
+	if got := files(t, stack); len(got) > 0 {
+		t.Errorf("the stack has %v", got)
+	}
+}
+
+func TestQuote(t *testing.T) {
+	for text, want := range map[string]string{"a-b": "a-b", "a b": "'a b'", "it's": `'it'"'"'s'`, "": "''"} {
+		if got := quote(text); got != want {
+			t.Errorf("quote(%q) = %s instead of %s", text, got, want)
+		}
+	}
+}
+
+// createSandbox returns an artifact with a shell and what that needs.
+func createSandbox(t *testing.T) *artifact.Artifact {
+	t.Helper()
+	if !sandbox.Available() {
+		t.Skip("there are no namespaces")
+	}
+	root := t.TempDir() + "/root"
+	for _, program := range []string{"/bin/sh", "/bin/cat"} {
+		libraries, err := exec.Command("ldd", program).Output()
+		if err != nil {
+			t.Skip("ldd: ", err)
+		}
+		for _, name := range append(strings.Fields(string(libraries)), program) {
+			if !strings.HasPrefix(name, "/") {
+				continue
+			}
+			data, err := os.ReadFile(name)
+			check(t, err)
+			check(t, os.MkdirAll(root+name[:strings.LastIndex(name, "/")], 0o755))
+			check(t, os.WriteFile(root+name, data, 0o755))
+		}
+	}
+	output := t.TempDir()
+	check(t, artifact.Collect(root, output, map[string]any{"environment": map[string]any{}}))
+	a, err := artifact.Load(output)
+	check(t, err)
+	return a
+}
+
+const command = `{
+	"type": "script", "directory": "/", "install-root": "/install", "commands": ["%s"],
+	"layout": [["/", ["base.bst", "library.bst"]]],
+	"public": {"environment": {"NAME": "value"}, "split-rules": {}, "integration-commands": []}
+}`
+
+func TestScriptRunsInSandbox(t *testing.T) {
+	artifacts := map[string]*artifact.Artifact{
+		"base.bst":    createSandbox(t),
+		"library.bst": createLibrary(t, "actual"),
+	}
+	result := run(t, "script", strings.Replace(command, "%s", "cat /usr/library > /install/$NAME", 1), Paths{}, artifacts)
+	if data, err := os.ReadFile(result.Path + "/files/value"); err != nil || string(data) != "actual" {
+		t.Errorf("the output is %q, %v", data, err)
+	}
+}
+
+// placeholder turns an artifact into an interface.
+func placeholder(t *testing.T, a *artifact.Artifact) *artifact.Artifact {
+	t.Helper()
+	for name, content := range map[string]string{
+		"placeholders.json": `{"usr/library": "library"}`, "uses.json": `["other.bst"]`, "files/usr/library": "",
+	} {
+		check(t, os.WriteFile(a.Path+"/"+name, []byte(content), 0o644))
+	}
+	result, err := artifact.Load(a.Path)
+	check(t, err)
+	return result
+}
+
+// Commands may notice that a placeholder exists, but not read it.
+func TestPlaceholders(t *testing.T) {
+	base := createSandbox(t)
+	tracer := t.TempDir() + "/build-tracer"
+	build := exec.Command("go", "build", "-o", tracer, "github.com/sstriker/buildstream-bazel/cmd/build-tracer")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("building build-tracer: %v\n%s", err, output)
+	}
+	for _, test := range []struct {
+		command string
+		needed  []string
+	}{
+		{"[ -e /usr/library ]", nil},
+		{"cat /usr/library", []string{"library.bst"}},
+	} {
+		artifacts := map[string]*artifact.Artifact{"base.bst": base, "library.bst": placeholder(t, createLibrary(t, ""))}
+		directory := t.TempDir()
+		t.Chdir(directory)
+		check(t, os.Mkdir("artifact", 0o755))
+		b, err := New(parseElement(t, strings.Replace(command, "%s", test.command, 1)), Paths{Output: directory + "/artifact", Tracer: tracer}, artifacts, t.Output())
+		check(t, err)
+		if needed, err := b.Execute(kinds["script"]); err != nil || !reflect.DeepEqual(needed, test.needed) {
+			t.Errorf("%s needs %v instead of %v (%v)", test.command, needed, test.needed, err)
+		}
+	}
+}
+
+func TestFailureOfCommand(t *testing.T) {
+	artifacts := map[string]*artifact.Artifact{"base.bst": createSandbox(t), "library.bst": createLibrary(t, "")}
+	t.Chdir(t.TempDir())
+	var log bytes.Buffer
+	b, err := New(parseElement(t, strings.Replace(command, "%s", "exit 3", 1)), Paths{Output: "artifact"}, artifacts, &log)
+	check(t, err)
+	if _, err := b.Execute(kinds["script"]); err == nil {
+		t.Error("the failure of the command was ignored")
+	}
+	if artifact.Exists("artifact/tree.json") {
+		t.Error("there is an artifact")
+	}
+}
+
+func createLibrary(t *testing.T, content string) *artifact.Artifact {
+	t.Helper()
+	root, output := t.TempDir()+"/root", t.TempDir()
+	check(t, os.MkdirAll(root+"/usr", 0o755))
+	check(t, os.WriteFile(root+"/usr/library", []byte(content), 0o644))
+	check(t, artifact.Collect(root, output, map[string]any{"environment": map[string]any{}}))
+	a, err := artifact.Load(output)
+	check(t, err)
+	return a
+}

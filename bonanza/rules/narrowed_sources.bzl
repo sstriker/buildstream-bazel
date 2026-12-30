@@ -55,7 +55,7 @@ An edit of code leaves this as it is, so doesn't repeat the conversion. See narr
         "for_configure": attr.bool(doc = "Whether to only leave the contents of files that configuring tends to read."),
         "keep_code": attr.bool(doc = "Whether to leave all code in place, for projects that read it themselves."),
         "list_code": attr.bool(doc = "Whether to write which files lack their code to narrowed/narrowed.json."),
-        "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),
+        "modules": attr.label_list(doc = "Repositories with programs that stage the sources."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "script": attr.label(mandatory = True, doc = "Repository with narrow.py and what it uses."),
         "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),

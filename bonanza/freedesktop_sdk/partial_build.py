@@ -1,26 +1,12 @@
-"""Builds an element like build_element.py, without having to build all that is in its sandbox.
+"""Runs commands of an element without having to build all that is in its sandbox.
 
-    partial_build.py [--record=...] [--integration=...] <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
-
-Paths are those of artifacts, or of interfaces as introspect.py describes. Most
-elements only use a few of the others. The files that build-tracer lists as read
-tell whether any is a placeholder. If so, the output is just needed.json, with the
-names of the elements to pass artifacts of. That takes effect after the command
-that did so, as it may be about to use others as well.
-
-The option for integration is the directory with integration-replay, the plan, and what
-has to run nevertheless, separated by commas. See interfaces.py.
-
-Otherwise the result is what it would have been with artifacts: commands have not
-opened any placeholder, so can only have noticed that these files exist, or are
-empty. The exception is ldconfig, which leaves empty libraries out of its cache.
-That only matters to what lists this cache, as they are in the default directories.
+This has the same as internal/bstbuild/partial.go, for scripts that are not programs yet.
+See there for how that works.
 """
 
 import json
 import os
 import shutil
-import sys
 
 import build_element
 import interfaces
@@ -139,39 +125,3 @@ def execute(build):
         shutil.rmtree(build.tmp, ignore_errors=True)
         return False
     return True
-
-
-def parse_options(arguments):
-    """Removes options from the arguments, and returns these."""
-    result = {"record": None, "integration": None}
-    while arguments[0].startswith("--"):
-        name, _, value = arguments.pop(0)[2:].partition("=")
-        result[name] = value.split(",")
-    if result["record"]:
-        result["record"] = [os.path.abspath(p) for p in result["record"]]
-    if result["integration"]:
-        tools, plan, *actual = result["integration"]
-        result["integration"] = {"actual": actual, "plan": plan, "tools": tools}
-    return result
-
-
-def main():
-    arguments = sys.argv[1:]
-    options = parse_options(arguments)
-    recording = options["record"]
-    element, *paths = arguments[:5]
-    with open(element, encoding="utf-8") as f:
-        spec = json.load(f)
-    os.umask(0o022)
-    paths = [os.path.abspath(path) for path in paths]
-    for directory in [paths[-1]] + (recording[1:] if recording else []):
-        os.makedirs(directory, exist_ok=True)
-    with build_element.limited_output():
-        build = PartialBuild(spec, *paths, interfaces.load_all(arguments[5:]), recording)
-        if options["integration"]:
-            build.use_integration(options["integration"])
-        execute(build)
-
-
-if __name__ == "__main__":
-    main()

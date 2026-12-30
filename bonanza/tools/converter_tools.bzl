@@ -8,6 +8,8 @@ _CMAKE_VERSION = "4.3.3"
 _CMAKE_SHA256 = "927b2368a946c37269c3a66225ab00544e756459cdd0b5d0da438694fb9ff802"
 
 _TOOLS = {
+    "build-element": "./cmd/build-element",
+    "build-image": "./cmd/build-image",
     "build-tracer": "./cmd/build-tracer",
     "compiler-stand-in": "./cmd/compiler-stand-in",
     "integration-replay": "./cmd/integration-replay",
@@ -17,7 +19,10 @@ _TOOLS = {
     "convert-element-meson": "./converter/cmd/convert-element-meson",
     "convert-element-pyproject": "./converter/cmd/convert-element-pyproject",
     "convert-element-trace": "./cmd/convert-element-trace",
+    "fetch-container-image": "./cmd/fetch-container-image",
     "recognize-toolchain": "./converter/cmd/recognize-toolchain",
+    "stage-cargo2": "./cmd/stage-cargo2",
+    "stage-go-mod-vendor": "./cmd/stage-go-mod-vendor",
 }
 
 def _converter_tools_impl(rctx):

@@ -30,11 +30,6 @@ local_path_override(
 )
 
 local_path_override(
-    module_name = "bonanza_sources",
-    path = "sources",
-)
-
-local_path_override(
     module_name = "bonanza_tools",
     path = "tools",
 )

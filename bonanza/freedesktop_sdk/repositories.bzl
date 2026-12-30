@@ -1,7 +1,5 @@
 """Repositories for a BuildStream project, its sources and its elements."""
 
-load(":python.bzl", "rootfs_python")
-
 def _build_file(names):
     # These may be directories, so that the files in there don't become targets.
     return """\
@@ -22,31 +20,6 @@ def _project_repo_impl(rctx):
 project_repo = repository_rule(
     implementation = _project_repo_impl,
     attrs = {"commit": attr.string(mandatory = True)},
-)
-
-def _element_sources_impl(rctx):
-    rctx.file("sources.json", rctx.attr.sources)
-    fetch = rctx.path(rctx.attr._fetch)
-    binds = [str(fetch.dirname)]
-    for path in ["/etc/hosts", "/etc/resolv.conf", "/etc/ssl/certs"]:
-        if rctx.path(path).exists:
-            binds.append(path)
-    result = rctx.execute(
-        [rctx.path(rctx.attr._enter), "python3", fetch, "sources.json", "sources"],
-        environment = {"BIND": " ".join(binds)},
-        timeout = 3600,
-    )
-    if result.return_code != 0:
-        fail("Failed to download the sources of {}:\n{}".format(rctx.name, result.stderr[-4000:]))
-    rctx.file("BUILD.bazel", _build_file(["sources"]))
-
-element_sources = repository_rule(
-    implementation = _element_sources_impl,
-    attrs = {
-        "sources": attr.string(mandatory = True, doc = "The sources, in the format of resolve.py."),
-        "_fetch": attr.label(default = "@bonanza_sources//:fetch.py"),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
-    },
 )
 
 def _key(element):
@@ -101,25 +74,42 @@ they use. This prevents that changing any file repeats the build of all elements
     attrs = {"files": attr.label_list(mandatory = True)},
 )
 
-# Modules of build_element.py for kinds of sources and types of elements.
-_MODULES = {
-    "cargo2": "cargo_vendor",
-    "collect_integration": "images",
-    "compose": "images",
-    "flatpak_image": "images",
-    "go_mod_vendor": "go_vendor",
+# Repositories with programs for kinds of sources that build-element doesn't know. These
+# are only inputs of elements that have such sources.
+_SOURCE_PROGRAMS = {
+    "cargo2": "stage_cargo2",
+    "go_mod_vendor": "stage_go_mod_vendor",
 }
 
-def source_modules(element):
-    """Returns repositories with modules that build_element.py needs for an element's sources."""
-    return {"driver_" + _MODULES[s["kind"]]: None for s in element["sources"] if s["kind"] in _MODULES}.keys()
+# Types of elements that build-image is for.
+_IMAGES = ["collect_integration", "compose", "flatpak_image"]
+
+def source_programs(element):
+    """Returns repositories with programs that stage sources of an element."""
+    return {_SOURCE_PROGRAMS[s["kind"]]: None for s in element["sources"] if s["kind"] in _SOURCE_PROGRAMS}.keys()
 
 def driver_files():
     """Returns repositories of selected_files() that built_element() uses."""
+    programs = ["build_element", "build_image"] + _SOURCE_PROGRAMS.values()
     return {
-        "driver": ["//:build_element.py", "//:namespaces.py", "//:record.py"],
         "tracer": ["@converter_tools//:bin/build-tracer"],
-    } | {"driver_" + module: ["//:{}.py".format(module)] for module in _MODULES.values()}
+    } | {program: ["@converter_tools//:bin/" + program.replace("_", "-")] for program in programs}
+
+def build_command(element, directory, recording):
+    """Returns how to run what builds an element, without arguments that aren't options.
+
+    Args:
+      element: The element, in the format of resolve.py.
+      directory: Function that returns the path of a repository of driver_files().
+      recording: The path of the recording, for elements that have one.
+    """
+    program = "build_image" if element.get("type") in _IMAGES else "build_element"
+    result = ["{}/{}".format(directory(program), program.replace("_", "-"))]
+    if element.get("type") == "build":
+        result += ["-tracer", directory("tracer") + "/build-tracer", "-recording", recording]
+    for repository in source_programs(element):
+        result += ["-source-programs", directory(repository)]
+    return result
 
 def _artifact_impl(rctx):
     # Like those that built_element() uses, this repository is not visible.
@@ -178,20 +168,10 @@ def _built_element_impl(rctx):
 
     here = str(rctx.path("."))
     rootfs = rctx.path(rctx.attr._enter)
-    python = rootfs_python(rootfs)
-    outputs = ["artifact"]
-    options = []
-    if element.get("type") == "build":
-        outputs.append("recording")
-        options.append("--record={}/build-tracer,{}/recording".format(directory("tracer"), here))
-    modules = {
-        _MODULES[kind]: None
-        for kind in [element.get("type")] + [s["kind"] for s in element["sources"]]
-        if kind in _MODULES
-    }
+    outputs = ["artifact"] + (["recording"] if element.get("type") == "build" else [])
     rctx.file("element.json", json.encode(element))
     result = rctx.execute(
-        python.command + [directory("driver") + "/build_element.py"] + options + [
+        build_command(element, directory, here + "/recording") + [
             "element.json",
             directory(sources_name(rctx.attr.element_name)) + "/sources" if has_downloads(element) else "none",
             directory("project") + "/project" if refers_to_project(element) else "none",
@@ -202,9 +182,7 @@ def _built_element_impl(rctx):
             for _, names in element["layout"]
             for name in names
         ],
-        environment = python.environment | action_environment(element) | {
-            "PYTHONPATH": ":".join([directory("driver_" + module) for module in modules]),
-        },
+        environment = action_environment(element),
         # LLVM takes more than an hour.
         timeout = 6 * 3600,
     )
@@ -221,9 +199,9 @@ built_element = repository_rule(
     implementation = _built_element_impl,
     doc = """Builds an element with its own commands, in the sandbox that BuildStream would use.
 
-The repository has the directory artifact, whose format build_element.py
+The repository has the directory artifact, whose format internal/bstbuild/artifact
 describes. If the element builds anything, it also has the directory recording,
-which record.py describes.
+which internal/bstbuild/record.go describes.
 
 This is a repository rule, as opposed to a target, because the repositories with
 converted elements need the recording to know what targets they have.""",

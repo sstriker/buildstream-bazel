@@ -70,7 +70,7 @@ transition cleanly.
     - A way to edit the sources of one element. So far, that takes a change to
       the rules.
     - Once Bonanza reports `SOURCE_DATE_EPOCH` as the time of input files, have
-      `SOURCE_TIME` in `build_element.py` be the same. Actions that compile or
+      `modificationTime` in `internal/bstbuild/source` be the same. Actions that compile or
       link don't have that variable yet, as Bonanza lacks `--action_env`.
     - An edit in an element still repeats the whole build of those that link its
       libraries, unless they convert from source. `components/python3` matters

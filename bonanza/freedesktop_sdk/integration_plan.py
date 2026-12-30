@@ -3,7 +3,7 @@
     integration_plan.py <options.json> <rootfs> <output> [<name>=<path>...]
 
 The options are the element, and those for integration commands. See interfaces.py.
-Paths are as for partial_build.py. As there, the output is just needed.json if a
+Paths are as for build-element. As there, the output is just needed.json if a
 command needs more than an interface. Otherwise it is plan.json, with for each program
 that integration-stand-in took the place of:
 

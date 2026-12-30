@@ -1,12 +1,9 @@
 """Builds elements with their own commands, without all that is in their sandbox."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "built_name", "has_downloads", "load_together", "refers_to_project", "source_modules", "sources_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "build_command", "built_name", "has_downloads", "load_together", "refers_to_project", "sources_name")
 load(":introspected_element.bzl", "interface_paths")
 load(":names.bzl", "repository_name")
-
-# Types of elements that images.py builds.
-_IMAGES = ["collect_integration", "compose", "flatpak_image"]
 
 def _partially_built_element_impl(rctx):
     element = json.decode(rctx.attr.element)
@@ -20,25 +17,23 @@ def _partially_built_element_impl(rctx):
 
     here = str(rctx.path("."))
     rootfs = rctx.path(rctx.attr._enter)
-    python = rootfs_python(rootfs)
-    driver = directory("partial_driver")
-    outputs, options = ["artifact"], []
-    if element["type"] == "build":
-        outputs.append("recording")
-        options.append("--record={}/build-tracer,{}/recording".format(directory("tracer"), here))
-    modules = [directory(module) for module in source_modules(element)]
-    if element["type"] in _IMAGES:
-        modules.append(directory("driver_images"))
+    outputs = ["artifact"] + (["recording"] if element["type"] == "build" else [])
+    command = build_command(element, directory, here + "/recording")
     sources = directory(sources_name(name)) + "/sources" if has_downloads(element) else "none"
     project = directory("project") + "/project" if refers_to_project(element) else "none"
     rctx.file("element.json", json.encode(element))
 
-    def build(script, arguments, actual, integration):
+    def build(options, actual, integration):
         # Those that are in actual are there as built, others as an interface.
+        if integration != None:
+            options = options + [
+                "-integration-replay",
+                directory("integration_replay") + "/integration-replay",
+                "-integration-plan",
+                str(rctx.path(rctx.attr.integration_plan)),
+            ] + [option for name in integration for option in ["-integration-actual", name]]
         result = rctx.execute(
-            python.command + [script] + options + (
-                ["--integration=" + ",".join([directory("integration_replay"), str(rctx.path(rctx.attr.integration_plan))] + integration)] if integration != None else []
-            ) + arguments + [
+            command + options + [
                 "element.json",
                 sources,
                 project,
@@ -51,7 +46,7 @@ def _partially_built_element_impl(rctx):
                 )
                 for dependency, label in rctx.attr.dependencies.items()
             ],
-            environment = python.environment | action_environment(element) | {"PYTHONPATH": ":".join([driver] + modules)},
+            environment = action_environment(element),
             # LLVM takes more than an hour.
             timeout = 6 * 3600,
         )
@@ -80,11 +75,11 @@ def _partially_built_element_impl(rctx):
             needed, unknown, integrates = {}, interfaces, False
         if unknown:
             rctx.file("interfaces.json", json.encode(unknown))
-            script, arguments = directory("find_needed") + "/find_needed.py", ["interfaces.json", "found.json"]
+            options = ["-interfaces", "interfaces.json", "-found", "found.json"]
         else:
-            script, arguments = driver + "/partial_build.py", []
+            options = []
         integration = [name for name in needed if is_integration(name)] if integrates else None
-        result = build(script, arguments, needed | unknown, integration)
+        result = build(options, needed | unknown, integration)
         file = rctx.path("artifact/needed.json")
         if result.return_code == 0 and not file.exists:
             break
@@ -130,12 +125,12 @@ partially_built_element = repository_rule(
     doc = """Like built_element(), but only gets the elements built that the commands use.
 
 The others are in the sandbox as an element_interface(). If a command reads what that
-only has a placeholder for, partial_build.py notices, and the build starts again with
-the actual files. The same goes for what integration commands create, such as indexes.
+only has a placeholder for, build-element notices, and the build starts again with the
+actual files. The same goes for what integration commands create, such as indexes.
 That's costly, so needed.json of the project has the elements that this is known to
 happen for, and the programs that create what is needed.
 
-Those that it doesn't tell about get built first, and find_needed.py finds out which of
+Those that it doesn't tell about get built first, and build-element finds out which of
 them are needed. That includes the ones with an interface that isn't accurate. If there
 are any, or the build had to start again, the repository has a file needed.json with what
 to add. See needed_elements().""",

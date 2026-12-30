@@ -1,18 +1,8 @@
-"""Builds the artifact of a BuildStream element.
+"""What scripts that need the sandbox of a BuildStream element have in common.
 
-    build_element.py [--record=<build-tracer>,<directory>]
-        <element.json> <sources> <project> <rootfs> <output> [<name>=<artifact>...]
-
-An artifact is a directory that contains:
-
-    files/         its regular files
-    tree.json      its directories and symlinks, which Bonanza would alter
-    public.json    what elements that depend on it need to know about it
-
-The sandbox is a directory that has hard links to the files of all
-dependencies. They are read-only, which protects the originals.
-
-With --record, the directory gets what record.py describes.
+The program build-element, which has the same in Go, is what builds elements. It is to
+replace this once all scripts are programs. See internal/bstbuild for the format of
+artifacts, and docs/design/buildstream-project-ruleset.md.
 """
 
 import contextlib
@@ -376,13 +366,19 @@ class Build:
 
     stage_pypi = stage_cpan
 
-    def stage_cargo2(self, source, path, destination):
-        import cargo_vendor
-        cargo_vendor.vendor(source, path, destination, self.checkout)
+    def run_program(self, name, source, path, destination):
+        """Has a program stage a source. The rules pass its directory like those of modules."""
+        program = next(p for p in ("%s/%s" % (d, name) for d in sys.path) if os.path.exists(p))
+        write(self.tmp + "/source.json", json.dumps(source))
+        subprocess.run([
+            program, self.tmp + "/source.json", path, os.path.abspath(destination), self.project, self.rootfs, self.tmp,
+        ], stdout=sys.stderr, check=True)
 
-    def stage_go_mod_vendor(self, source, path, destination):
-        import go_vendor
-        go_vendor.vendor(source, path, destination, self.unzip)
+    def stage_cargo2(self, *arguments):
+        self.run_program("stage-cargo2", *arguments)
+
+    def stage_go_mod_vendor(self, *arguments):
+        self.run_program("stage-go-mod-vendor", *arguments)
 
     def stage_zip(self, source, path, destination):
         prefix = ""
@@ -415,20 +411,16 @@ class Build:
         os.chmod(output, 0o755 if source["executable"] else 0o644)
 
     def stage_docker(self, _, path, destination):
-        with open(path + "/manifest.json", encoding="utf-8") as f:
+        with open(path + "/image/manifest.json", encoding="utf-8") as f:
             layers = len(json.load(f)["layers"])
         if layers != 1:
             sys.exit("Images with multiple layers are not supported")
         # Files get their permissions from the archive, and devices don't matter.
-        with tarfile.open(path + "/0") as tar:
+        with tarfile.open(path + "/image/0") as tar:
             for member in tar:
                 if member.isfile() or member.isdir() or member.islnk() or member.issym():
                     member.mode |= 0o700 if member.isdir() else 0o600
                     tar.extract(member, destination, filter="tar")
-
-    def checkout(self, source, path, destination):
-        self.stage_git_repo(source, path, destination)
-        shutil.rmtree(destination + "/.git")
 
     def stage_git_repo(self, source, path, destination):
         git = destination + "/.git"
@@ -548,25 +540,3 @@ class Build:
 def write(path, content):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
-
-
-def main():
-    arguments, recording = sys.argv[1:], None
-    if arguments[0].startswith("--record="):
-        recording = [os.path.abspath(p) for p in arguments.pop(0).removeprefix("--record=").split(",")]
-    element, sources, project, rootfs, output, *artifacts = arguments
-    with open(element, encoding="utf-8") as f:
-        spec = json.load(f)
-    os.umask(0o022)
-    for directory in [output] + (recording[1:] if recording else []):
-        os.makedirs(directory, exist_ok=True)
-    with limited_output():
-        Build(
-            spec, os.path.abspath(sources), os.path.abspath(project), os.path.abspath(rootfs), os.path.abspath(output),
-            {name: Artifact(os.path.abspath(path)) for name, path in (a.split("=", 1) for a in artifacts)},
-            recording,
-        ).execute()
-
-
-if __name__ == "__main__":
-    main()

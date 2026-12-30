@@ -217,7 +217,7 @@ built to find out how. So do the compilers themselves, which mostly use what the
    interface of doesn't repeat their builds, and it needn't be built for these either.
 
    If the file doesn't tell about an element yet, it gets built with the artifacts of
-   others, and `find_needed.py` finds out what it uses of these. `compare.py` then also
+   others, and `build-element` finds out what it uses of these. `compare.py` then also
    checks that the interfaces of these have the same as what they install, other than
    placeholders. Neither happens for what the file does tell about. For those that it
    lists as `partly_known`, it lacks which elements that use Autotools, Make or scripts
@@ -228,7 +228,7 @@ built to find out how. So do the compilers themselves, which mostly use what the
    python3 update_needed.py
    ```
 
-   See `partial_build.py`. `@freedesktop_sdk` still builds elements with all of the
+   See `internal/bstbuild/partial.go`. `@freedesktop_sdk` still builds elements with all of the
    actual artifacts, so has other repositories for elements that this applies to.
 2. The repository `bst_<element>` reads that recording. It tells which files of
    which other elements were used, so only the repositories of those get
@@ -398,7 +398,7 @@ Missing features and bugs:
 | With `--keep_going`, only a single error is reported | Open |
 | If the package of a single target fails to load, nothing gets compiled, even with `--keep_going`. The build file of GCC exceeding 1 MiB kept all 991 elements from being compiled | Open. Building in groups of 50 elements, leaving out those that fail, avoids it |
 | Evaluation is expensive compared to the actions: groups of 50 elements take hundreds of thousands of evaluation steps, and minutes if all actions are cached. While compiling, a `bonanza_builder` with 4 processors kept 6 workers only 20% busy | Open. The deployment uses 8 processors |
-| `repository_ctx.execute()` fails if a command prints more than a megabyte, instead of omitting some of it | Open, `build_element.py` only provides the last part |
+| `repository_ctx.execute()` fails if a command prints more than a megabyte, instead of omitting some of it | Open, `build-element` only provides the last part |
 | Repository rules that run a command depend on all files of the repositories that they use, instead of the ones that the command looks for | Open, see below. `selected_files()` avoids it for scripts, as it is known which ones get used |
 | A worker runs a single command of a repository rule at a time, no matter how many processors it has | Bonanza branch, see below. Deployed |
 | If a worker fails to run a command, that gets stored as its result. Building again returns the same error, until the command changes | Bonanza branch. Deployed |

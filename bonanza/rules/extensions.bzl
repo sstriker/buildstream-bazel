@@ -1,6 +1,6 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_modules", "sources_name", "target_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_programs", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layouts", "rust_layout", "stage_languages")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
@@ -268,7 +268,7 @@ def _elements_impl(module_ctx):
                     for_configure = sources_repository == configure_sources_name,
                     keep_code = sources_repository == complete_name,
                     list_code = converter == "make" and sources_repository != configure_sources_name,
-                    modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
+                    modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_programs(element)],
                     script = base + "narrowing//:narrow.py",
                     **attributes
                 )
@@ -377,6 +377,7 @@ def _elements_impl(module_ctx):
         bst_element(
             name = repository_name(name),
             artifact_label = artifact_label,
+            base = base,
             built = "{}{}//:BUILD.bazel".format(prefixes[name], built_name(name)),
             element = json.encode(element),
             element_name = name,

@@ -12,10 +12,7 @@ platform(
 
 exports_files([
     "build_element.py",
-    "cargo_vendor.py",
     "elements.json",
-    "find_needed.py",
-    "go_vendor.py",
     "images.py",
     "in_sandbox.py",
     "introspect.py",

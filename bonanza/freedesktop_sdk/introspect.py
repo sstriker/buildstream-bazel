@@ -4,7 +4,7 @@
 
 The sources are those that narrow.py stages. If they lack code that the project
 itself reads while it builds, this fails and needs to be given all of it. This
-runs the commands of the element in the sandbox that build_element.py describes,
+runs the commands of the element in the sandbox that internal/bstbuild describes,
 but with the converter in place of the build system. That thereby gets the same
 arguments, environment and dependencies. Nothing gets compiled.
 

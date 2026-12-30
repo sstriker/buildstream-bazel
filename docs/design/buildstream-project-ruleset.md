@@ -55,6 +55,33 @@ To find out: whether BuildStream can load a project on a worker, where it starts
 `buildbox-casd`, and whether plugins from junctions can be repositories, as commands of
 repository rules shouldn't use the network.
 
+## Sources
+
+BuildStream has plugins for sources. Each does two things: it downloads something, and puts
+that in the directory where an element gets built. The first part has equivalents, in
+[`sources.bzl`](../../bonanza/freedesktop_sdk/sources.bzl):
+
+| Kinds | Obtained with |
+| --- | --- |
+| `tar`, `zip`, `remote`, `pypi`, `cpan`, `cargo2`, `go_mod_vendor` and others that have a checksum | `repository_ctx.download()` |
+| `git_repo`, `git_module` | A repository for each commit, that runs `git` |
+| `docker` | A repository for each image, that runs `fetch-container-image` |
+| `local`, `patch`, `patch_queue` | Nothing: these are files of the project |
+
+- For a file with a checksum, no command runs on a worker. Bonanza has a fetcher for that, and
+  its result only depends on the URLs and the checksum. The elements of freedesktop-sdk
+  refer to 4812 of such files, of which 2721 are different. Adding a source to an element
+  only downloads that one.
+- Bonanza has no equivalent for Git: Bazel's `git_repository()` runs `git`, and deletes the
+  repository afterwards. Projects may derive their version from tags, so that is needed
+  here. `git_commit()` keeps it. Elements that use the same commit share it.
+- Registries want a token for images. A change to Bonanza's fetcher that obtains these is
+  under way, which makes the program unnecessary.
+
+The second part is specific to BuildStream. It is in Go, in `internal/bstbuild/source`. A
+project that has plugins of its own can add a program `stage-<kind>`, like those that exist
+for `cargo2` and `go_mod_vendor`.
+
 ## Compilers
 
 A compiler gets discovered once something uses it, like everything else. That needs some
@@ -118,11 +145,12 @@ To find out:
 
 ## Go instead of Python
 
-`bonanza/` has 7500 lines of Python, without unit tests. The other tools of this repository
-are in Go. Port these as well:
+The other tools of this repository are in Go. `bonanza/` had 7500 lines of Python, without unit
+tests. Whole builds are in Go now, as `build-element` and `build-image`. Port the rest as
+well:
 
-- Whole builds and conversions no longer need the Python of `ubuntu_rootfs`, so that a new
-  version of that doesn't repeat all of them.
+- Conversions no longer need the Python of `ubuntu_rootfs`, so that a new version of that
+  doesn't repeat all of them.
 - What the scripts have in common with Go programs, such as reading what `build-tracer`
   writes, exists once.
 - `go test` and the linters cover it.
@@ -139,31 +167,26 @@ only has the modules that it uses. The equivalent is a program for each of these
 imports as little as possible. `integration-replay` is an example. The binary only changes
 if a package that it imports does.
 
-**The order matters**, as replacing a script repeats what it has built. All whole builds are
-due to be repeated anyway in the next full run, because of how plans for
-[integration commands](artifacts-from-targets.md) work. So port what these use before that:
+**The order matters**, as replacing a script repeats what it has built:
 
 | Step | Lines of Python | Repeats |
 | --- | --- | --- |
-| 1. Whole builds: `build_element`, `namespaces`, `record`, `images`, `interfaces`, `partial_build`, `find_needed`, and the sources of Cargo and Go | 1700 | All whole builds, which is due anyway |
-| 2. Obtaining sources: `fetch` | 130 | Downloads, unless the output is the same |
-| 3. Conversions: `introspect`, `dry_run`, `configure`, `narrow`, `integration`, `convert_element` and others | 4400 | Conversions, but only targets whose `BUILD` files change |
-| 4. The scripts that people run, and those of the root file system | 600 | Nothing |
+| 1. Conversions: `introspect`, `dry_run`, `configure`, `narrow`, `integration`, `convert_element` and others | 4400 | Conversions, but only targets whose `BUILD` files change |
+| 2. The scripts that people run, and those of the root file system | 600 | Nothing |
 
-Scripts that conversions share with whole builds have to exist twice between steps 1 and 3.
+Until then, `build_element.py`, `partial_build.py`, `namespaces.py`, `record.py`, `images.py` and
+`interfaces.py` have parts of `internal/bstbuild` as well, as conversions use these. A
+change of one has to be made in both.
 
 Each program has to yield the same as the script that it replaces. For conversions, that is
-the output for real elements of freedesktop-sdk. For whole builds, it is the artifact of
-test elements that cover each kind of source and element, and of some real ones that don't
-take long.
+the output for real elements of freedesktop-sdk.
 
 ## Steps
 
-1. Port whole builds to Go.
-2. Move what is specific to freedesktop-sdk to `elements.json` or a settings file. Names in
+1. Move what is specific to freedesktop-sdk to `elements.json` or a settings file. Names in
    the rules, such as `sdk_toolchains`, come from `bst.project()`.
-3. Run `resolve.py` as a repository rule.
-4. Try it with a small project other than freedesktop-sdk, with and without junctions.
-5. Find compilers upon use, instead of in `toolchains.bzl`.
-6. Port conversions to Go.
-7. Consider the loader in Go.
+2. Run `resolve.py` as a repository rule.
+3. Try it with a small project other than freedesktop-sdk, with and without junctions.
+4. Find compilers upon use, instead of in `toolchains.bzl`.
+5. Port conversions to Go.
+6. Consider the loader in Go.

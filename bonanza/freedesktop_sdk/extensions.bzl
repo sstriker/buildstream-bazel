@@ -1,15 +1,21 @@
 """Module extension that declares @freedesktop_sdk, and repositories for its elements and their sources."""
 
-load(":repositories.bzl", "artifact", "artifact_name", "built_element", "built_name", "driver_files", "element_sources", "elements_repo", "has_downloads", "lock_elements", "project_repo", "selected_files", "sources_name")
+load(":repositories.bzl", "artifact", "artifact_name", "built_element", "built_name", "driver_files", "elements_repo", "has_downloads", "lock_elements", "project_repo", "selected_files", "sources_name")
+load(":sources.bzl", "declare_sources", "element_sources")
 
 def _freedesktop_sdk_impl(mctx):
     lock = json.decode(mctx.read(Label("//:elements.json")))
     elements = lock_elements(lock)
     for name, element in elements.items():
         if has_downloads(element):
-            element_sources(name = sources_name(name), sources = json.encode(element["sources"]))
+            element_sources(
+                name = sources_name(name),
+                own_name = sources_name(name),
+                sources = json.encode(element["sources"]),
+            )
         built_element(name = built_name(name), element = json.encode(element), element_name = name)
         artifact(name = artifact_name(name), element_name = name)
+    declare_sources([element["sources"] for element in elements.values() if has_downloads(element)])
     for name, files in driver_files().items():
         selected_files(name = name, files = files)
 
@@ -47,12 +53,8 @@ def _freedesktop_sdk_impl(mctx):
     selected_files(name = "dry_run", files = ["//:build_element.py", "//:configure.py", "//:dry_run.py", "//:interfaces.py", "//:introspect.py", "//:libtool.sh", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
     selected_files(name = "converter_make", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/compiler-stand-in", "@converter_tools//:bin/convert-element-trace"])
 
-    # What builds elements in bonanza_rules without all that is in their sandbox.
-    selected_files(name = "partial_driver", files = ["//:build_element.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
-
     # Separate, so that a change doesn't repeat the builds that don't use it.
     selected_files(name = "comparison", files = ["//:build_element.py", "//:compare.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py"])
-    selected_files(name = "find_needed", files = ["//:find_needed.py"])
     selected_files(name = "narrowing", files = ["//:build_element.py", "//:namespaces.py", "//:narrow.py"])
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
     selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])

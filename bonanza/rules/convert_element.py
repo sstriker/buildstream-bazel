@@ -140,7 +140,7 @@ def library_name(path):
 
 
 def stage_sources(options, build_element):
-    sys.path.insert(0, os.path.dirname(build_element))
+    sys.path[:0] = [os.path.dirname(build_element)] + options["source_programs"]
     import build_element as driver
 
     class Staging(driver.Build):

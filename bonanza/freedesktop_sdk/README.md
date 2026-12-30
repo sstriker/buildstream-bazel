@@ -21,16 +21,16 @@ files, using the `elements.json` of this directory.
    expanded, sources, and the layout of the sandbox. BuildStream is not needed
    after this. In the sandbox of a build, `compositions.py` replaces `compose`
    elements that only merge others by a `filter` element for each of these.
-2. `repositories.bzl` declares a repository that has the sources of an element,
-   for each element that has any. [`fetch.py`](../sources/fetch.py) downloads
-   them. The mirrors of freedesktop-sdk are tried first, then upstream. It is
-   the other way around for crates and Go modules, as GitLab limits the number
-   of requests.
+2. `sources.bzl` declares a repository that has the sources of an element, for
+   each element that has any. Bonanza downloads files with a checksum itself.
+   There is a repository for each Git commit and container image. The mirrors
+   of freedesktop-sdk are tried first, then upstream. It is the other way
+   around for crates and Go modules, as GitLab limits the number of requests.
 3. It also declares a repository for each element, whose rule `built_element()`
-   runs `build_element.py`. That does what BuildStream would do to build the
+   runs [`build-element`](../../internal/bstbuild). That does what BuildStream would do to build the
    element: stage dependencies, run integration commands, stage sources, run
    commands, and collect the result. The commands of elements that build
-   something get recorded, as `record.py` describes. `@freedesktop_sdk` only
+   something get recorded, as `record.go` describes. `@freedesktop_sdk` only
    refers to these repositories.
 4. Elements use each other through the repositories of `artifact()`. These have a
    symlink to the files that an element installs, so that elements don't depend
@@ -40,8 +40,8 @@ Elements are not targets, because the rules that convert them need the recording
 to know what targets there are. Like Bazel, Bonanza evaluates repositories
 without using the outputs of actions.
 
-Everything runs on the Python of [`../rootfs`](../rootfs), so workers need to
-provide nothing but a shell. The first element is an image that
+Programs are static, and the Python scripts run on the Python of
+[`../rootfs`](../rootfs), so workers need to provide nothing but a shell. The first element is an image that
 freedesktop-sdk publishes, and all others get built with the elements before
 them.
 
