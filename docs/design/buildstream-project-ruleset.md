@@ -28,7 +28,7 @@ written down, is:
 | What | Why it isn't part of the build |
 | --- | --- |
 | `resolve.py`, which writes `elements.json` | It needs BuildStream |
-| `update_toolchains.py`, which writes `toolchains.bzl` | It builds compilers to inspect them |
+| `update_toolchains.py`, which writes `toolchains.bzl` | It seemed that Bazel has to know compilers up front |
 | `update_needed.py`, which writes `needed.json` | It is about earlier builds |
 | Names, flags and changes of commands in `stages.bzl` and `resolve.py` | They are specific to freedesktop-sdk |
 
@@ -57,20 +57,54 @@ repository rules shouldn't use the network.
 
 ## Compilers
 
-This is the hard part. Bonanza has to know all toolchains before it builds anything, while
-finding out which compilers a project has takes building these. Options:
+A compiler gets discovered once something uses it, like everything else. That needs some
+care, as Bazel and Bonanza read all registered `toolchain()` targets before they choose one.
+But these are just declarations: a name, constraints, and the label of the actual compiler.
+Nothing evaluates that label, until a target chooses the toolchain. So what has to be known
+up front is which names there can be, not what they stand for.
 
-1. Declare a toolchain for each distinct set of elements that provides a compiler, without
-   knowing which of these are equal. The set follows from the layouts of elements. What a
-   toolchain consists of is only determined once something uses it. If the same compiler is
-   in two sets, targets compile twice.
-2. Have an extension of its own inspect compilers, and one for conversions that depends on
-   it. That's exact, but any command then waits for all compilers of the project.
-3. Keep `toolchains.bzl`, as an optional file of the project.
+**The names are those of elements.** The project gives these, without building anything. There
+is a declaration for each element that builds something, and one platform with its
+constraint. Most of them never get used.
 
-Prefer the first, with the third to have equal compilers converge. What it needs is a way to
-tell which elements have a compiler before building any. An element whose interface has
-`cc1` or `clang` qualifies, but GCC itself may not have an interface.
+**The repository of an element finds its compiler.** Before it converts anything:
+
+1. `recognize-toolchain` inspects the sandbox, and tells which elements the compiler consists
+   of. As for conversions, the sandbox has interfaces, and only what the compiler consists
+   of has to be built.
+2. Of all elements that have these in their sandbox, take the one with the fewest others, and
+   the first in the order of the build if there are several. Layouts tell, so this doesn't
+   evaluate anything else. That element gives the name.
+3. `BUILD` files get the constraint with that name.
+
+So elements with the same compiler use the same name, and share what they compile. The
+repository behind a name inspects the sandbox of that element in turn, and assembles the
+compiler. It fails if that consists of something else.
+
+For freedesktop-sdk, this gives the same as `toolchains.bzl`. For each of its compilers, the
+element with the name has that same compiler:
+
+| Compiler | Used by | Name |
+| --- | --- | --- |
+| Seed | 29 | `bootstrap/gnu-config` |
+| `gcc-stage1`, before there is a C library | 1 | `bootstrap/glibc` |
+| `gcc-stage1` | 1 | `bootstrap/libxcrypt` |
+| `gcc-stage2` | 27 | `bootstrap/zstd` |
+| `gcc-stage2`, with the actual `libgcc_s` | 1 | `bootstrap/binutils` |
+| `bootstrap/gcc` | 13 | `components/m4` |
+| `components/gcc` | 576 | `components/sign-file` |
+| Seed for i686 | 25 | `bootstrap/gnu-config` of the junction |
+| `gcc-stage1` for i686 | 1 | `bootstrap/glibc` of the junction |
+
+The seeds have the same files, which `toolchains.bzl` knows, so uses one. Here, the second
+has a name of its own, and what uses it compiles again. If that matters, the repository behind
+a name can compare the files with those of names that precede it, and be an alias.
+
+To find out:
+
+- What 789 declarations and platforms cost. Elements have 509 different sandboxes, so there
+  could be fewer.
+- What it costs to inspect the sandbox of each element. `toolchains.bzl` only needs 15.
 
 ## What is specific to freedesktop-sdk
 
@@ -130,6 +164,6 @@ take long.
    the rules, such as `sdk_toolchains`, come from `bst.project()`.
 3. Run `resolve.py` as a repository rule.
 4. Try it with a small project other than freedesktop-sdk, with and without junctions.
-5. Declare toolchains without `toolchains.bzl`.
+5. Find compilers upon use, instead of in `toolchains.bzl`.
 6. Port conversions to Go.
 7. Consider the loader in Go.
