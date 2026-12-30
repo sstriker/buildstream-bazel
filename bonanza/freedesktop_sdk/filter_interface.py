@@ -29,7 +29,7 @@ def main():
     os.makedirs(output)
     name = spec["layout"][0][1][0]
     build_element.Build(
-        spec, None, None, None, output, {name: build_element.Artifact(os.path.abspath(interface))}).execute()
+        spec, None, None, output, {name: build_element.Artifact(os.path.abspath(interface))}).execute()
     selected = set(build_element.Artifact(output).files())
     placeholders, generated, needed = (
         {path: value for path, value in load("%s/%s.json" % (interface, name)).items() if path in selected}

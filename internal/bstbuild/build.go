@@ -86,8 +86,8 @@ var kinds = map[string]Kind{
 
 // Paths are the directories that a build uses.
 type Paths struct {
-	// Sources has what got downloaded, and Project the BuildStream project.
-	Sources, Project string
+	// Sources has those of the element, by index. See the package source.
+	Sources string
 	// Rootfs has proot, and tools to use outside of the sandbox.
 	Rootfs string
 	Output string
@@ -222,7 +222,7 @@ func (b *Build) stageSources(directory string) error {
 	if err != nil {
 		return err
 	}
-	stager := source.Stager{Sources: b.paths.Sources, Project: b.paths.Project, Programs: b.paths.SourcePrograms, Tools: b.tools}
+	stager := source.Stager{Sources: b.paths.Sources, Programs: b.paths.SourcePrograms, Tools: b.tools}
 	if err := stager.Stage(b.Element.Sources, b.Stage.Root+"/"+root); err != nil {
 		return err
 	}

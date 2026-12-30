@@ -51,10 +51,9 @@ func (s *Source) UnmarshalJSON(data []byte) error {
 
 // Stager stages sources. Paths are absolute.
 type Stager struct {
-	// Sources has what got downloaded, by the index of the source.
+	// Sources has what got downloaded or is part of the project, by the index of
+	// the source.
 	Sources string
-	// Project is the BuildStream project, which has some of the sources.
-	Project string
 	// Programs are directories with programs named stage-<kind>, for kinds
 	// that this package doesn't know. See RunProgram.
 	Programs []string
@@ -137,7 +136,7 @@ func normalize(root string) error {
 
 // runProgram has another program stage a source:
 //
-//	stage-<kind> <source.json> <download> <destination> <project> <rootfs> <temporary directory>
+//	stage-<kind> <source.json> <download> <destination> <rootfs> <temporary directory>
 func runProgram(s *Stager, source *Source, download, destination string) error {
 	name := "stage-" + strings.ReplaceAll(source.Kind, "_", "-")
 	for _, directory := range s.Programs {
@@ -149,7 +148,7 @@ func runProgram(s *Stager, source *Source, download, destination string) error {
 		if err := os.WriteFile(description, source.raw, 0o644); err != nil {
 			return err
 		}
-		cmd := exec.Command(program, description, download, destination, s.Project, s.Tools.Rootfs, s.Tools.Temporary)
+		cmd := exec.Command(program, description, download, destination, s.Tools.Rootfs, s.Tools.Temporary)
 		cmd.Stdout, cmd.Stderr = s.Tools.Output, s.Tools.Output
 		return errors.Join(cmd.Run(), os.Remove(description))
 	}
@@ -159,8 +158,8 @@ func runProgram(s *Stager, source *Source, download, destination string) error {
 // Program is what the main function of such a program has to call.
 func Program(description any, stage func(s *Stager, download, destination string) error) {
 	err := func() error {
-		if len(os.Args) != 7 {
-			return fmt.Errorf("usage: %s <source.json> <download> <destination> <project> <rootfs> <temporary directory>", os.Args[0])
+		if len(os.Args) != 6 {
+			return fmt.Errorf("usage: %s <source.json> <download> <destination> <rootfs> <temporary directory>", os.Args[0])
 		}
 		data, err := os.ReadFile(os.Args[1])
 		if err != nil {
@@ -169,8 +168,8 @@ func Program(description any, stage func(s *Stager, download, destination string
 		if err := json.Unmarshal(data, description); err != nil {
 			return err
 		}
-		return stage(&Stager{Project: os.Args[4], Tools: &sandbox.Proot{
-			Rootfs: os.Args[5], Temporary: os.Args[6], Output: os.Stderr,
+		return stage(&Stager{Tools: &sandbox.Proot{
+			Rootfs: os.Args[4], Temporary: os.Args[5], Output: os.Stderr,
 		}}, os.Args[2], os.Args[3])
 	}()
 	if err != nil {
@@ -184,7 +183,7 @@ func (s *Stager) tool(directory, input string, command ...string) error {
 	if err != nil {
 		return err
 	}
-	return s.Tools.Tool(directory, []string{here, s.Project, input}, command...)
+	return s.Tools.Tool(directory, []string{here, input}, command...)
 }
 
 // Checkout stages a commit, given the directory with the bare repository. Both
@@ -247,8 +246,8 @@ func stageRemote(_ *Stager, source *Source, download, destination string) error 
 	return copyFile(download+"/file", output, source.Executable)
 }
 
-func stageLocal(s *Stager, source *Source, _, destination string) error {
-	full := s.Project + "/" + source.Path
+func stageLocal(_ *Stager, source *Source, download, destination string) error {
+	full := download + "/local"
 	info, err := os.Stat(full)
 	if err != nil {
 		return err
@@ -260,8 +259,12 @@ func stageLocal(s *Stager, source *Source, _, destination string) error {
 }
 
 // apply runs a command for each patch, in order.
-func (s *Stager) apply(source *Source, destination string, command ...string) error {
-	full := s.Project + "/" + source.Path
+func (s *Stager) apply(download, destination string, command ...string) error {
+	// It is a link to the file or directory in the project.
+	full, err := filepath.EvalSymlinks(download + "/local")
+	if err != nil {
+		return err
+	}
 	patches := []string{full}
 	if artifact.IsDirectory(full) {
 		entries, err := os.ReadDir(full)
@@ -274,19 +277,19 @@ func (s *Stager) apply(source *Source, destination string, command ...string) er
 		}
 	}
 	for _, patch := range patches {
-		if err := s.tool(destination, "", append(slices.Clone(command), patch)...); err != nil {
+		if err := s.tool(destination, full, append(slices.Clone(command), patch)...); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func stagePatch(s *Stager, source *Source, _, destination string) error {
-	return s.apply(source, destination, "patch", fmt.Sprintf("-p%d", source.Strip), "--batch", "-i")
+func stagePatch(s *Stager, source *Source, download, destination string) error {
+	return s.apply(download, destination, "patch", fmt.Sprintf("-p%d", source.Strip), "--batch", "-i")
 }
 
-func stagePatchQueue(s *Stager, source *Source, _, destination string) error {
-	return s.apply(source, destination, "git", "apply")
+func stagePatchQueue(s *Stager, _ *Source, download, destination string) error {
+	return s.apply(download, destination, "git", "apply")
 }
 
 func copyFile(from, to string, executable bool) error {

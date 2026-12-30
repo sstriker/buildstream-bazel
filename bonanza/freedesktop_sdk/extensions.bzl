@@ -1,13 +1,13 @@
 """Module extension that declares @freedesktop_sdk, and repositories for its elements and their sources."""
 
-load(":repositories.bzl", "artifact", "artifact_name", "built_element", "built_name", "driver_files", "elements_repo", "has_downloads", "lock_elements", "project_repo", "selected_files", "sources_name")
+load(":repositories.bzl", "artifact", "artifact_name", "built_element", "built_name", "driver_files", "elements_repo", "lock_elements", "selected_files", "sources_name")
 load(":sources.bzl", "declare_sources", "element_sources")
 
 def _freedesktop_sdk_impl(mctx):
-    lock = json.decode(mctx.read(Label("//:elements.json")))
+    lock = json.decode(mctx.read(Label("@bst_elements//:elements.json")))
     elements = lock_elements(lock)
     for name, element in elements.items():
-        if has_downloads(element):
+        if element["sources"]:
             element_sources(
                 name = sources_name(name),
                 own_name = sources_name(name),
@@ -15,7 +15,7 @@ def _freedesktop_sdk_impl(mctx):
             )
         built_element(name = built_name(name), element = json.encode(element), element_name = name)
         artifact(name = artifact_name(name), element_name = name)
-    declare_sources([element["sources"] for element in elements.values() if has_downloads(element)])
+    declare_sources([element["sources"] for element in elements.values()])
     for name, files in driver_files().items():
         selected_files(name = name, files = files)
 
@@ -61,7 +61,6 @@ def _freedesktop_sdk_impl(mctx):
     selected_files(name = "converter_meson", files = ["@converter_tools//:bin/convert-element-meson"])
     selected_files(name = "converter_pyproject", files = ["@converter_tools//:bin/convert-element-pyproject"])
     selected_files(name = "sandbox", files = ["//:build_element.py", "//:in_sandbox.py", "//:namespaces.py"])
-    project_repo(name = "project", commit = lock["commit"])
     elements_repo(
         name = "freedesktop_sdk",
         elements = {

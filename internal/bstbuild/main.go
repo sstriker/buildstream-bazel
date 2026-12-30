@@ -19,7 +19,7 @@ import (
 // exceeds a megabyte.
 const maximumOutput = 512 << 10
 
-const usage = `usage: %s [options] <element.json> <sources> <project> <rootfs> <output> [<name>=<path>...]
+const usage = `usage: %s [options] <element.json> <sources> <rootfs> <output> [<name>=<path>...]
 
 Paths are those of artifacts, or of interfaces as introspect.py describes. If the
 element needs more than an interface of any, the output only has needed.json, with
@@ -76,12 +76,12 @@ func parse(arguments []string) (*options, error) {
 	if err := flags.Parse(arguments[1:]); err != nil {
 		return nil, err
 	}
-	if flags.NArg() < 5 {
+	if flags.NArg() < 4 {
 		flags.Usage()
 		return nil, errors.New("missing arguments")
 	}
-	o.paths.Sources, o.paths.Project, o.paths.Rootfs, o.paths.Output = flags.Arg(1), flags.Arg(2), flags.Arg(3), flags.Arg(4)
-	if err := absolute(&o.paths.Tracer, &o.paths.Recording, &o.paths.Sources, &o.paths.Project, &o.paths.Rootfs, &o.paths.Output, &o.found); err != nil {
+	o.paths.Sources, o.paths.Rootfs, o.paths.Output = flags.Arg(1), flags.Arg(2), flags.Arg(3)
+	if err := absolute(&o.paths.Tracer, &o.paths.Recording, &o.paths.Sources, &o.paths.Rootfs, &o.paths.Output, &o.found); err != nil {
 		return nil, err
 	}
 	if integration.Plan != "" {
@@ -90,7 +90,7 @@ func parse(arguments []string) (*options, error) {
 	if err := pyjson.ReadFile(flags.Arg(0), &o.element); err != nil {
 		return nil, err
 	}
-	return o, o.load(flags.Args()[5:], *interfaces)
+	return o, o.load(flags.Args()[4:], *interfaces)
 }
 
 // load reads artifacts, and interfaces of these.

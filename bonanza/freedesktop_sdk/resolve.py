@@ -1,8 +1,22 @@
 """Writes the BuildStream elements that Bonanza should build to a lockfile.
 
-Usage, from a checkout of freedesktop-sdk, with BuildStream 2.8's Python:
+Usage, from the directory of a project, with BuildStream 2.8's Python:
 
-    python3 resolve.py <commit of the checkout> <output> <element>...
+    python3 resolve.py <settings.json> <output>
+
+Files that a project gets by way of junctions, which elements have as sources, go to
+the directory junctions next to the output.
+
+The settings are:
+
+    targets             elements to build, including what these need. If empty, these
+                        are what BuildStream builds by default
+    options             options of the project, by name
+    jobs                numbers of jobs, by the name of an element, instead of the one
+                        in BuildStream's configuration. Elements that use the jobserver
+                        of the worker ignore both
+    command-changes     for each element with commands that need it, regular
+                        expressions with their replacements
 
 BuildStream itself loads the project, so that includes, options, variables and
 junctions have the meaning that it gives to them. What remains is the sources to
@@ -12,7 +26,9 @@ obtain, the order in which to stage dependencies, and the commands to run.
 import contextlib
 import io
 import json
+import os
 import re
+import shutil
 import sys
 
 from buildstream import BuildElement, Element, ScriptElement
@@ -23,70 +39,7 @@ import compositions
 
 COMMAND_GROUPS = ["configure-commands", "build-commands", "install-commands", "strip-commands"]
 
-# The number of jobs of elements that hundreds of others wait for, so that there
-# is often nothing else for a worker to do, or that would take too long. Workers
-# have 16 processors. The others use as many jobs as this machine has processors,
-# at most eight. Elements that use the jobserver of the worker ignore all of this,
-# but the ones that build the first compilers use a version of make without support.
-PARALLEL_JOBS = {
-    "bootstrap/build/gcc-stage1.bst": 16,
-    "bootstrap/build/gcc-stage2.bst": 16,
-    "bootstrap/gcc.bst": 16,
-    "bootstrap/glibc.bst": 16,
-    "components/_private/gcc-base.bst": 12,
-    "components/grpc.bst": 16,
-    "components/linux.bst": 16,
-    "components/llvm.bst": 16,
-    "components/rust.bst": 16,
-    "cross-compilers/gcc-i686.bst": 16,
-    "extensions/platform-vaapi-intel/intel-media-driver.bst": 16,
-}
 JOBS_VARIABLES = ["CARGO_BUILD_JOBS", "GOMAXPROCS", "JOBS", "MAKEFLAGS", "MAXJOBS", "OMP_NUM_THREADS"]
-
-# Changes to commands that fail on Bonanza's workers, as regular expressions.
-COMMAND_CHANGES = {
-    # Files of dependencies can't be made writable. This is meant for new ones.
-    "components/ca-certificates.bst": [
-        (r"(chmod -R u\+w /etc/pki/ca-trust/extracted)$", r"\1 || true"),
-    ],
-    # Symlinks that have the same target also have the same inode number, for which
-    # File::Find gives up. Installing them copies the files that they refer to.
-    "components/po4a.bst": [
-        (r"^perl Build\.PL", """for f in share/bash-completion/completions/*; do
-  [ ! -L "$f" ] || cp --remove-destination "$(readlink -f "$f")" "$f"
-done
-perl Build.PL"""),
-    ],
-    # OSTree divides by the block size of the file system that the repository is on,
-    # which is zero for the one of Buildbarn's workers. It only looks at the
-    # repository's top-level directory, so have that on a tmpfs for the time being.
-    # TODO: Remove this once workers report a block size.
-    "flatpak-release-repo.bst": [
-        (r"^(ostree init --repo=(\S+) .*)$", r"""\1
-ostree --repo=\2 config set core.min-free-space-percent 0
-mkdir \2.data
-mv \2/objects \2/tmp \2.data/
-top=$(mktemp -d -p /dev/shm)
-cp -a \2/. $top/
-ln -s \2.data/objects \2.data/tmp $top/
-rm -r \2
-ln -s $top \2"""),
-        (r"^(flatpak build-export .* (\S+) \S+/flatpak-images-platform-codecs-extra .*)$", r"""\1
-top=$(readlink \2)
-rm \2 $top/objects $top/tmp
-mkdir \2
-cp -a $top/. \2.data/objects \2.data/tmp \2/
-rm -r $top \2.data
-ostree --repo=\2 config unset core.min-free-space-percent"""),
-    ],
-    # This changes configuration files of dependencies.
-    "tests/sdk-integration.bst": [
-        (r"^(\S+/freedesktop-post\.sh)$", """find /etc -type f -exec sh -c 'for f; do
-  cp "$f" "$f.new" && chmod u+w "$f.new" && mv -f "$f.new" "$f" || exit
-done' sh {} +
-\\1"""),
-    ],
-}
 
 
 def private(obj, cls, name):
@@ -118,7 +71,44 @@ def resolve_crate(source, crate):
     return result | {"urls": urls(source, url), "sha256": crate.sha}
 
 
-def resolve_source(source):
+def main_path(project, path):
+    """Returns where the main project has a file of a project, or None if it doesn't."""
+    if not project.junction:
+        return path
+    sources = list(project.junction.sources())
+    if any(source.get_kind() != "local" for source in sources):
+        return None
+    path = os.path.normpath(os.path.join(project.junction.path or "", path))
+    parent = project.junction._get_project()
+    for source in reversed(sources):
+        directory = os.path.normpath((source._directory or "").strip("/"))
+        if not os.path.isdir(os.path.join(parent.directory, source.path)):
+            directory = os.path.join(directory, os.path.basename(source.path))
+        relative = os.path.relpath(path, directory)
+        original = os.path.normpath(os.path.join(source.path, relative))
+        if relative.split("/")[0] != ".." and os.path.lexists(os.path.join(parent.directory, original)):
+            return main_path(parent, original)
+    return None
+
+
+def local_files(source, output):
+    """Copies files that aren't part of the main project, as it gets them by way of a junction."""
+    project = source._get_project()
+    path = main_path(project, source.path)
+    if path is not None:
+        return {"path": path}
+    junction = re.sub(r"[^\w.-]", "_", project.junction._get_full_name())
+    original = os.path.join(project.directory, source.path)
+    copy = os.path.join(os.path.dirname(os.path.abspath(output)), "junctions", junction, source.path)
+    if os.path.isdir(original):
+        shutil.copytree(original, copy, symlinks=True, dirs_exist_ok=True)
+    else:
+        os.makedirs(os.path.dirname(copy), exist_ok=True)
+        shutil.copy(original, copy)
+    return {"path": source.path, "junction": junction}
+
+
+def resolve_source(source, output):
     kind = source.get_kind()
     result = {"kind": kind}
     if source._directory:
@@ -165,7 +155,7 @@ def resolve_source(source):
         else:
             result["base_dir"] = source.base_dir
     elif kind in ("local", "patch", "patch_queue"):
-        result["path"] = source.path
+        result |= local_files(source, output)
         if kind == "patch":
             result["strip"] = source.strip_level
     else:
@@ -190,19 +180,18 @@ def layout(element, locations):
     ]
 
 
-def environment(element):
+def environment(element, jobs):
     result = element.get_environment()
-    jobs = PARALLEL_JOBS.get(element._get_full_name())
     if jobs:
         for name in set(JOBS_VARIABLES) & set(result):
             result[name] = re.sub(r"^(-j)?\d+$", r"\g<1>%d" % jobs, result[name])
     return result
 
 
-def change_commands(name, result):
-    """Applies COMMAND_CHANGES to an element."""
+def change_commands(name, result, changes_by_pattern):
+    """Applies the command-changes of an element."""
     lists = [result["public"]["integration-commands"], result.get("commands", [])]
-    for old, new in COMMAND_CHANGES[name]:
+    for old, new in changes_by_pattern.items():
         changes = 0
         for commands in lists:
             for i, command in enumerate(commands):
@@ -212,15 +201,15 @@ def change_commands(name, result):
             sys.exit("%s has %d commands that match %s" % (name, changes, old))
 
 
-def resolve_element(element):
+def resolve_element(element, output, jobs=None):
     kind = element.get_kind()
-    result = {"kind": kind, "sources": [resolve_source(s) for s in element.sources()]}
+    result = {"kind": kind, "sources": [resolve_source(s, output) for s in element.sources()]}
     public = element.get_public_data("bst")
     splits = public.get_mapping("split-rules", None)
     result["public"] = {
         "integration-commands": public.get_str_list("integration-commands", []),
         "split-rules": {k: v.as_str_list() for k, v in splits.items()} if splits else {},
-        "environment": environment(element),
+        "environment": environment(element, jobs),
     }
     if isinstance(element, BuildElement):
         commands = private(element, "BuildElement", "commands")
@@ -338,22 +327,29 @@ def set_public_data(element, domain, data):
 
 
 def main():
-    commit, output, *targets = sys.argv[1:]
+    settings_path, output = sys.argv[1:]
+    with open(settings_path, encoding="utf-8") as f:
+        settings = json.load(f)
     app = App.create({
         "no_interactive": True, "colors": False, "directory": "", "config": "",
-        "log_file": "", "option": "",
+        "log_file": "", "option": list(settings["options"].items()),
     })
     Element.get_public_data = get_public_data
     Element.set_public_data = set_public_data
     elements = {}
     with app.initialized():
+        targets = settings["targets"] or app.project.get_default_targets()
         for element in app.stream.load_selection(targets, selection=_PipelineSelection.ALL):
-            # The only junctions that contribute elements are other
-            # configurations of the project itself.
+            # These have other elements, instead of files.
+            if element.get_kind() in ("junction", "link"):
+                continue
             name = element._get_full_name()
-            elements[name] = resolve_element(element)
-            if name in COMMAND_CHANGES:
-                change_commands(name, elements[name])
+            elements[name] = resolve_element(element, output, settings["jobs"].get(name))
+            if name in settings["command-changes"]:
+                change_commands(name, elements[name], settings["command-changes"][name])
+    unknown = {*settings["jobs"], *settings["command-changes"]} - set(elements)
+    if unknown:
+        sys.exit("There are settings for elements that aren't there: " + " ".join(sorted(unknown)))
     # Most elements have the same ones, which make up most of the lockfile.
     shared = {"environment": [], "split-rules": []}
     for element in elements.values():
@@ -364,7 +360,7 @@ def main():
             element["public"][key] = values.index(value)
     compositions.expand(elements)
     with open(output, "w", encoding="utf-8") as f:
-        f.write('{"commit": %s,\n' % json.dumps(commit))
+        f.write("{\n")
         for key, values in shared.items():
             f.write("%s: [\n%s\n],\n" % (json.dumps(key), ",\n".join(map(json.dumps, values))))
         f.write('"elements": {\n')

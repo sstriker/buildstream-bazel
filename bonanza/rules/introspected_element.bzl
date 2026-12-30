@@ -2,7 +2,8 @@
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "load_together")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
+load("@bst_settings//:settings.bzl", "COMMON_COPTS")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name")
 
@@ -396,7 +397,7 @@ def _introspected_element_impl(rctx):
             "profile": rctx.attr.profile,
             "kept": str(directory(kept_name(rctx.attr.repository, attempt))) + "/kept" if attempt else "",
             "repository": rctx.attr.repository,
-            "toolchain_copts": SDK_COPTS,
+            "toolchain_copts": COMMON_COPTS,
             "without_libc": stage_of(element) in STAGES_WITHOUT_LIBC,
         }
 

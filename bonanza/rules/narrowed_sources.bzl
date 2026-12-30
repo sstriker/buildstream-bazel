@@ -29,7 +29,6 @@ def _narrowed_sources_impl(rctx):
             scripts + "/narrow.py",
             "options.json",
             str(rctx.path(rctx.attr.sources).dirname) + "/sources" if rctx.attr.sources else "none",
-            str(rctx.path(rctx.attr.project).dirname) + "/project" if rctx.attr.project else "none",
             str(rootfs.dirname),
             str(rctx.path(".")) + "/narrowed",
         ],
@@ -56,9 +55,8 @@ An edit of code leaves this as it is, so doesn't repeat the conversion. See narr
         "keep_code": attr.bool(doc = "Whether to leave all code in place, for projects that read it themselves."),
         "list_code": attr.bool(doc = "Whether to write which files lack their code to narrowed/narrowed.json."),
         "modules": attr.label_list(doc = "Repositories with programs that stage the sources."),
-        "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "script": attr.label(mandatory = True, doc = "Repository with narrow.py and what it uses."),
-        "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
+        "sources": attr.label(doc = "BUILD file of an element_sources(), if there are any."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

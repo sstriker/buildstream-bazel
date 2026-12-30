@@ -1,6 +1,6 @@
 """Module extensions that declare the projects to convert."""
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "has_downloads", "lock_elements", "refers_to_project", "source_programs", "sources_name", "target_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "lock_elements", "source_programs", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "compiler_layouts", "rust_layout", "stage_languages")
 load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
@@ -161,13 +161,14 @@ def _used_interfaces(elements):
 def _build_tools(elements):
     """Returns the names of elements that many others use to build, such as shells and Make.
 
-    These have to be built anyway. Their interfaces would only cause attempts to fail."""
+    These have to be built anyway. Their interfaces would only cause attempts to fail. In
+    small projects, an element that several others use may be just another library."""
     counts = {}
     builds = [e for e in elements.values() if e["type"] == "build"]
     for element in builds:
         for name in {d: None for _, names in element["layout"] for d in names}:
             counts[name] = counts.get(name, 0) + 1
-    return {name: None for name, count in counts.items() if count * 10 >= len(builds) * 3}
+    return {name: None for name, count in counts.items() if count >= 10 and count * 10 >= len(builds) * 3}
 
 # Errors have a limited size. update_needed.py has the same number.
 NEEDED_PARTS = 8
@@ -177,12 +178,12 @@ def _elements_impl(module_ctx):
     # canonical labels.
     own = str(Label("@sdk_toolchains//:BUILD.bazel")).removesuffix("sdk_toolchains//:BUILD.bazel")
     base = str(Label("@freedesktop_sdk//:BUILD.bazel")).removesuffix("freedesktop_sdk//:BUILD.bazel")
-    lock = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:elements.json")))
+    lock = json.decode(module_ctx.read(Label("@bst_elements//:elements.json")))
     elements = {name: element for name, element in lock_elements(lock).items() if element.get("type")}
 
     # What is there for elements in partly_known only takes others into account that get
     # converted from their sources, by asking their build system.
-    known = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:needed.json")))
+    known = json.decode(module_ctx.read(Label("@bst_settings//:needed.json")))
     needed = known["needed"]
     partly_known = {name: None for name in known["partly_known"]}
     scripts_repo(name = SCRIPTS)
@@ -252,10 +253,8 @@ def _elements_impl(module_ctx):
                 element = json.encode({"environment": element["public"]["environment"], "layout": element["layout"]}),
                 script = base + "toolchain_inspection//:inspect_toolchains.py",
             )
-            if has_downloads(element):
+            if element["sources"]:
                 attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
-            if refers_to_project(element):
-                attributes["project"] = base + "project//:BUILD.bazel"
         converter = source_converter(name, element)
         conversion = {}
         if converter:
@@ -400,7 +399,8 @@ def _elements_impl(module_ctx):
     sdk_toolchains(name = "sdk_toolchains", stages = stages.keys())
 
     # All elements that use Rust have the same compiler.
-    layout = [rust_layout(e) for e in elements.values() if e["type"] == "build" and rust_layout(e)][0]
+    layouts = [rust_layout(e) for e in elements.values() if e["type"] == "build" and rust_layout(e)]
+    layout = layouts[0] if layouts else []
     sdk_rust_toolchain(
         name = "sdk_rust_toolchain",
         elements = {

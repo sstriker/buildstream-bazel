@@ -145,10 +145,10 @@ def stage_sources(options, build_element):
 
     class Staging(driver.Build):
         # This is inside of the rootfs already.
-        def tool(self, directory, *command):
+        def tool(self, directory, *command, binds=()):
             run(list(command), cwd=directory)
 
-    build = Staging(options["element"], options["sources"], options["project"], "", "", {})
+    build = Staging(options["element"], options["sources"], "", "", {})
     os.rmdir("stage")
     build.stage = driver.Tree(os.getcwd())
     build.stage_sources("")

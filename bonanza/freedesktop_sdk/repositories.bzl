@@ -9,19 +9,6 @@ exports_files(
 )
 """.format(repr(names))
 
-def _project_repo_impl(rctx):
-    rctx.download_and_extract(
-        url = "https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/archive/{0}/freedesktop-sdk-{0}.tar.gz".format(rctx.attr.commit),
-        stripPrefix = "freedesktop-sdk-" + rctx.attr.commit,
-        output = "project",
-    )
-    rctx.file("BUILD.bazel", _build_file(["project"]))
-
-project_repo = repository_rule(
-    implementation = _project_repo_impl,
-    attrs = {"commit": attr.string(mandatory = True)},
-)
-
 def _key(element):
     return element.removesuffix(".bst").replace("/", "_").replace(":", "_").replace("+", "x").replace(".", "_")
 
@@ -48,14 +35,6 @@ def target_name(element):
     """Returns the target of an element, relative to @freedesktop_sdk."""
     package = element.removesuffix(".bst").replace(":", "/")
     return "//{}:{}".format(package, package.rpartition("/")[2])
-
-def has_downloads(element):
-    """Returns whether not all sources of an element are part of the project itself."""
-    return bool([s for s in element["sources"] if "path" not in s or "urls" in s])
-
-def refers_to_project(element):
-    """Returns whether any sources of an element are part of the project itself."""
-    return bool([s for s in element["sources"] if "path" in s and "urls" not in s])
 
 def _selected_files_impl(rctx):
     names = []
@@ -173,8 +152,7 @@ def _built_element_impl(rctx):
     result = rctx.execute(
         build_command(element, directory, here + "/recording") + [
             "element.json",
-            directory(sources_name(rctx.attr.element_name)) + "/sources" if has_downloads(element) else "none",
-            directory("project") + "/project" if refers_to_project(element) else "none",
+            directory(sources_name(rctx.attr.element_name)) + "/sources" if element["sources"] else "none",
             str(rootfs.dirname),
             here + "/artifact",
         ] + [

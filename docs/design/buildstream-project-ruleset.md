@@ -1,6 +1,8 @@
 # A ruleset for any BuildStream project
 
-Status: proposal.
+Status: partly implemented. The extension `bst` of
+[`bonanza/freedesktop_sdk/project.bzl`](../../bonanza/freedesktop_sdk/project.bzl) loads a
+project. None of this has run on a cluster yet, only with Bazel.
 
 The goal is a ruleset for Bonanza that starts with a repository rule, which gets a
 BuildStream project. After that, `build //...` converts and builds all of its elements.
@@ -20,17 +22,17 @@ directory instead of a URL.
 
 ## What there is
 
-Everything after the first step exists, in [`bonanza/`](../../bonanza/README.md): elements
-are repositories that get evaluated once something needs them, which obtain sources,
-convert, and fall back to the commands of the element. What a person runs now, or has
-written down, is:
+In [`bonanza/`](../../bonanza/README.md), elements are repositories that get evaluated once
+something needs them, which obtain sources, convert, and fall back to the commands of the
+element. The name of the module is still that of freedesktop-sdk. What a person still runs is:
 
 | What | Why it isn't part of the build |
 | --- | --- |
-| `resolve.py`, which writes `elements.json` | It needs BuildStream |
 | `update_toolchains.py`, which writes `toolchains.bzl` | It seemed that Bazel has to know compilers up front |
-| `update_needed.py`, which writes `needed.json` | It is about earlier builds |
-| Names, flags and changes of commands in `stages.bzl` and `resolve.py` | They are specific to freedesktop-sdk |
+| `update_needed.py`, which writes `needed.json` | It is about earlier builds. Without it, those only take longer |
+
+`resolve.py` runs as part of the build, unless `bst.project()` has its output already.
+freedesktop-sdk still has that, so that a new cluster doesn't start with loading it.
 
 ## Loading the project
 
@@ -47,13 +49,19 @@ Two loaders are possible:
    variables and a number of conditions. It rejects dependencies by way of a junction, and
    can't run plugins, so each kind needs an implementation of ours.
 
-Start with the first. It works for all projects, and tells what the second has to yield:
-`elements.json` of freedesktop-sdk has 991 elements to compare with. The second is worth it
-once it equals that. A project with plugins that it doesn't know can keep using the first.
+The first is what there is. It works for all projects, and tells what the second has to
+yield: `elements.json` of freedesktop-sdk has 991 elements to compare with. The second is
+worth it once it equals that. A project with plugins that it doesn't know can keep using
+the first.
 
-To find out: whether BuildStream can load a project on a worker, where it starts
-`buildbox-casd`, and whether plugins from junctions can be repositories, as commands of
-repository rules shouldn't use the network.
+`buildstream.json` lists what gets downloaded: BuildStream, what it needs, and the plugins
+that other projects get with `pip`. Loading freedesktop-sdk takes 11 seconds, and has the
+same output as before. As it gets its plugins by way of junctions, BuildStream downloads
+these itself, so the command uses the network. The commits and checksums of junctions are
+part of the project, so what it obtains is fixed.
+
+Not every project needs the files of its junctions afterwards. If an element of a junction
+has a local source, the loader copies that, unless the junction is a part of the project.
 
 ## Sources
 
@@ -66,7 +74,7 @@ that in the directory where an element gets built. The first part has equivalent
 | `tar`, `zip`, `remote`, `pypi`, `cpan`, `cargo2`, `go_mod_vendor` and others that have a checksum | `repository_ctx.download()` |
 | `git_repo`, `git_module` | A repository for each commit, that runs `git` |
 | `docker` | A repository for each image, that runs `fetch-container-image` |
-| `local`, `patch`, `patch_queue` | Nothing: these are files of the project |
+| `local`, `patch`, `patch_queue` | A symlink to the file or directory of the project |
 
 - For a file with a checksum, no command runs on a worker. Bonanza has a fetcher for that, and
   its result only depends on the URLs and the checksum. The elements of freedesktop-sdk
@@ -133,15 +141,17 @@ To find out:
   could be fewer.
 - What it costs to inspect the sandbox of each element. `toolchains.bzl` only needs 15.
 
-## What is specific to freedesktop-sdk
+## What is specific to a project
 
-- The flags in `SDK_COPTS` are in the environment of each element, so `elements.json` can
-  tell.
-- The Rust compiler needs a recognizer, like GCC and Clang have.
-- `PARALLEL_JOBS` and `COMMAND_CHANGES` become attributes of `bst.project()`, or a file that
-  it refers to.
-- `needed.json` remains optional, as a file as well. Without it, the first build of each
-  element has to find out, which is slower but gives the same result.
+`bst.project()` and `bst.element()` in
+[`MODULE.bazel`](../../bonanza/freedesktop_sdk/MODULE.bazel) have all of it:
+
+- The flags of compilers aren't there, as these are in the environment of elements. Those
+  that most elements have are what toolchains use.
+- The Rust compiler is the name of an element, and those of what it needs. A recognizer,
+  like GCC and Clang have, would make that unnecessary.
+- The number of jobs, and changes of commands, are optional.
+- `needed.json` is optional as well.
 
 ## Go instead of Python
 
@@ -183,10 +193,14 @@ the output for real elements of freedesktop-sdk.
 
 ## Steps
 
-1. Move what is specific to freedesktop-sdk to `elements.json` or a settings file. Names in
-   the rules, such as `sdk_toolchains`, come from `bst.project()`.
-2. Run `resolve.py` as a repository rule.
-3. Try it with a small project other than freedesktop-sdk, with and without junctions.
-4. Find compilers upon use, instead of in `toolchains.bzl`.
-5. Port conversions to Go.
-6. Consider the loader in Go.
+1. Find compilers upon use, instead of in `toolchains.bzl`.
+2. Try all of this on a cluster, with a small set of elements. After that, have
+   freedesktop-sdk load without its `elements.json`.
+3. Port conversions to Go.
+4. Give the rules a module of their own, `rules_buildstream`, apart from the settings of
+   freedesktop-sdk.
+5. Consider the loader in Go.
+
+A project of eight elements builds with Bazel, without anything but `bst.project()`. It has a
+junction, a patch, a library with a filter, a program that uses it and an image. Neither the
+library nor the program gets built whole.

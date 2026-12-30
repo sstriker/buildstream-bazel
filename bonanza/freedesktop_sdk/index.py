@@ -111,7 +111,7 @@ def create(spec, output):
     directory = tempfile.mkdtemp(prefix=".index-", dir=root)
     with build_element.limited_output(), contextlib.chdir(directory):
         Index(
-            spec | {"layout": [["/", spec["elements"]]]}, None, None, os.path.abspath("%s/%s" % (root, spec["rootfs"])),
+            spec | {"layout": [["/", spec["elements"]]]}, None, os.path.abspath("%s/%s" % (root, spec["rootfs"])),
             output, artifacts).execute()
     shutil.rmtree(directory, ignore_errors=True)
 

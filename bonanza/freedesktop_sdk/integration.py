@@ -92,7 +92,7 @@ class DryIntegration(partial_build.PartialBuild):
     ALWAYS_ACTUAL = frozenset()
 
     def __init__(self, options, rootfs, output, artifacts):
-        super().__init__(options["element"], None, None, rootfs, output, artifacts)
+        super().__init__(options["element"], None, rootfs, output, artifacts)
         self.use_integration(options["integration"])
         if not self.integration_tools:
             raise Unsupported("There are no user namespaces")

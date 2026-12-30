@@ -81,7 +81,7 @@ def main():
     artifacts = [a.split("=", 1) for a in artifacts]
     artifacts = {name: build_element.Artifact(os.path.abspath(path)) for name, path in artifacts}
     with build_element.limited_output():
-        Inspection(spec, None, None, os.path.abspath(rootfs), os.path.abspath(output), artifacts).execute()
+        Inspection(spec, None, os.path.abspath(rootfs), os.path.abspath(output), artifacts).execute()
 
 
 if __name__ == "__main__":

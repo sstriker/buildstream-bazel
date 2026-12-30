@@ -215,10 +215,11 @@ func TestFnmatch(t *testing.T) {
 // Kinds that aren't known are up to programs.
 func TestStage(t *testing.T) {
 	directory := t.TempDir()
-	for _, name := range []string{"project/files", "programs", "sources/1", "tmp"} {
+	for _, name := range []string{"project/files", "programs", "sources/0", "sources/1", "tmp"} {
 		check(t, os.MkdirAll(directory+"/"+name, 0o755))
 	}
 	check(t, os.WriteFile(directory+"/project/files/local", []byte("local"), 0o600))
+	check(t, os.Symlink(directory+"/project/files", directory+"/sources/0/local"))
 	check(t, os.WriteFile(directory+"/sources/1/file", []byte("remote"), 0o644))
 	check(t, os.WriteFile(directory+"/programs/stage-my-kind", []byte("#!/bin/sh\ncp $1 $3/description\n"), 0o755))
 	var sources []Source
@@ -229,7 +230,7 @@ func TestStage(t *testing.T) {
 		`+other+`
 	]`), &sources))
 	s := &Stager{
-		Project: directory + "/project", Sources: directory + "/sources", Programs: []string{directory + "/programs"},
+		Sources: directory + "/sources", Programs: []string{directory + "/programs"},
 		Tools: &sandbox.Proot{Temporary: directory + "/tmp", Output: io.Discard},
 	}
 	root := directory + "/root"

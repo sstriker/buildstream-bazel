@@ -56,15 +56,15 @@ func files(t *testing.T, a *artifact.Artifact) []string {
 }
 
 func TestImportFilterStack(t *testing.T) {
-	project := t.TempDir()
-	check(t, os.MkdirAll(project+"/files/include", 0o755))
-	check(t, os.WriteFile(project+"/files/include/a.h", []byte("header"), 0o644))
-	check(t, os.WriteFile(project+"/files/a.txt", []byte("text"), 0o644))
+	sources := t.TempDir()
+	check(t, os.MkdirAll(sources+"/0/local/include", 0o755))
+	check(t, os.WriteFile(sources+"/0/local/include/a.h", []byte("header"), 0o644))
+	check(t, os.WriteFile(sources+"/0/local/a.txt", []byte("text"), 0o644))
 	imported := run(t, "import", `{
 		"type": "import", "source": "/", "target": "/usr",
 		"sources": [{"kind": "local", "path": "files"}],
 		"public": {"split-rules": {"devel": ["/usr/include/**"]}, "environment": {}, "integration-commands": ["true"]}
-	}`, Paths{Project: project}, nil)
+	}`, Paths{Sources: sources}, nil)
 	if got := files(t, imported); !reflect.DeepEqual(got, []string{"usr/a.txt", "usr/include/a.h"}) {
 		t.Errorf("the import has %v", got)
 	}

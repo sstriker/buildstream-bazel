@@ -141,23 +141,21 @@ transition cleanly.
   needs to be tried by a second person, from a checkout of their own.
   See [`docs/design/buildstream-project-ruleset.md`](docs/design/buildstream-project-ruleset.md),
   which also has the order in which to port the scripts of `bonanza/` from Python to Go.
-  The kind of an element determines how it gets converted, but the rules know more
-  about freedesktop-sdk than that. `resolve.py` is what translates a project, so
-  should provide all of it:
-  - The flags of compilers, which are in the environment of each element, but that
-    `SDK_COPTS` in `stages.bzl` repeats.
-  - The names of the Rust compiler and what it needs, which `stages.bzl` still has.
-    `recognize-toolchain` finds out about GCC and Clang only.
-  - `PARALLEL_JOBS` and `COMMAND_CHANGES`, which are in `resolve.py` itself. These could
-    be in a file that each project has.
-  - The URL of the project and the names of repositories, which are fixed. So are
+  `bst.project()` loads a project as part of the build. What remains:
+  - Find compilers once something uses them. Other projects than freedesktop-sdk don't use
+    their own compiler for converted targets until then, unless `update_toolchains.py`
+    wrote down what there is.
+  - Try it on a cluster. So far, only Bazel has loaded and built another project.
+  - `recognize-toolchain` finds out about GCC and Clang only, so a project has to name its
+    Rust compiler.
+  - The names of repositories are fixed, so there can only be one project. So are
     directories that have the name of the architecture.
 - **Bonanza: compare freedesktop-sdk to what BuildStream builds.** All 991
   elements that freedesktop-sdk's `make build` needs build with
   `bonanza/freedesktop_sdk`, but nothing checks that the artifacts have the
   same files as those of BuildStream.
-- **Bonanza: remove the last workaround for freedesktop-sdk.** `COMMAND_CHANGES`
-  in `resolve.py` has a change for `flatpak-release-repo.bst`, as the file system
+- **Bonanza: remove the last workaround for freedesktop-sdk.** `bst.element()`
+  in its `MODULE.bazel` has a change for `flatpak-release-repo.bst`, as the file system
   of workers reports a block size of zero, which OSTree divides by. Fix that in
   Buildbarn.
 - **Bonanza rules: the rest of the corpus.** `bonanza/README.md` lists what

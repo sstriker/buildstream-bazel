@@ -24,6 +24,9 @@ bazel_dep(name = "rules_python", version = "1.7.0")
 bazel_dep(name = "rules_rust", version = "0.76.2")
 bazel_dep(name = "zlib", version = "1.3.1.bcr.8")
 
+bst = use_extension("@bonanza_freedesktop_sdk//:project.bzl", "bst")
+use_repo(bst, "bst_elements", "bst_project", "bst_settings")
+
 corpus = use_extension("//:extensions.bzl", "corpus")
 
 # Nothing evaluates it: only its label is of use.

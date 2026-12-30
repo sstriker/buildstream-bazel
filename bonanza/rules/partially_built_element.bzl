@@ -1,7 +1,7 @@
 """Builds elements with their own commands, without all that is in their sandbox."""
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "build_command", "built_name", "has_downloads", "load_together", "refers_to_project", "sources_name")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "build_command", "built_name", "load_together", "sources_name")
 load(":introspected_element.bzl", "interface_paths")
 load(":names.bzl", "repository_name")
 
@@ -19,8 +19,7 @@ def _partially_built_element_impl(rctx):
     rootfs = rctx.path(rctx.attr._enter)
     outputs = ["artifact"] + (["recording"] if element["type"] == "build" else [])
     command = build_command(element, directory, here + "/recording")
-    sources = directory(sources_name(name)) + "/sources" if has_downloads(element) else "none"
-    project = directory("project") + "/project" if refers_to_project(element) else "none"
+    sources = directory(sources_name(name)) + "/sources" if element["sources"] else "none"
     rctx.file("element.json", json.encode(element))
 
     def build(options, actual, integration):
@@ -36,7 +35,6 @@ def _partially_built_element_impl(rctx):
             command + options + [
                 "element.json",
                 sources,
-                project,
                 str(rootfs.dirname),
                 here + "/artifact",
             ] + [

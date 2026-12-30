@@ -712,7 +712,7 @@ def main(introspection=Introspection):
     os.makedirs(output)
     with build_element.limited_output():
         introspected = introspection(
-            converter, options, *map(os.path.abspath, (sources, "none", rootfs, output)),
+            converter, options, *map(os.path.abspath, (sources, rootfs, output)),
             interfaces.load_all(artifacts))
         try:
             introspected.execute()

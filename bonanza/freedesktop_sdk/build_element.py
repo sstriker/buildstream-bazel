@@ -212,10 +212,9 @@ def check(command, status):
 
 
 class Build:
-    def __init__(self, spec, sources, project, rootfs, output, artifacts, recording=None):
+    def __init__(self, spec, sources, rootfs, output, artifacts, recording=None):
         self.spec = spec
         self.sources = sources
-        self.project = project
         self.rootfs = rootfs
         self.output = output
         self.artifacts = artifacts
@@ -236,12 +235,12 @@ class Build:
             arguments + ["-w", directory] + command, env={"PROOT_TMP_DIR": self.tmp} | environment,
             stdin=subprocess.DEVNULL, stdout=sys.stderr).returncode)
 
-    def tool(self, directory, *command):
+    def tool(self, directory, *command, binds=()):
         """Runs one of our own tools on the sources."""
         self.proot(
             self.rootfs + "/root", directory, list(command),
             {"PATH": "/usr/bin", "HOME": "/tmp", "LC_ALL": "C.UTF-8"},
-            [os.path.abspath(p) for p in (".", self.project, self.sources)])
+            [os.path.abspath("."), os.path.abspath(self.sources), *binds])
 
     def run(self, command, environment, directory, wrapper=()):
         log("+ " + command.strip().partition("\n")[0][:200])
@@ -371,7 +370,7 @@ class Build:
         program = next(p for p in ("%s/%s" % (d, name) for d in sys.path) if os.path.exists(p))
         write(self.tmp + "/source.json", json.dumps(source))
         subprocess.run([
-            program, self.tmp + "/source.json", path, os.path.abspath(destination), self.project, self.rootfs, self.tmp,
+            program, self.tmp + "/source.json", path, os.path.abspath(destination), self.rootfs, self.tmp,
         ], stdout=sys.stderr, check=True)
 
     def stage_cargo2(self, *arguments):
@@ -440,26 +439,24 @@ class Build:
         os.makedirs(destination, exist_ok=True)
         self.stage_git_repo(source, path, destination)
 
-    def stage_local(self, source, _, destination):
-        path = "%s/%s" % (self.project, source["path"])
+    def stage_local(self, source, path, destination):
+        path += "/local"
         if os.path.isdir(path):
             shutil.copytree(path, destination, symlinks=True, dirs_exist_ok=True)
         else:
-            shutil.copy(path, destination)
+            shutil.copy(path, "%s/%s" % (destination, os.path.basename(source["path"])))
 
-    def stage_patch(self, source, _, destination):
-        path = "%s/%s" % (self.project, source["path"])
-        self.apply(destination, sorted(
-            "%s/%s" % (path, n) for n in os.listdir(path)) if os.path.isdir(path) else [path], source["strip"])
+    def stage_patch(self, source, path, destination):
+        self.apply(path, destination, "patch", "-p%d" % source["strip"], "--batch", "-i")
 
-    def stage_patch_queue(self, source, _, destination):
-        path = "%s/%s" % (self.project, source["path"])
-        for name in sorted(os.listdir(path)):
-            self.tool(destination, "git", "apply", os.path.abspath("%s/%s" % (path, name)))
+    def stage_patch_queue(self, _, path, destination):
+        self.apply(path, destination, "git", "apply")
 
-    def apply(self, destination, patches, strip):
-        for patch in patches:
-            self.tool(destination, "patch", "-p%d" % strip, "--batch", "-i", os.path.abspath(patch))
+    def apply(self, path, destination, *command):
+        # It is a link to the file or directory in the project.
+        path = os.path.realpath(path + "/local")
+        for patch in sorted("%s/%s" % (path, n) for n in os.listdir(path)) if os.path.isdir(path) else [path]:
+            self.tool(destination, *command, patch, binds=[path])
 
     # Results
 

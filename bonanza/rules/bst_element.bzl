@@ -20,9 +20,10 @@ Filter elements refer to the targets of the element that they filter. That doesn
 have to be built either, if its converter tells what it installs.
 """
 
-load("@bonanza_freedesktop_sdk//:repositories.bzl", "has_downloads", "source_programs")
-load("@bonanza_freedesktop_sdk//:sources.bzl", "source_repositories")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
+load("@bonanza_freedesktop_sdk//:repositories.bzl", "source_programs")
+load("@bonanza_freedesktop_sdk//:sources.bzl", "source_directories")
+load("@bonanza_freedesktop_sdk//:stages.bzl", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
+load("@bst_settings//:settings.bzl", "COMMON_COPTS")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
 load(":introspected_element.bzl", "attempts", "interface_name", "introspection_path")
 load(":names.bzl", "repository_name")
@@ -107,15 +108,11 @@ def _bst_element_impl(rctx):
     if element["type"] in ["compose", "filter"]:
         parents = [directory(name) for _, names in element["layout"] for name in names]
 
-    # The repository with the sources refers to others.
     programs = [
         _directory(rctx, Label("{}{}//:BUILD.bazel".format(rctx.attr.base, name)))
         for name in source_programs(element)
     ]
-    sources = [
-        _directory(rctx, Label("{}{}//:BUILD.bazel".format(rctx.attr.base, name)))
-        for name in source_repositories(element["sources"])
-    ] if has_downloads(element) else []
+    sources = source_directories(rctx, rctx.attr.base, element["sources"])
     options = {
         "artifact": artifact,
         "artifact_label": rctx.attr.artifact_label,
@@ -125,7 +122,6 @@ def _bst_element_impl(rctx):
         "introspection": introspection,
         "package_path": "external/" + rctx.name,
         "parents": parents,
-        "project": _directory(rctx, rctx.attr.project) + "/project" if rctx.attr.project else "",
         "recording": recording,
         "refusal": refusal,
         "repositories": {name: repository_name(name) for _, names in element["layout"] for name in names},
@@ -134,7 +130,7 @@ def _bst_element_impl(rctx):
         "source_programs": programs,
         "stage": stage_of(element) or "",
         "system_libraries": system_libraries,
-        "toolchain_copts": SDK_COPTS,
+        "toolchain_copts": COMMON_COPTS,
         "without_libc": stage_of(element) in STAGES_WITHOUT_LIBC,
     }
     rctx.file("options.json", json.encode(options))
@@ -143,7 +139,7 @@ def _bst_element_impl(rctx):
         ["python3", scripts + "/convert_element.py", "options.json", scripts + "/build_element.py"],
         binds = [
             path
-            for path in [scripts, options["artifact"], options["project"], options["sources"], introspection, recording] +
+            for path in [scripts, options["artifact"], options["sources"], introspection, recording] +
                         parents + programs + sources + [d["path"] for d in dependencies.values()]
             if path
         ],
@@ -161,7 +157,6 @@ bst_element = repository_rule(
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "filters_interface": attr.bool(doc = "Whether there is a filtered_interface()."),
-        "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
-        "sources": attr.label(doc = "BUILD file of an element_sources(), if anything is to be downloaded."),
+        "sources": attr.label(doc = "BUILD file of an element_sources(), if there are any."),
     },
 )

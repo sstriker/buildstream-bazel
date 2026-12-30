@@ -4,33 +4,17 @@ freedesktop-sdk starts from a binary seed, whose compiler builds one for a C lib
 does not exist yet, and so on. Every element thereby has a stage: that of the last compiler
 which is in its sandbox. Converted elements use that same compiler.
 
-toolchains.bzl has these compilers. update_toolchains.py found out about them by asking
-these, so this doesn't know names of elements, other than those for Rust.
+The settings of the project have these compilers. update_toolchains.py found out about them
+by asking these. Nothing recognizes the one for Rust yet.
 """
 
-load(":toolchains.bzl", "COMPILER_ELEMENTS", "TOOLCHAINS")
+load("@bst_settings//:settings.bzl", "COMPILER_ELEMENTS", "RUST_COMPILER", "RUST_COMPILER_PARTS", "TOOLCHAINS")
 
 # Some have the same files as another one, so there is no need for both.
 STAGES = [t["name"] for t in TOOLCHAINS if "same_as" not in t]
 
 # Stages whose compiler has no C library yet, as they only build that.
 STAGES_WITHOUT_LIBC = [t["name"] for t in TOOLCHAINS if not t["links"]]
-
-# Like the CFLAGS of nearly all elements, except for what Bazel adds itself.
-SDK_COPTS = [
-    "-O2",
-    "-g",
-    "-Wp,-D_FORTIFY_SOURCE=3",
-    "-Wp,-D_GLIBCXX_ASSERTIONS",
-    "-fexceptions",
-    "-fstack-protector-strong",
-    "-grecord-gcc-switches",
-    "-fasynchronous-unwind-tables",
-    "-fstack-clash-protection",
-    "-fcf-protection",
-    "-fno-omit-frame-pointer",
-    "-mno-omit-leaf-frame-pointer",
-]
 
 def _names(element):
     return {name: None for _, names in element["layout"] for name in names}
@@ -99,30 +83,14 @@ def stage_languages(stage):
     """Returns the languages that the compiler of a stage can link programs of."""
     return [t["links"] for t in TOOLCHAINS if t["name"] == stage][0]
 
-# The element that provides the Rust compiler, and what that needs to run. Nothing
-# recognizes this one yet.
-_RUST = "components/rust.bst"
-
-_RUST_PARTS = [
-    "gcc-libs",
-    "glibc",
-    "libffi",
-    "libxml2",
-    "llvm",
-    "rust",
-    "zlib",
-    "zlib-ng",
-    "zstd",
-]
-
 def rust_layout(element):
     """Returns the part of an element's sandbox that is the Rust compiler, or None if it has none."""
-    if not any([_RUST in names for _, names in element["layout"]]):
+    if not any([RUST_COMPILER in names for _, names in element["layout"]]):
         return None
     return [
-        [location, [name for name in names if name.rpartition("/")[2].removesuffix(".bst") in _RUST_PARTS]]
+        [location, [name for name in names if name.rpartition("/")[2].removesuffix(".bst") in RUST_COMPILER_PARTS]]
         for location, names in element["layout"]
     ]
 
 def _is_rust(name):
-    return name == _RUST
+    return name == RUST_COMPILER

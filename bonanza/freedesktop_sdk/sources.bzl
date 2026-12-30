@@ -10,6 +10,9 @@ These have the part of BuildStream's source plugins that downloads:
   tags, and BuildStream lets them do so.
 - Each container image is a repository.
 
+Files that are part of the project are links to these. Bonanza has builds depend on what
+links refer to, not on the rest of the project.
+
 The other part of these plugins, which combines sources into the directory that an
 element gets built in, is internal/bstbuild/source.
 """
@@ -45,8 +48,14 @@ done
 exit 1
 """ % _DELAYS
 
-def _run(rctx, arguments, binds = []):
-    # Runs a command in the rootfs that needs the network.
+def run_in_network(rctx, arguments, binds = []):
+    """Runs a command in the rootfs that needs the network.
+
+    Args:
+      rctx: The repository context. The rule must have an attribute _enter.
+      arguments: The command.
+      binds: Other directories to make available.
+    """
     for path in ["/etc/hosts", "/etc/resolv.conf", "/etc/ssl/certs"]:
         if rctx.path(path).exists:
             binds = binds + [path]
@@ -56,10 +65,10 @@ def _run(rctx, arguments, binds = []):
         timeout = 3600,
     )
     if result.return_code != 0:
-        fail("Failed to download {}:\n{}".format(rctx.name, result.stderr[-4000:]))
+        fail("Failed to obtain {}:\n{}".format(rctx.name, result.stderr[-4000:]))
 
 def _git_commit_impl(rctx):
-    _run(rctx, ["sh", "-c", _GIT, "git", rctx.attr.commit, str(rctx.attr.depth), rctx.attr.tag] + rctx.attr.urls)
+    run_in_network(rctx, ["sh", "-c", _GIT, "git", rctx.attr.commit, str(rctx.attr.depth), rctx.attr.tag] + rctx.attr.urls)
     rctx.file("BUILD.bazel", _BUILD_FILE.format(repr(["git"])))
 
 git_commit = repository_rule(
@@ -76,7 +85,7 @@ git_commit = repository_rule(
 
 def _container_image_impl(rctx):
     program = rctx.path(rctx.attr._program)
-    _run(rctx, [program, rctx.attr.registry, rctx.attr.image, rctx.attr.digest, "image"], [str(program.dirname)])
+    run_in_network(rctx, [program, rctx.attr.registry, rctx.attr.image, rctx.attr.digest, "image"], [str(program.dirname)])
     rctx.file("BUILD.bazel", _BUILD_FILE.format(repr(["image"])))
 
 container_image = repository_rule(
@@ -98,6 +107,15 @@ def _name(prefix, parts):
     # Repository names only permit some characters.
     text = "_".join([str(p) for p in parts if p])
     return prefix + "".join([c if c.isalnum() or c in "-._" else "_" for c in text.elems()])
+
+def _local_files(source):
+    """Returns a file in the repository that has the files of a project, and the directory of these."""
+    if source.get("junction"):
+        return Label("@bst_elements//:elements.json"), "junctions/" + source["junction"]
+    return Label("@bst_project//:BUILD.bazel"), "project"
+
+def _is_local(source):
+    return "path" in source and "urls" not in source
 
 def _repository(source):
     """Returns the name of the repository that a source has for itself, if any, and its directory."""
@@ -123,17 +141,30 @@ def _downloads(sources):
             result.append((str(i), source))
     return result
 
-def source_repositories(sources):
-    """Returns the names of repositories that an element_sources() refers to.
+def source_directories(rctx, base, sources):
+    """Returns what an element_sources() has links to.
 
     Commands that can only access some directories need these as well.
 
     Args:
+      rctx: The repository context.
+      base: What labels of repositories with sources start with.
       sources: The sources of the element, in the format of resolve.py.
     Returns:
-      A list without duplicates.
+      A list of paths without duplicates.
     """
-    return {_repository(source)[0]: None for _, source in _downloads(sources) if _repository(source)[0]}.keys()
+    result = {}
+    for _, source in _downloads(sources):
+        repository, _ = _repository(source)
+        if repository:
+            directory = rctx.path(Label("{}{}//:BUILD.bazel".format(base, repository))).dirname
+            result[str(directory)] = None
+        elif _is_local(source):
+            # Don't look up the label, as that is a dependency on all files in there.
+            marker, directory = _local_files(source)
+            external = str(rctx.path(".")).rpartition("/")[0]
+            result["{}/{}/{}".format(external, marker.repo_name, directory)] = None
+    return result.keys()
 
 def declare_sources(all_sources):
     """Declares the repositories that any element_sources() refers to.
@@ -175,6 +206,14 @@ def _element_sources_impl(rctx):
             marker = Label("@@{}{}//:BUILD.bazel".format(prefix, repository))
             path = rctx.path(marker).dirname.get_child(name)
             rctx.symlink(path, directory + "/" + name)
+        elif _is_local(source):
+            marker, name = _local_files(source)
+            path = rctx.path(marker).dirname
+            for component in (name + "/" + source["path"]).split("/"):
+                path = path.get_child(component)
+            if source.get("junction") and not path.exists:
+                fail("{} is part of a junction. Have BuildStream load the project as part of the build, instead of using a file with the elements.".format(source["path"]))
+            rctx.symlink(path, directory + "/local")
         elif source.get("urls"):
             urls = source["urls"]
             if source["kind"] in ["cargo2", "go_mod_vendor"]:
@@ -196,9 +235,9 @@ def _element_sources_impl(rctx):
 
 element_sources = repository_rule(
     implementation = _element_sources_impl,
-    doc = """All sources of an element that need to be downloaded.
+    doc = """All sources of an element.
 
-What source <n> consists of is in sources/<n>: file, git or image. For those that consist
+What source <n> consists of is in sources/<n>: file, git, image or local. For those that consist
 of several, such as crates, it has a directory with that for each of them.""",
     attrs = {
         "own_name": attr.string(mandatory = True, doc = "The name of this repository in the extension that declares it."),

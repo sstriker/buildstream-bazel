@@ -30,6 +30,137 @@ register_execution_platforms(
 rootfs = use_extension("@bonanza_rootfs//:extensions.bzl", "rootfs")
 use_repo(rootfs, "ubuntu_rootfs")
 
+bst = use_extension("//:project.bzl", "bst")
+bst.project(
+    # What resolve.py writes. Without it, BuildStream would load the project as part of
+    # each first build of a cluster.
+    elements = "//:elements.json",
+    needed = "//:needed.json",
+    rust_compiler = "components/rust.bst",
+    rust_compiler_parts = [
+        "gcc-libs",
+        "glibc",
+        "libffi",
+        "libxml2",
+        "llvm",
+        "rust",
+        "zlib",
+        "zlib-ng",
+        "zstd",
+    ],
+    strip_prefix = "freedesktop-sdk-77d5b0009ea8631220372f2e90a5be3a4f0e87ef",
+    toolchains = "//:toolchains.bzl",
+    urls = ["https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/archive/77d5b0009ea8631220372f2e90a5be3a4f0e87ef/freedesktop-sdk-77d5b0009ea8631220372f2e90a5be3a4f0e87ef.tar.gz"],
+)
+
+# Hundreds of elements wait for these, so that there is often nothing else for a worker to
+# do, or they would take too long. Workers have 16 processors. The first compilers get built
+# by a version of make that doesn't support jobservers.
+bst.element(
+    name = "bootstrap/build/gcc-stage1.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "bootstrap/build/gcc-stage2.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "bootstrap/gcc.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "bootstrap/glibc.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "components/_private/gcc-base.bst",
+    jobs = 12,
+)
+bst.element(
+    name = "components/grpc.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "components/linux.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "components/llvm.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "components/rust.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "cross-compilers/gcc-i686.bst",
+    jobs = 16,
+)
+bst.element(
+    name = "extensions/platform-vaapi-intel/intel-media-driver.bst",
+    jobs = 16,
+)
+
+# Commands that fail on Bonanza's workers.
+
+# Files of dependencies can't be made writable. This is meant for new ones.
+bst.element(
+    name = "components/ca-certificates.bst",
+    command_changes = {
+        r"(chmod -R u\+w /etc/pki/ca-trust/extracted)$": r"\1 || true",
+    },
+)
+
+# Symlinks that have the same target also have the same inode number, for which
+# File::Find gives up. Installing them copies the files that they refer to.
+bst.element(
+    name = "components/po4a.bst",
+    command_changes = {
+        r"^perl Build\.PL": """for f in share/bash-completion/completions/*; do
+  [ ! -L "$f" ] || cp --remove-destination "$(readlink -f "$f")" "$f"
+done
+perl Build.PL""",
+    },
+)
+
+# OSTree divides by the block size of the file system that the repository is on,
+# which is zero for the one of Buildbarn's workers. It only looks at the
+# repository's top-level directory, so have that on a tmpfs for the time being.
+# TODO: Remove this once workers report a block size.
+bst.element(
+    name = "flatpak-release-repo.bst",
+    command_changes = {
+        r"^(ostree init --repo=(\S+) .*)$": r"""\1
+ostree --repo=\2 config set core.min-free-space-percent 0
+mkdir \2.data
+mv \2/objects \2/tmp \2.data/
+top=$(mktemp -d -p /dev/shm)
+cp -a \2/. $top/
+ln -s \2.data/objects \2.data/tmp $top/
+rm -r \2
+ln -s $top \2""",
+        r"^(flatpak build-export .* (\S+) \S+/flatpak-images-platform-codecs-extra .*)$": r"""\1
+top=$(readlink \2)
+rm \2 $top/objects $top/tmp
+mkdir \2
+cp -a $top/. \2.data/objects \2.data/tmp \2/
+rm -r $top \2.data
+ostree --repo=\2 config unset core.min-free-space-percent""",
+    },
+)
+
+# This changes configuration files of dependencies.
+bst.element(
+    name = "tests/sdk-integration.bst",
+    command_changes = {
+        r"^(\S+/freedesktop-post\.sh)$": r"""find /etc -type f -exec sh -c 'for f; do
+  cp "$f" "$f.new" && chmod u+w "$f.new" && mv -f "$f.new" "$f" || exit
+done' sh {} +
+\1""",
+    },
+)
+use_repo(bst, "bst_buildstream", "bst_elements", "bst_project", "bst_settings")
+
 freedesktop_sdk = use_extension("//:extensions.bzl", "freedesktop_sdk")
 use_repo(freedesktop_sdk, "freedesktop_sdk")
 

@@ -2,7 +2,7 @@
 
 load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
-load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS")
+load("@bst_settings//:settings.bzl", "COMMON_COPTS")
 
 _BUILD = """\
 load("@bonanza_freedesktop_sdk//:cc_config.bzl", "sdk_cc_config")
@@ -61,7 +61,7 @@ def _sdk_toolchain_impl(rctx):
     if result.return_code != 0:
         fail("Failed to assemble the compiler of {}:\n{}".format(rctx.attr.stage, result.stderr[-4000:]))
     rctx.file("BUILD.bazel", _BUILD.format(
-        copts = repr(SDK_COPTS),
+        copts = repr(COMMON_COPTS),
         stage = rctx.attr.stage,
         tool_paths = repr({
             name: "toolchain/bin/" + (name if name != "dwp" else "objcopy")

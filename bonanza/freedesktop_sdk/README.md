@@ -64,16 +64,26 @@ commands of elements use it. An element can then use all processors of a worker,
 without overloading the worker if there are others. It needs elements to have
 make 4.4 and Ninja 1.13 or later, which is not the case for ones that use the
 binary seed. Those and elements on workers without a jobserver run the number of
-jobs in `elements.json`, which `resolve.py` picks.
+jobs in `elements.json`, which `bst.element()` in `MODULE.bazel` can set.
 
 ## Updating
 
-In a checkout of freedesktop-sdk, using a Python that has BuildStream and the
-plugins that freedesktop-sdk needs:
+Change the URL in `bst.project()` of `MODULE.bazel`, remove its `elements`, and set
+`targets` to what `make build` of freedesktop-sdk builds. The build then loads the project
+itself. To save what it finds, build `@bst_elements//:elements.json`, and copy the result to
+`elements.json`.
 
-    python3 .../resolve.py $(git rev-parse HEAD) .../elements.json <element>...
+## Other projects
 
-`elements.json` has the elements that `make build` of freedesktop-sdk builds.
+A module of your own can declare another project, which replaces freedesktop-sdk:
+
+```starlark
+bst = use_extension("@bonanza_freedesktop_sdk//:project.bzl", "bst")
+bst.project(directory = "//:project.conf")
+```
+
+`project.bzl` describes the other settings. All are optional. As long as there is no
+`toolchains`, targets use the compiler that Bazel finds, instead of that of the project.
 
 ## Differences with BuildStream
 

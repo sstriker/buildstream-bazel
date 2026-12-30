@@ -32,7 +32,7 @@ import partial_build
 
 class Plan(partial_build.PartialBuild):
     def __init__(self, options, rootfs, output, artifacts):
-        super().__init__(options["element"], None, None, rootfs, output, artifacts)
+        super().__init__(options["element"], None, rootfs, output, artifacts)
         self.use_integration(options["integration"])
 
     def integrate(self):

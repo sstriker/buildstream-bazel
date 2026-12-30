@@ -53,6 +53,9 @@ rust_toolchain(
 """
 
 def _sdk_rust_toolchain_impl(rctx):
+    if not rctx.attr.elements:
+        rctx.file("BUILD.bazel", "# This project doesn't build a Rust compiler.\n")
+        return
     rctx.file("layout.json", rctx.attr.layout)
     python = rootfs_python(rctx.path(rctx.attr._enter))
     result = rctx.execute(

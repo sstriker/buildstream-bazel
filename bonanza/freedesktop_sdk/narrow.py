@@ -1,6 +1,6 @@
 """Stages the sources of an element, without what conversions don't depend on.
 
-    narrow.py <options.json> <sources> <project> <rootfs> <output>
+    narrow.py <options.json> <sources> <rootfs> <output>
 
 The output has the directory tree, and links.json with links to outside of it. If
 the options have keep_code, all code remains, and the file has_code exists.
@@ -221,13 +221,13 @@ def remove_outside_links(root):
 
 
 def main():
-    options, sources, project, rootfs, output = sys.argv[1:]
+    options, sources, rootfs, output = sys.argv[1:]
     with open(options, encoding="utf-8") as f:
         options = json.load(f)
     element = options["element"]
     os.umask(0o022)
     os.makedirs(output)
-    build = build_element.Build(element, *map(os.path.abspath, (sources, project, rootfs, output)), {})
+    build = build_element.Build(element, *map(os.path.abspath, (sources, rootfs, output)), {})
     build.stage_sources(element["build-root"])
     root = build.stage.root + "/" + build.stage.directory(element["build-root"])
     if options["for_configure"]:
