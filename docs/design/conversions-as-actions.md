@@ -313,8 +313,8 @@ Looked up on 2026-12-30:
 - **`llvm`** builds Clang in stages, each with the previous one as `cc_toolchain`. It has one
   set of targets, and a transition that sets the stage. That suits what several stages build
   from the same sources, such as the libraries of GCC. It links to stubs of glibc.
-- **`binutils`, `gmp`, `mpfr`, `mpc`, `isl`, `m4`, `bison`, `sed`, `bash`, `coreutils`** and more
-  do build from source, with a target for each library and an action for each file. Of the 59
+- **`binutils`, `gmp`, `mpfr`, `mpc`, `isl`, `m4`, `bison`, `sed`, `bash`, `coreutils`** and
+  more do build from source, with a target for each library and an action for each file. Of the 59
   elements in `bootstrap` that build something, 29 have a module by that name. Most have the
   same version, as GMP 6.3.0 and M4 1.4.21 do. Flex, xz and elfutils don't.
 - **`rules_cc_autoconf`** does what `configure` does as an action for each check, using the
@@ -328,8 +328,9 @@ that the build itself uses. Binutils wasn't tried, as its sources can't be downl
 A module has its `BUILD` files already, so it needs neither a dry run nor `map_directory()`.
 What it builds isn't what the element declares, though: options, patches and installed files
 can differ. That makes it an option for tools that only the build uses, and not a default. A
-project would have to list which elements a module replaces. The first candidates are the
-two builds of Binutils in `bootstrap`, which are two of the eight.
+project would have to list which elements a module replaces. The first candidate is
+`bootstrap/build/binutils-stage1`, one of the eight, which 36 elements of the bootstrap use.
+`bootstrap/binutils` is less suitable: 600 elements use it, most of them in `components`.
 
 ## To decide
 
