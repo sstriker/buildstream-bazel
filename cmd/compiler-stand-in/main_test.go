@@ -197,7 +197,9 @@ func TestBuild(t *testing.T) {
 
 func TestNarrowedSources(t *testing.T) {
 	p := newProject(t, sources)
-	p.write("../narrowed", "table.cc\ngen.c\nmain.c\nx.c\n")
+	p.write("../narrowed", "table.cc\ngen.c\nmain.c\nx.c\ndata.txt\n")
+	p.write("Makefile", strings.Replace(sources["Makefile"], "./gen >", "./gen data.txt >", 1))
+	p.write("data.txt", "")
 	for _, name := range []string{"table.cc", "main.c", "x.c"} {
 		p.write(name, "")
 	}
@@ -205,10 +207,10 @@ func TestNarrowedSources(t *testing.T) {
 	if output, err := p.run("make"); err == nil {
 		t.Fatalf("this can't have run gen: %s", output)
 	}
-	// All that the program consists of, but nothing else.
+	// All that the program consists of and its arguments, but nothing else.
 	needed := strings.Fields(p.read("../state/needed_sources"))
 	slices.Sort(needed)
-	expectList(t, "needed sources", slices.Compact(needed), "gen.c", "table.cc")
+	expectList(t, "needed sources", slices.Compact(needed), "data.txt", "gen.c", "table.cc")
 }
 
 func TestMissingLibrary(t *testing.T) {

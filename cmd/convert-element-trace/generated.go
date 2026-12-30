@@ -36,6 +36,9 @@ type tracedProcess struct {
 	Arguments   []string          `json:"argv"`
 	Environment map[string]string `json:"environment"`
 	Files       []tracedAccess    `json:"files"`
+	Start       int64             `json:"start"`
+	End         int64             `json:"end"`
+	Processor   int64             `json:"processor"`
 
 	children []*tracedProcess
 	parent   *tracedProcess
@@ -124,6 +127,10 @@ func (t *builtTree) loadProcesses(paths []string, standIns, sources string) erro
 				process.parent.children = append(process.parent.children, process)
 			}
 			for i := range process.Files {
+				if process.Files[i].Kind == "inspect" {
+					// The program that it stands in for would do so.
+					process.Files[i].Kind = "read"
+				}
 				process.Files[i].Order += offset
 				next = max(next, process.Files[i].Order)
 			}
@@ -218,7 +225,7 @@ func (p *processes) analyze(commands *recordedCommands, programs map[string]stri
 		if process.parent != nil {
 			process.step, process.compiles = process.parent.step, process.parent.compiles
 		}
-		process.compiles = process.compiles || process.Program != "" && isCompilerDriver(filepath.Base(process.Program))
+		process.compiles = process.compiles || process.Program != "" && isCompiler(filepath.Base(process.Program))
 		if process.step == nil && process.Program != "" {
 			if starter := process.starter(); starter != nil && isBuildTool(starter.Program) && !process.runsBuildTool() {
 				process.step = &step{process: process}
@@ -748,8 +755,33 @@ var quotedInclude = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include(?:_next)?[ \t]
 // search these before others. If that would have code find another file than it
 // should, this returns the name of the one that causes it.
 func (t *builtTree) quoteDirectories(pkg *ir.Package, generated map[string]bool) (directories []string, conflict string) {
-	files := map[string]bool{}
-	var searched []string
+	files, searched := t.filesAndDirectories(pkg)
+	added, elsewhere := t.crossingIncludes(files, generated)
+	for _, a := range added {
+		for _, included := range elsewhere {
+			found := path.Join(a.directory, included)
+			if !files[found] || generated[found] != a.generated {
+				continue
+			}
+			for _, other := range searched {
+				if candidate := path.Join(other, included); candidate != found && files[candidate] {
+					return nil, a.cause
+				}
+			}
+		}
+		prefix := ""
+		if a.generated {
+			prefix = generatedDirectory
+		}
+		directories = append(directories, prefix+path.Join(t.packagePath, a.directory))
+	}
+	return directories, ""
+}
+
+// filesAndDirectories returns the files that targets which compile code have, and the
+// directories in which these look for headers.
+func (t *builtTree) filesAndDirectories(pkg *ir.Package) (files map[string]bool, searched []string) {
+	files = map[string]bool{}
 	for _, target := range pkg.Targets {
 		if target.Kind != ir.KindCCLibrary && target.Kind != ir.KindCCBinary {
 			continue
@@ -765,10 +797,23 @@ func (t *builtTree) quoteDirectories(pkg *ir.Package, generated map[string]bool)
 			}
 		}
 	}
-	searched = sliceutil.SortedUnique(searched)
-	// Whether these are for generated files, by their path in the tree.
-	added := map[string]map[bool]string{}
-	var elsewhere []string
+	return files, sliceutil.SortedUnique(searched)
+}
+
+// quoteDirectory is one to search for files that are included in quotes.
+type quoteDirectory struct {
+	directory string
+	// generated is whether this is about the files that rules generate.
+	generated bool
+	// cause is the generated file because of which that's necessary.
+	cause string
+}
+
+// crossingIncludes returns the directories in which generated files and sources include
+// each other, and the names in other quoted includes, which aren't of a file that is
+// next to the one that includes it.
+func (t *builtTree) crossingIncludes(files, generated map[string]bool) (added []quoteDirectory, elsewhere []string) {
+	seen := map[string]bool{}
 	for _, name := range sortedNames(files) {
 		body, err := os.ReadFile(filepath.Join(t.root, name))
 		if err != nil {
@@ -782,42 +827,23 @@ func (t *builtTree) quoteDirectories(pkg *ir.Package, generated map[string]bool)
 				elsewhere = append(elsewhere, included)
 				continue
 			}
-			if generated[target] == generated[name] {
-				continue
+			a := quoteDirectory{directory, generated[target], name}
+			if a.generated {
+				a.cause = target
 			}
-			if added[directory] == nil {
-				added[directory] = map[bool]string{}
-			}
-			if generated[target] {
-				added[directory][true] = target
-			} else {
-				added[directory][false] = name
+			if key := fmt.Sprint(directory, a.generated); generated[target] != generated[name] && !seen[key] {
+				seen[key] = true
+				added = append(added, a)
 			}
 		}
 	}
-	for _, directory := range sortedNames(added) {
-		for _, isGenerated := range []bool{false, true} {
-			cause, ok := added[directory][isGenerated]
-			if !ok {
-				continue
-			}
-			prefix := ""
-			if isGenerated {
-				prefix = generatedDirectory
-			}
-			directories = append(directories, prefix+path.Join(t.packagePath, directory))
-			for _, included := range elsewhere {
-				found := path.Join(directory, included)
-				if !files[found] || generated[found] != isGenerated {
-					continue
-				}
-				for _, other := range searched {
-					if candidate := path.Join(other, included); candidate != found && files[candidate] {
-						return nil, cause
-					}
-				}
-			}
+	slices.SortFunc(added, func(a, b quoteDirectory) int {
+		if order := strings.Compare(a.directory, b.directory); order != 0 || a.generated == b.generated {
+			return order
+		} else if a.generated {
+			return 1
 		}
-	}
-	return directories, ""
+		return -1
+	})
+	return added, elsewhere
 }

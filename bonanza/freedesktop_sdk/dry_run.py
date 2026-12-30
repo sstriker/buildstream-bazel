@@ -12,7 +12,8 @@ The input and output are those of introspect.py. The sources are the ones that
 narrow.py stages, so an edit of code doesn't repeat this. The build may need some
 of it though: to run a program that it compiles, or as something else than the
 compiler reads it. If so, the output just has needed_sources.json, with the names
-of these files. The option "kept" is a directory with the ones to add. These can
+of these files. Installing a file as it is doesn't count, unless it is a header, so
+the interface has a placeholder for it. The option "kept" is a directory with the ones to add. These can
 use others in turn, so it can take a few attempts to know all of them. The output
 always has kept.json, with the names of files for which that was done.
 
@@ -21,6 +22,9 @@ those in internal/recognize as well: these don't write actual code either. Targe
 that use such files get a rule that runs the commands which create them. If there
 can't be one, the output has the names of the sources that are needed to create
 the actual file. Other files that commands generate are part of the output.
+
+With the option "profile", the output has profile.json, which tells what commands
+spend their time on. As that differs each time, conversions shouldn't have it.
 
 This refuses to convert an element if a command uses compiled code in ways that
 could affect what gets built: then there has to be some.
@@ -55,6 +59,9 @@ HARMLESS = re.compile(r"-S|-g|-d|--strip-\w+|--only-keep-debug|--add-gnu-debugli
 GENERATED = b"compiler-stand-in needs the contents of"
 # Programs that these tools run in turn.
 RUNS = {"bison": {"m4"}, "flex": {"m4"}, "help2man": {"perl"}, "lex": {"m4"}, "yacc": {"m4"}}
+HEADER = re.compile(r".*\.(?:h|hh|hpp|hxx|inc)")
+# Programs that do the same for any contents.
+COPIES = ("cp", "gzip", "install")
 PROGRAM_OF_PROJECT = re.compile(r"\$\(execpath :(?!generate_)")
 COMPILED = re.compile(r".*\.(?:o|os|lo|a|ko|so(?:\.[\d.]+)?)")
 
@@ -204,12 +211,15 @@ class DryRun(introspect.Introspection):
                 needed.update(json.load(f))
         if "*" in needed:
             needed |= self.narrowed
+        read = set()
         for line in self.traces():
-            read = READ.match(line)
-            if read:
-                path = os.path.join(self.spec["build-root"], read[1])
+            match = READ.match(line)
+            if match:
+                path = os.path.join(self.spec["build-root"], match[1])
                 path = "/" + partial_build.follow(self.stage.root, path).lstrip("/")
-                needed.add(os.path.relpath(path, self.spec["build-root"]))
+                read.add(os.path.relpath(path, self.spec["build-root"]))
+        read &= self.narrowed - needed
+        needed |= read - self.only_installed(read)
         # One that commands change is likely to retain the rest of its code.
         for path in self.narrowed:
             full = "%s/%s" % (self.root, path)
@@ -221,6 +231,27 @@ class DryRun(introspect.Introspection):
         if needed:
             build_element.write(self.output + "/needed_sources.json", json.dumps(sorted(needed)))
         return bool(needed)
+
+    def only_installed(self, paths):
+        """Returns those that commands just copy to where these get installed."""
+        if not paths:
+            return set()
+        result = set(paths)
+        for name in glob.glob(self.tmp + "/*.processes"):
+            with open(name, encoding="utf-8") as f:
+                for line in f:
+                    process = json.loads(line)
+                    files = process.get("files") or ()
+                    if os.path.basename(process.get("program") or "") in COPIES and all(
+                            access["kind"] not in ("write", "update") for access in files):
+                        continue
+                    # The stand-in inspects files, instead of reading these.
+                    result.difference_update(access["path"] for access in files if access["kind"] == "read")
+        # Elements that use this one need these.
+        root = "%s/%s" % (self.stage.root, self.stage.directory(self.spec["install-root"]))
+        headers = {name for _, _, names in os.walk(root + "/usr/include") for name in names}
+        headers |= {name for _, _, names in os.walk(root + "/usr/lib") for name in names if HEADER.fullmatch(name)}
+        return {path for path in result if os.path.basename(path) not in headers}
 
     def check_commands(self):
         for path in glob.glob(self.directory + "/loaded.*"):
@@ -288,7 +319,7 @@ class DryRun(introspect.Introspection):
                 "--out-needed-sources", directory + "/needed_sources.json",
             ] + [
                 "--processes=%s/%d.processes" % (self.tmp, i) for i in range(len(spec["commands"]))
-            ], stdin=subprocess.DEVNULL, stdout=log, stderr=log, check=False).returncode
+            ] + (["--out-profile", self.output + "/profile.json"] if self.options["profile"] else []), stdin=subprocess.DEVNULL, stdout=log, stderr=log, check=False).returncode
         build_element.write(directory + "/status", str(status))
         if status:
             return
@@ -394,10 +425,14 @@ class DryRun(introspect.Introspection):
         output, self.output = self.output, self.output + "/interface"
         self.collect_installed()
         placeholders, inputs = {}, {}
+        lacking = set()
+        for path in self.narrowed:
+            with open("%s/tree/%s" % (self.sources, path), "rb") as f:
+                lacking.add(f.read())
         for path in list(build_element.Artifact(self.output).files()):
             full = "%s/files/%s" % (self.output, path)
             if not record.is_compiled(full):
-                if is_stand_in(full):
+                if lacks_contents(full, lacking):
                     placeholders[path] = "file"
                     os.truncate(full, 0)
                 continue
@@ -423,8 +458,10 @@ class DryRun(introspect.Introspection):
         self.output = output
 
 
-def is_stand_in(path):
-    """Whether a file is what the stand-in for a tool wrote, possibly after compression."""
+def lacks_contents(path, lacking):
+    """Whether a file is what the stand-in for a tool wrote, or one of a set of others.
+
+    It may have been compressed since."""
     with open(path, "rb") as f:
         data = f.read()
     if data.startswith(b"\x1f\x8b"):
@@ -432,7 +469,7 @@ def is_stand_in(path):
             data = gzip.decompress(data)
         except (EOFError, OSError):
             return False
-    return GENERATED in data
+    return GENERATED in data or data in lacking
 
 
 def resolve(artifact, path):

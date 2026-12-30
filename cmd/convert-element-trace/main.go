@@ -104,6 +104,7 @@ func main() {
 	flag.Var(&processFiles, "processes", "optional, for --built-tree: path of what build-tracer --out-processes wrote. Repeatable, for commands that got traced separately, in order. Files that depend on --stand-ins get a rule.")
 	standIns := flag.String("stand-ins", "", "optional, for --processes: path of the list of tools that compiler-stand-in took the place of")
 	original := flag.String("original-sources", "", "optional, for --processes: path of the tree as it was before the build. There can't be a rule for a file that is there as well.")
+	outProfile := flag.String("out-profile", "", "optional, for --processes: path to write JSON to that tells what commands spent their time on (see profile)")
 	outNeeded := flag.String("out-needed-sources", "", "for --processes: path to write a JSON list to of sources that need to have their contents, as there can't be a rule for what tools create from them. An asterisk stands for all.")
 	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
 	outReport := flag.String("out-report", "", "optional, for --built-tree: path to write a JSON list to of the libraries and programs that can't be converted, with reasons. Without it, any of these is an error.")
@@ -114,7 +115,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *builtRoot != "" {
-		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded}, &builtTree{
+		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile}, &builtTree{
 			root:        *builtRoot,
 			packagePath: *bazelPackagePath,
 		}); err != nil {
@@ -258,8 +259,8 @@ func (s *stringsFlag) Set(value string) error {
 
 // processOptions are flags for processes.
 type processOptions struct {
-	files                        []string
-	standIns, sources, outNeeded string
+	files                                    []string
+	standIns, sources, outNeeded, outProfile string
 }
 
 // convertBuiltTree implements --built-tree.
@@ -288,6 +289,15 @@ func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExpo
 		}
 	}
 	pkg := tree.convert(trace)
+	if options.outProfile != "" && tree.processes != nil {
+		profile, err := tree.processes.profile()
+		if err != nil {
+			return err
+		}
+		if err := writeJSON(options.outProfile, profile); err != nil {
+			return err
+		}
+	}
 	if options.outNeeded != "" {
 		if err := writeJSON(options.outNeeded, append([]string{}, tree.needed...)); err != nil {
 			return err

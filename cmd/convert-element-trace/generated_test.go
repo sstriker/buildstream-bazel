@@ -54,6 +54,12 @@ func (r *recordFixture) standIn(id int, inputs ...string) {
 
 func (r *recordFixture) convert() (map[string]ir.Target, []string) {
 	r.t.Helper()
+	tree := r.loaded("")
+	return r.builtTreeFixture.convert(tree), tree.needed
+}
+
+func (r *recordFixture) loaded(sources string) *builtTree {
+	r.t.Helper()
 	directory := r.t.TempDir()
 	var lines strings.Builder
 	for _, p := range r.processes {
@@ -66,10 +72,10 @@ func (r *recordFixture) convert() (map[string]ir.Target, []string) {
 	r.write(directory+"/processes", lines.String())
 	r.write(directory+"/stand_ins", strings.Join(r.standIns, "\n"))
 	tree := r.tree()
-	if err := tree.loadProcesses([]string{directory + "/processes"}, directory+"/stand_ins", ""); err != nil {
+	if err := tree.loadProcesses([]string{directory + "/processes"}, directory+"/stand_ins", sources); err != nil {
 		r.t.Fatal(err)
 	}
-	return r.builtTreeFixture.convert(tree), tree.needed
+	return tree
 }
 
 func TestGenerated(t *testing.T) {
@@ -119,6 +125,54 @@ func TestGenerated_ByProgram(t *testing.T) {
 	expectList(t, "inputs", targets["generate_tables_inputs"].Srcs, "data")
 	if command := targets["generate_x.c"].GenruleCmd; !strings.Contains(command, "cp -pL $(execpath :gen) $$tree/gen") {
 		t.Errorf("command = %s", command)
+	}
+}
+
+func TestGenerated_ConflictingHeaders(t *testing.T) {
+	// To search the directory of the source for quoted includes would have main.c
+	// find another header.
+	r := newRecordFixture(t, "src/x.y", "src/x.c", "src/x.h", "src/other.h", "include/other.h", "main.c", "main")
+	r.write(r.root+"/src/x.c", "#include \"x.h\"\n")
+	r.write(r.root+"/main.c", "#include \"other.h\"\n")
+	r.standIn(r.process(1, "bison -o src/x.c src/x.y", "read src/x.y", "write src/x.c"), "src/x.y")
+	r.run("", "gcc -Iinclude -Isrc main.c src/x.c -o main")
+	for _, name := range []string{"src/x.h", "src/other.h", "include/other.h"} {
+		r.read(name)
+	}
+	_, needed := r.convert()
+	expectList(t, "needed sources", needed, "src/x.y")
+}
+
+func TestProfile(t *testing.T) {
+	r := newRecordFixture(t)
+	sources := t.TempDir()
+	for _, name := range []string{"a.c", "doc/a.1", "doc/b.txt", "gen.py"} {
+		r.write(sources+"/"+name, "")
+	}
+	step := r.process(1, "/bin/sh -c 'python3 gen.py > x'")
+	script := r.process(step, "python3 gen.py", "read gen.py", "write x")
+	r.processes[script-1].Processor, r.processes[script-1].End = 40, 50
+	replaced := r.process(1, r.root+"/tool", "read x")
+	compiler := r.process(replaced, "cc1 a.c", "read a.c")
+	r.processes[compiler-1].Processor = 90
+	actual := r.process(replaced, r.root+"/tool", "read x")
+	r.processes[actual-1].Replaces, r.processes[actual-1].Processor, r.processes[actual-1].End = true, 100, 70
+	r.process(1, "install doc/a.1 /usr", "read doc/a.1")
+	r.run("", "true")
+	tree := r.loaded(sources)
+	r.builtTreeFixture.convert(tree)
+	p, err := tree.processes.profile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := *p.Programs[0]; got.Name != "tool" || got.Processor != 100 || got.Compiling != 90 || got.Elapsed != 70 || got.Runs != 1 {
+		t.Errorf("tool = %+v", got)
+	}
+	if got := *p.Programs[1]; got.Name != "gen.py" || got.Processor != 40 || got.Written != 1 {
+		t.Errorf("script = %+v", got)
+	}
+	if p.Sources != 4 || p.Compiled != 1 || p.Unread["doc/*.txt"] != 1 || p.Copied["doc/*.1"] != 1 || len(p.Unread)+len(p.Copied) != 2 {
+		t.Errorf("sources = %+v", p)
 	}
 }
 

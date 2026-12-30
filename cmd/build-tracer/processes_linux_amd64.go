@@ -56,13 +56,16 @@ type fileAccess struct {
 
 const (
 	accessRead = "read"
+	// accessInspect is how compiler-stand-in reads files, of which the contents
+	// don't matter to it.
+	accessInspect = "inspect"
 	// accessWrite replaces the file, or creates it.
 	accessWrite = "write"
 	// accessUpdate retains what it had, like when appending to a file.
 	accessUpdate = "update"
 	// accessList reads the names of the files in a directory.
 	accessList = "list"
-	// accessRemove is of the former name of a file that got renamed.
+	// accessRemove is also of the former name of a file that got renamed.
 	accessRemove = "remove"
 )
 
@@ -254,7 +257,12 @@ func (r *processRecorder) access(tid int, path, kind string) {
 	r.lock.Lock()
 	defer r.lock.Unlock()
 	p := r.of(tid)
-	if kind == accessRead || kind == accessList {
+	if kind == accessInspect {
+		if p.opened[kind+rel] {
+			return
+		}
+		p.opened[kind+rel] = true
+	} else if kind == accessRead || kind == accessList {
 		if p.opened[rel] {
 			return
 		}
@@ -306,10 +314,8 @@ func (r *processRecorder) open(tid int, path string, flags uint64) {
 	switch {
 	case flags&oPath != 0:
 	case flags&syscall.O_ACCMODE == syscall.O_RDWR && flags&syscall.O_NONBLOCK != 0:
-		// That is how compiler-stand-in looks at files whose contents it
-		// doesn't need, which the trace shouldn't have.
 		if exists() {
-			r.access(tid, path, accessRead)
+			r.access(tid, path, accessInspect)
 		}
 	case flags&syscall.O_ACCMODE != syscall.O_RDONLY:
 		if flags&(syscall.O_TRUNC|syscall.O_EXCL) == 0 && exists() {

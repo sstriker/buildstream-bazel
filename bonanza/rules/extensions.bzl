@@ -6,7 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "attempts", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_for_builds", "kept_name", "kept_sources", "source_converter")
+load(":introspected_element.bzl", "attempts", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_for_builds", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "needed_elements", "partially_built_element")
@@ -101,22 +101,23 @@ load("@bonanza_rules//:analyzed.bzl", "analyzed")
 
 analyzed(
     name = "{}",
-    target = "@{}//:all_converted_targets",
+    target = "@{}//:{}",
     visibility = ["//visibility:public"],
 )
 """ if rctx.attr.analyze_only else """\
 alias(
     name = "{}",
-    actual = "@{}//:all_converted_targets",
+    actual = "@{}//:{}",
     visibility = ["//visibility:public"],
 )
-""").format(package.rpartition("/")[2], repository))
+""").format(package.rpartition("/")[2], repository, rctx.attr.target))
 
 _elements_hub = repository_rule(
     implementation = _elements_hub_impl,
     attrs = {
         "analyze_only": attr.bool(doc = "Whether targets only tell if there are errors in the converted build files."),
         "repositories": attr.string_dict(),
+        "target": attr.string(default = "all_converted_targets", doc = "Name of the target of each repository."),
     },
 )
 
@@ -160,6 +161,7 @@ def _elements_impl(module_ctx):
     scripts_repo(name = SCRIPTS)
     partially_built = _partially_built(elements)
     build_tools = _build_tools(elements)
+    profiled = {}
     prefixes = {name: own if name in partially_built else base for name in elements}
     artifacts = {name: "{}{}//:BUILD.bazel".format(prefix, artifact_name(name)) for name, prefix in prefixes.items()}
     for name, element in elements.items():
@@ -203,23 +205,33 @@ def _elements_impl(module_ctx):
                     **attributes
                 )
             count = attempts(converter)
+            introspection = dict(
+                attempts = count,
+                converter = base + (
+                    "converter_make//:compiler-stand-in" if converter == "make" else "converter_{}//:convert-element-{}".format(converter, converter)
+                ),
+                dependencies = dependencies,
+                element = json.encode({key: value for key, value in element.items() if key != "sources"}),
+                interfaces = [
+                    d
+                    for d in dependencies
+                    if has_interface(d, elements[d]) and (is_for_builds(d, elements[d]) or d not in build_tools)
+                ],
+                repository = repository_name(name),
+                script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
+            )
+            if converter == "make":
+                introspected_element(
+                    name = profiled_name(repository_name(name)),
+                    profile = True,
+                    **introspection
+                )
+                profiled[name] = repository_name(name)
             for attempt in range(count):
                 introspected_element(
                     name = introspected_name(repository_name(name), attempt),
                     attempt = attempt,
-                    attempts = count,
-                    converter = base + (
-                        "converter_make//:compiler-stand-in" if converter == "make" else "converter_{}//:convert-element-{}".format(converter, converter)
-                    ),
-                    dependencies = dependencies,
-                    element = json.encode({key: value for key, value in element.items() if key != "sources"}),
-                    interfaces = [
-                        d
-                        for d in dependencies
-                        if has_interface(d, elements[d]) and (is_for_builds(d, elements[d]) or d not in build_tools)
-                    ],
-                    repository = repository_name(name),
-                    script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
+                    **introspection
                 )
                 if attempt:
                     kept_sources(
@@ -298,6 +310,11 @@ def _elements_impl(module_ctx):
     _elements_hub(
         name = "converted_sdk",
         repositories = {name: repository_name(name) for name in elements},
+    )
+    _elements_hub(
+        name = "profiled_sdk",
+        repositories = {name: profiled_name(repository) for name, repository in profiled.items()},
+        target = "profile.json",
     )
     _elements_hub(
         name = "analyzed_sdk",

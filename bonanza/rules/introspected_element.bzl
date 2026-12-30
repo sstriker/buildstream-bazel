@@ -56,6 +56,10 @@ def introspection_path(rctx, prefix, repository, count):
             break
     return directory
 
+def profiled_name(repository):
+    """Returns the name of the introspected_element() with a profile, given that of the bst_element()."""
+    return "profiled_{}".format(repository.removeprefix("bst_"))
+
 def interface_name(repository):
     """Returns the name of the element_interface(), given that of the bst_element()."""
     return "interface_" + repository.removeprefix("bst_")
@@ -153,7 +157,8 @@ def _introspected_element_impl(rctx):
     python = rootfs_python(rootfs)
     here = str(rctx.path("."))
     attempt = rctx.attr.attempt
-    prefix = rctx.name.removesuffix(introspected_name(rctx.attr.repository, attempt))
+    name = profiled_name(rctx.attr.repository) if rctx.attr.profile else introspected_name(rctx.attr.repository, attempt)
+    prefix = rctx.name.removesuffix(name)
 
     def directory(name):
         return rctx.path(Label("@@{}{}//:BUILD.bazel".format(prefix, name))).dirname
@@ -170,6 +175,7 @@ def _introspected_element_impl(rctx):
     is_dry_run = rctx.attr.attempts > 1
     if is_dry_run:
         options |= {
+            "profile": rctx.attr.profile,
             "kept": str(directory(kept_name(rctx.attr.repository, attempt))) + "/kept" if attempt else "",
             "repository": rctx.attr.repository,
             "toolchain_copts": SDK_COPTS,
@@ -188,7 +194,7 @@ def _introspected_element_impl(rctx):
     names = {name: None for _, names in element["layout"] for name in names}
 
     # Some projects read their own code while they build. These get all of it.
-    has_code = False
+    has_code = rctx.attr.profile
     for _ in range(len(interfaces) + 2):
         rctx.file("options.json", json.encode(options))
         sources = directory((complete_name if has_code else narrowed_name)(rctx.attr.repository))
@@ -216,7 +222,12 @@ def _introspected_element_impl(rctx):
     rctx.delete("options.json")
     if is_dry_run:
         rctx.file("built.json", json.encode(sorted(built)))
-    rctx.file("BUILD.bazel", "")
+    if rctx.attr.profile:
+        # Nothing but this file differs from what the others provide.
+        if not rctx.path("introspection/profile.json").exists:
+            fail("There is no profile of {}, as it can't be converted".format(rctx.attr.repository))
+        rctx.symlink("introspection/profile.json", "profile.json")
+    rctx.file("BUILD.bazel", """exports_files(["profile.json"], visibility = ["//visibility:public"])\n""" if rctx.attr.profile else "")
 
 def _may_need_code(rctx):
     """Whether having all code could solve that an element failed to be converted."""
@@ -262,6 +273,7 @@ next attempt gets that as kept_sources(). See introspection_path().""",
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
+        "profile": attr.bool(doc = "Whether to only write what commands spend their time on. This is with all code, so all tools run."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
         "script": attr.label(mandatory = True, doc = "Either introspect.py or dry_run.py, in a repository with what it uses."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),

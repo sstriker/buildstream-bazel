@@ -29,6 +29,12 @@ func (s *standIn) runPlaceholder(path string) error {
 		err = s.replaceFile(path, string(match[1]), libraries)
 	}
 	if err != nil {
+		// The next attempt runs it, which most likely reads these.
+		for _, a := range os.Args[1:] {
+			if absolutePath, err := filepath.Abs(a); err == nil {
+				_ = s.needSource(absolutePath)
+			}
+		}
 		_ = appendLines(s.state("log"), err.Error())
 		return fmt.Errorf("%s: %w", path, err)
 	}
