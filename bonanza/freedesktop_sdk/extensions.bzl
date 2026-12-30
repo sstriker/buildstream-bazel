@@ -20,6 +20,10 @@ def _freedesktop_sdk_impl(mctx):
     # What converts elements in bonanza_rules without building them.
     selected_files(name = "introspection", files = ["//:build_element.py", "//:interfaces.py", "//:introspect.py", "//:namespaces.py", "//:narrow.py"])
 
+    # The same, for elements whose build system can't tell what it would do.
+    selected_files(name = "dry_run", files = ["//:build_element.py", "//:dry_run.py", "//:interfaces.py", "//:introspect.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
+    selected_files(name = "converter_make", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/compiler-stand-in", "@converter_tools//:bin/convert-element-trace"])
+
     # What builds elements in bonanza_rules without all that is in their sandbox.
     selected_files(name = "partial_driver", files = ["//:build_element.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py", "//:partial_build.py", "//:record.py"])
 

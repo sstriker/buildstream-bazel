@@ -272,8 +272,7 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 		}
 	}
 	if c.compile && c.out == "" && len(c.srcs) == 1 {
-		base := filepath.Base(c.srcs[0])
-		c.out = filepath.Join(cwd, strings.TrimSuffix(base, filepath.Ext(base))+".o")
+		c.out = objectOf(cwd, c.srcs[0])
 	}
 	// Libraries and programs may solely consist of static libraries.
 	inputs := len(c.srcs) + len(c.objs)
@@ -281,6 +280,12 @@ func parseCommand(cwd string, argv []string) (*command, bool) {
 		inputs += len(c.libFiles)
 	}
 	return c, c.out != "" && inputs > 0
+}
+
+// objectOf returns the path of the object that a compiler creates by default.
+func objectOf(cwd, src string) string {
+	base := filepath.Base(src)
+	return filepath.Join(cwd, strings.TrimSuffix(base, filepath.Ext(base))+".o")
 }
 
 // parseArchive processes the arguments of a command that adds to an archive.
@@ -544,6 +549,17 @@ func (r *recordedCommands) add(cwd string, argv []string) {
 		}
 	}
 	c, ok := parseCommand(cwd, argv)
+	if c != nil && c.compile && c.out == "" && len(c.srcs) > 1 {
+		// Compiles each of them.
+		for _, src := range c.srcs {
+			single := *c
+			single.srcs = []string{src}
+			single.out = objectOf(cwd, src)
+			r.resolvePrecompiled(&single)
+			r.compiles[single.out] = &single
+		}
+		return
+	}
 	if c != nil && c.precompiles != "" {
 		if name, isPrecompiled := strings.CutSuffix(c.out, ".gch"); isPrecompiled {
 			r.precompiled[name] = c.precompiles

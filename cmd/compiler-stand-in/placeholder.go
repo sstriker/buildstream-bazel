@@ -1,0 +1,106 @@
+package main
+
+import (
+	"debug/elf"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// emptyMarker is what templates have in the place of an actual marker.
+const emptyMarker = marker + "00000000000000000000000000000000"
+
+// Where programs get loaded. It should differ from where this one is.
+const programAddress = "0x70000000"
+
+// template returns a placeholder for a program or shared library.
+//
+// These are actual ones, as builds process them in ways that require it, like
+// by strip. The loader of programs is this program. Libraries need one that
+// isn't valid, so that no program can use them.
+func (s *standIn) template(shared bool, soname string) ([]byte, error) {
+	return s.cached(fmt.Sprintf("template %t %s", shared, soname), func() ([]byte, error) {
+		assembler, err := s.actual("as")
+		if err != nil {
+			return nil, err
+		}
+		linker, err := s.actual("ld")
+		if err != nil {
+			return nil, err
+		}
+		directory, err := os.MkdirTemp(s.state(), "template-")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(directory)
+		code := fmt.Sprintf(".section .stand_in,\"a\",@progbits\n.asciz %q\n.section .note.GNU-stack,\"\",@progbits\n.text\n.globl _start\n_start: hlt\n", emptyMarker)
+		args := []string{linker, "-o", "output"}
+		if shared {
+			library := s.state("loaded")
+			if err := os.WriteFile(filepath.Join(directory, "loaded.s"), []byte(".section .note.GNU-stack,\"\",@progbits\n"), 0o644); err != nil {
+				return nil, err
+			}
+			for _, command := range [][]string{
+				{assembler, "--64", "-o", "loaded.o", "loaded.s"},
+				{linker, "-shared", "-soname", library, "-o", "loaded.so", "loaded.o"},
+			} {
+				if output, err := runTool(directory, nil, command...); err != nil {
+					return nil, fmt.Errorf("%w: %s", err, output)
+				}
+			}
+			args = append(args, "-shared", "--no-as-needed", "loaded.so")
+			if soname != "" {
+				args = append(args, "-soname", soname)
+			}
+		} else {
+			code += fmt.Sprintf(".section .interp,\"a\",@progbits\n.asciz %q\n", filepath.Join(s.directory, "stand-in"))
+			args = append(args, "-Ttext-segment="+programAddress)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "code.s"), []byte(code), 0o644); err != nil {
+			return nil, err
+		}
+		for _, command := range [][]string{{assembler, "--64", "-o", "code.o", "code.s"}, append(args, "code.o")} {
+			if output, err := runTool(directory, nil, command...); err != nil {
+				return nil, fmt.Errorf("%w: %s", err, output)
+			}
+		}
+		return os.ReadFile(filepath.Join(directory, "output"))
+	})
+}
+
+// runTool runs a program, and returns all that it writes.
+func runTool(directory string, environment []string, command ...string) ([]byte, error) {
+	run := exec.Command(command[0], command[1:]...)
+	run.Dir, run.Env = directory, environment
+	if environment == nil {
+		run.Env = []string{}
+	}
+	return run.CombinedOutput()
+}
+
+// interpreterOf returns this program, given a program that it is the loader of.
+func interpreterOf(path string) *standIn {
+	f, err := elf.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_INTERP {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(p.Open(), 4096))
+		if err != nil {
+			return nil
+		}
+		loader := strings.TrimRight(string(data), "\x00")
+		if filepath.Base(loader) != "stand-in" {
+			return nil
+		}
+		return newStandIn(filepath.Dir(loader))
+	}
+	return nil
+}

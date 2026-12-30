@@ -1,0 +1,233 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// searchPath has the directories in which the compiler looks for headers.
+type searchPath struct {
+	quote, normal, system, after []string
+}
+
+func (p *searchPath) add(option, directory string) {
+	switch option {
+	case "-iquote":
+		p.quote = append(p.quote, directory)
+	case "-I":
+		p.normal = append(p.normal, directory)
+	case "-isystem":
+		p.system = append(p.system, directory)
+	case "-idirafter":
+		p.after = append(p.after, directory)
+	}
+}
+
+// explicit returns the directories that options specify.
+func (p *searchPath) explicit() []string {
+	return slices.Concat(p.quote, p.normal, p.system, p.after)
+}
+
+// includedName is what follows #include, or what a macro stands for that may be
+// used by one.
+type includedName struct {
+	name string
+	// quoted is whether it can be relative to the file itself.
+	quoted bool
+}
+
+// includedNames returns the names of the files that code may include. There is a
+// lot of it, and this is what takes most of the time, so it only considers lines
+// that have a #.
+func includedNames(body []byte) []includedName {
+	var result []includedName
+	for start := 0; ; {
+		offset := bytes.IndexByte(body[start:], '#')
+		if offset < 0 {
+			return result
+		}
+		offset += start
+		end := len(body)
+		if length := bytes.IndexByte(body[offset:], '\n'); length >= 0 {
+			end = offset + length
+		}
+		first := bytes.LastIndexByte(body[start:offset], '\n') + 1 + start
+		if len(bytes.TrimLeft(body[first:offset], " \t")) == 0 {
+			if name, ok := parseDirective(body[offset+1 : end]); ok {
+				result = append(result, name)
+			}
+		}
+		start = end
+	}
+}
+
+func parseDirective(line []byte) (includedName, bool) {
+	line = bytes.TrimLeft(line, " \t")
+	word := len(line)
+	if i := bytes.IndexAny(line, " \t\"<"); i >= 0 {
+		word = i
+	}
+	value := bytes.TrimLeft(line[word:], " \t")
+	switch string(line[:word]) {
+	case "include", "include_next", "import":
+	case "define":
+		i := bytes.IndexAny(value, " \t")
+		if i < 0 {
+			return includedName{}, false
+		}
+		value = bytes.TrimLeft(value[i:], " \t")
+	default:
+		return includedName{}, false
+	}
+	if len(value) < 3 || value[0] != '"' && value[0] != '<' {
+		return includedName{}, false
+	}
+	closing := byte('"')
+	if value[0] == '<' {
+		closing = '>'
+	}
+	length := bytes.IndexByte(value[1:], closing)
+	if length < 1 {
+		return includedName{}, false
+	}
+	return includedName{name: string(value[1 : length+1]), quoted: closing == '"'}, true
+}
+
+// headers returns the files that code may include, directly or by way of others.
+// This does not consider conditions, so it can have more than what gets used. It
+// opens all of them, and the source, for build-tracer to notice.
+func (s *standIn) headers(c *compilation, cwd, source string) ([]string, error) {
+	defaults, err := s.defaultDirectories(c.args)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var result []string
+	queue := []string{source}
+	exists := func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Mode().IsRegular()
+	}
+	directories := c.search.explicit()
+	// Any of the directories that the project specifies can be the one: code uses
+	// #include_next for the others, and order depends on the kind of option.
+	searched := map[string]bool{}
+	find := func(name string) {
+		if searched[name] {
+			return
+		}
+		searched[name] = true
+		if filepath.IsAbs(name) {
+			// Macros can also have the path of a device, or one below /proc.
+			if hasAnyPrefix(name, s.root+"/", "/usr/include/") && exists(name) {
+				queue = append(queue, name)
+			}
+			return
+		}
+		for _, d := range directories {
+			if path := absolute(cwd, filepath.Join(d, name)); exists(path) {
+				queue = append(queue, path)
+			}
+		}
+		for _, d := range defaults {
+			if path := absolute(cwd, filepath.Join(d, name)); exists(path) {
+				queue = append(queue, path)
+				return
+			}
+		}
+	}
+	findNextTo := func(directory, name string) {
+		if path := filepath.Join(directory, name); !filepath.IsAbs(name) && exists(path) {
+			queue = append(queue, path)
+		}
+		find(name)
+	}
+	for _, name := range c.forced {
+		findNextTo(cwd, name)
+	}
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		body, err := s.readCode(path)
+		if err != nil {
+			if path == source {
+				return nil, err
+			}
+			continue
+		}
+		if path != source {
+			result = append(result, path)
+		}
+		for _, included := range includedNames(body) {
+			if included.quoted {
+				findNextTo(filepath.Dir(path), included.name)
+			} else {
+				find(included.name)
+			}
+		}
+	}
+	return result, nil
+}
+
+// readCode returns the contents of a file. Those that lack them get listed in
+// state/opened, and opened in a way that build-tracer ignores. That way, a trace
+// only has the ones that something else reads, which needs the contents.
+func (s *standIn) readCode(path string) ([]byte, error) {
+	if !s.isNarrowed(path) {
+		return os.ReadFile(path)
+	}
+	if err := appendLines(s.state("opened"), strings.TrimPrefix(path, s.root+"/")); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// defaultDirectories returns where the compiler looks without being told to.
+func (s *standIn) defaultDirectories(args []string) ([]string, error) {
+	for _, a := range args {
+		if a == "-nostdinc" {
+			return nil, nil
+		}
+	}
+	compiler, err := s.actual(s.program)
+	if err != nil {
+		return nil, err
+	}
+	command := []string{compiler, "-E", "-quiet", "-v"}
+	for i, a := range args {
+		if hasAnyPrefix(a, "-isysroot", "-imultiarch", "-imultilib", "-iprefix") && i+1 < len(args) {
+			command = append(command, a, args[i+1])
+		}
+	}
+	var variables []string
+	for _, v := range environment(os.Environ()) {
+		if hasAnyPrefix(v, "CPATH=", "C_INCLUDE_PATH=", "CPLUS_INCLUDE_PATH=", "OBJC_INCLUDE_PATH=", "GCC_EXEC_PREFIX=", "LD_LIBRARY_PATH=") {
+			variables = append(variables, v)
+		}
+	}
+	output, err := s.cached(strings.Join(append(command, variables...), "\x00"), func() ([]byte, error) {
+		run := exec.Command(command[0], append(command[1:], "/dev/null", "-o", "/dev/null")...)
+		run.Env = variables
+		return run.CombinedOutput()
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, list, _ := strings.Cut(string(output), "#include <...> search starts here:\n")
+	list, _, _ = strings.Cut(list, "End of search list.")
+	return strings.Fields(list), nil
+}

@@ -6,7 +6,7 @@ load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
-load(":introspected_element.bzl", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "source_converter")
+load(":introspected_element.bzl", "attempts", "element_interface", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_for_builds", "kept_name", "kept_sources", "source_converter")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "needed_elements", "partially_built_element")
@@ -128,12 +128,23 @@ def _partially_built(elements):
         found = {
             name: None
             for name, dependencies in layouts.items()
-            if name not in result and [d for d in dependencies if d in result or has_interface(elements[d])]
+            if name not in result and [d for d in dependencies if d in result or is_for_builds(d, elements[d])]
         }
         if not found:
             break
         result |= found
     return result
+
+def _build_tools(elements):
+    """Returns the names of elements that many others use to build, such as shells and Make.
+
+    These have to be built anyway. Their interfaces would only cause attempts to fail."""
+    counts = {}
+    builds = [e for e in elements.values() if e["type"] == "build"]
+    for element in builds:
+        for name in {d: None for _, names in element["layout"] for d in names}:
+            counts[name] = counts.get(name, 0) + 1
+    return {name: None for name, count in counts.items() if count * 10 >= len(builds) * 3}
 
 # Errors have a limited size. update_needed.py has the same number.
 NEEDED_PARTS = 8
@@ -148,11 +159,11 @@ def _elements_impl(module_ctx):
     needed = json.decode(module_ctx.read(Label("@bonanza_freedesktop_sdk//:needed.json")))
     scripts_repo(name = SCRIPTS)
     partially_built = _partially_built(elements)
+    build_tools = _build_tools(elements)
     prefixes = {name: own if name in partially_built else base for name in elements}
     artifacts = {name: "{}{}//:BUILD.bazel".format(prefix, artifact_name(name)) for name, prefix in prefixes.items()}
     for name, element in elements.items():
         dependencies = {d: artifacts[d] for _, names in element["layout"] for d in names}
-        interfaces = [d for d in dependencies if has_interface(elements[d])]
         artifact_label = "@freedesktop_sdk" + target_name(name)
         if name in partially_built:
             partially_built_element(
@@ -161,7 +172,11 @@ def _elements_impl(module_ctx):
                 dependencies = dependencies,
                 element = json.encode(element),
                 element_name = name,
-                interfaces = interfaces if element["type"] == "build" else [],
+                interfaces = [
+                    d
+                    for d in dependencies
+                    if is_for_builds(d, elements[d])
+                ] if element["type"] == "build" else [],
                 known = name in needed,
                 needed = needed.get(name, []),
             )
@@ -173,7 +188,7 @@ def _elements_impl(module_ctx):
                 attributes["sources"] = "{}{}//:BUILD.bazel".format(base, sources_name(name))
             if refers_to_project(element):
                 attributes["project"] = base + "project//:BUILD.bazel"
-        converter = source_converter(element)
+        converter = source_converter(name, element)
         conversion = {}
         if converter:
             for sources_repository, keep_code in [(narrowed_name, False), (complete_name, True)]:
@@ -182,27 +197,46 @@ def _elements_impl(module_ctx):
                     element = json.encode({key: element[key] for key in ["build-root", "sources"]}),
                     environment = action_environment(element),
                     keep_code = keep_code,
+                    list_code = converter == "make",
                     modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_modules(element)],
                     script = base + "narrowing//:narrow.py",
                     **attributes
                 )
-            introspected_element(
-                name = introspected_name(repository_name(name)),
-                converter = "{}converter_{}//:convert-element-{}".format(base, converter, converter),
-                dependencies = dependencies,
-                element = json.encode({key: value for key, value in element.items() if key != "sources"}),
-                interfaces = interfaces,
-                repository = repository_name(name),
-                script = base + "introspection//:introspect.py",
-            )
-            if has_interface(element):
+            count = attempts(converter)
+            for attempt in range(count):
+                introspected_element(
+                    name = introspected_name(repository_name(name), attempt),
+                    attempt = attempt,
+                    attempts = count,
+                    converter = base + (
+                        "converter_make//:compiler-stand-in" if converter == "make" else "converter_{}//:convert-element-{}".format(converter, converter)
+                    ),
+                    dependencies = dependencies,
+                    element = json.encode({key: value for key, value in element.items() if key != "sources"}),
+                    interfaces = [
+                        d
+                        for d in dependencies
+                        if has_interface(d, elements[d]) and (is_for_builds(d, elements[d]) or d not in build_tools)
+                    ],
+                    repository = repository_name(name),
+                    script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
+                )
+                if attempt:
+                    kept_sources(
+                        name = kept_name(repository_name(name), attempt),
+                        attempt = attempt,
+                        repository = repository_name(name),
+                    )
+            if has_interface(name, element):
                 element_interface(
+                    attempts = count,
                     name = interface_name(repository_name(name)),
                     repository = repository_name(name),
                 )
             conversion["converter"] = converter
             element_sandbox(
                 name = sandbox_name(name),
+                converter = converter,
                 dependencies = dependencies,
                 element_name = name,
                 environment = json.encode(element["public"]["environment"]),

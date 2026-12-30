@@ -36,8 +36,19 @@ transition cleanly.
   [`bonanza/README.md`](bonanza/README.md#elements-of-freedesktop-sdk) describes
   how `@converted_sdk` does so. What is left:
   - **First:** make edits incremental, as `docs/architecture.md` describes. For
-    CMake, Meson and Python, dependents get configured with an interface of the element,
+    all but compilers, dependents get configured with an interface of the element,
     that has placeholders for what needs to be built. What is left:
+    - Try dry runs (`bonanza/freedesktop_sdk/dry_run.py`), which convert the 430
+      elements that use Autotools, Make or scripts without building them, on a
+      cluster. So far, that has only been done for 12 projects on a single machine.
+      Find out which elements still need a recording, and how often attempts repeat.
+    - `partially_built_element()` doesn't use the interfaces of these elements yet.
+      Do so once `needed.json` tells for which of these that suffices.
+    - Have `compiler-stand-in` support Fortran, for which it would have to create
+      `.mod` files, and Clang, which compiles without running another program. Code
+      in other languages gets compiled, as before.
+    - Dry runs still compile what `configure` tests. If the interface of a dependency
+      has a header that declares a function, linking to it needn't build that.
     - Compare the interfaces of all these elements to what they install. So far
       only `libdrm`, `libva` and 88 Python elements have been built this way on a
       cluster. The other 35 need more elements to be built as a whole.
@@ -79,8 +90,6 @@ transition cleanly.
   - Only provide the header directories that pkg-config lists to code outside of
     freedesktop-sdk. Elements have flags for the ones that they need, and
     NetworkManager finds the wrong `nss.h` in these.
-  - Record elements without repeating their builds for each change to their
-    sources, for example by only doing so if files get added or removed.
   - Assemble the artifacts of elements from what the converted targets build,
     and let dependents use these.
 - **Convert Dockerfiles.** [`dockerfile/README.md`](dockerfile/README.md) describes

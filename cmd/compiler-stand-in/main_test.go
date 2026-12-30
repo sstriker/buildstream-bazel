@@ -1,0 +1,238 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func expectList(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s = %q, want %q", what, got, want)
+	}
+}
+
+func TestParseCompilation(t *testing.T) {
+	c := parseCompilation(strings.Fields(
+		"-quiet -I include -I . -D X=1 -MD a.d -MF .deps/a.d -MT a.o ../a.c -include config.h -dumpbase a.c -O2 -o /tmp/a.s"),
+		driverOptions("'-c' '-DX='\\''1'\\''' '-m32'"))
+	if c.source != "../a.c" || c.args[c.output] != "/tmp/a.s" {
+		t.Errorf("source = %q, output = %q", c.source, c.args[c.output])
+	}
+	expectList(t, "dependencies", c.dependencies, ".deps/a.d")
+	expectList(t, "targets", c.targets, "a.o")
+	expectList(t, "forced", c.forced, "config.h")
+	expectList(t, "directories", c.search.explicit(), "include", ".")
+	expectList(t, "driver options", c.driver, "-c", "-DX='1'", "-m32")
+	if !c.hasDriverOption("-m64", "-m32") || c.hasDriverOption("-E") {
+		t.Error("unexpected driver options")
+	}
+}
+
+func TestIncludedNames(t *testing.T) {
+	var got []string
+	for _, n := range includedNames([]byte("#include <a.h>\n # \tinclude\t\"b.h\" // c\n#if 0\n#include_next <c.h>\n#endif\nint include;\n#define X\n")) {
+		got = append(got, n.name)
+	}
+	expectList(t, "names", got, "a.h", "b.h", "c.h")
+}
+
+func TestBuildTool(t *testing.T) {
+	for _, test := range []struct {
+		ancestors     []string
+		tool, libtool bool
+	}{
+		{[]string{"gcc -c a.c", "/bin/sh -c gcc", "make -j4", "sh"}, true, false},
+		{[]string{"gcc -c a.c", "/bin/bash ../libtool --mode=compile gcc", "/usr/bin/make"}, true, true},
+		{[]string{"gcc -c a.c", "/bin/sh ./configure --prefix=/usr", "sh"}, false, false},
+		// Of a subdirectory, by way of a rule.
+		{[]string{"gcc -c a.c", "/bin/sh ./configure", "make"}, false, false},
+		{[]string{"gcc -c a.c", "/bin/sh ./config.status --recheck", "make"}, false, false},
+		{[]string{"gcc a.c", "perl Configure", "sh"}, false, false},
+		// This only mentions it.
+		{[]string{"gcc -c a.c", "sh -c cd x && gcc -c a.c # configure", "ninja"}, true, false},
+	} {
+		var ancestors [][]string
+		for _, command := range test.ancestors {
+			ancestors = append(ancestors, strings.Fields(command))
+		}
+		if tool, libtool := buildTool(ancestors); tool != test.tool || libtool != test.libtool {
+			t.Errorf("buildTool(%q) = %v, %v", test.ancestors, tool, libtool)
+		}
+	}
+}
+
+// project is one that gets built with this program instead of a compiler.
+type project struct {
+	t               *testing.T
+	root, directory string
+}
+
+func newProject(t *testing.T, files map[string]string) *project {
+	t.Helper()
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("only supports Linux on x86-64")
+	}
+	for _, name := range []string{"gcc", "g++", "make", "ar"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip(err)
+		}
+	}
+	// The path becomes the interpreter of programs, the length of which has a limit.
+	directory, err := os.MkdirTemp("", "stand-in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(directory) })
+	p := &project{t: t, root: filepath.Join(directory, "src"), directory: directory}
+	build := exec.Command("go", "build", "-o", filepath.Join(directory, "stand-in"), ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	for _, name := range []string{"bin", "state"} {
+		if err := os.Mkdir(filepath.Join(directory, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"cc1", "cc1plus", "collect2"} {
+		if err := os.Symlink("../stand-in", filepath.Join(directory, "bin", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.write("../root", p.root)
+	for name, body := range files {
+		p.write(name, body)
+	}
+	return p
+}
+
+func (p *project) write(name, body string) {
+	p.t.Helper()
+	path := filepath.Join(p.root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *project) read(name string) string {
+	data, err := os.ReadFile(filepath.Join(p.root, name))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func (p *project) run(name string, args ...string) (string, error) {
+	command := exec.Command(name, args...)
+	command.Dir = p.root
+	command.Env = append(os.Environ(), "COMPILER_PATH="+filepath.Join(p.directory, "bin"), "MAKEFLAGS=")
+	output, err := command.CombinedOutput()
+	return string(output), err
+}
+
+func (p *project) isPlaceholder(name string) bool {
+	return markers.MatchString(p.read(name))
+}
+
+var sources = map[string]string{
+	"Makefile": `
+all: main libx.so
+gen: gen.c libtable.a
+	gcc -o $@ gen.c -L. -ltable
+libtable.a: table.cc
+	g++ -c table.cc
+	ar rcs $@ table.o
+out.h: gen
+	./gen > $@
+main.o: main.c out.h
+	gcc -MD -c main.c
+main: main.o libx.so
+	gcc -o $@ main.o -L. -lx
+libx.so: x.c
+	gcc -shared -fPIC -Wl,-soname,libx.so.1 -o $@ x.c
+`,
+	"gen.c":    "#include <stdio.h>\nint value(void);\nint main(void) { printf(\"#define VALUE %d\\n\", value()); }\n",
+	"table.cc": "extern \"C\" int value() { return 42; }\n",
+	"main.c":   "#include \"out.h\"\n#ifdef NEVER\n#include \"other.h\"\n#endif\nint main(void) { return this_is_not_defined; }\n",
+	"other.h":  "",
+	"x.c":      "This is not C.\n",
+}
+
+func TestBuild(t *testing.T) {
+	p := newProject(t, sources)
+	if output, err := p.run("make"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	// The build runs the program, so it consists of actual code.
+	if got := p.read("out.h"); got != "#define VALUE 42\n" {
+		t.Errorf("out.h = %q", got)
+	}
+	if p.isPlaceholder("gen") {
+		t.Error("gen is a placeholder still")
+	}
+	// Neither of these could have been compiled.
+	for _, name := range []string{"main.o", "main", "libx.so"} {
+		if !p.isPlaceholder(name) {
+			t.Errorf("%s is not a placeholder", name)
+		}
+	}
+	for _, name := range []string{"main.c", "out.h", "other.h"} {
+		if !strings.Contains(p.read("main.d"), name) {
+			t.Errorf("main.d lacks %s: %s", name, p.read("main.d"))
+		}
+	}
+	if output, err := p.run("strip", "main", "libx.so"); err != nil || !p.isPlaceholder("main") || !p.isPlaceholder("libx.so") {
+		t.Errorf("strip: %v: %s", err, output)
+	}
+}
+
+func TestNarrowedSources(t *testing.T) {
+	p := newProject(t, sources)
+	p.write("../narrowed", "table.cc\ngen.c\nmain.c\nx.c\n")
+	for _, name := range []string{"table.cc", "main.c", "x.c"} {
+		p.write(name, "")
+	}
+	p.write("gen.c", "#include <stdio.h>\n")
+	if output, err := p.run("make"); err == nil {
+		t.Fatalf("this can't have run gen: %s", output)
+	}
+	// All that the program consists of, but nothing else.
+	needed := strings.Fields(p.read("../state/needed_sources"))
+	slices.Sort(needed)
+	expectList(t, "needed sources", slices.Compact(needed), "gen.c", "table.cc")
+}
+
+func TestMissingLibrary(t *testing.T) {
+	p := newProject(t, map[string]string{"Makefile": "x:\n\tgcc -o x x.c -ldoes-not-exist\n", "x.c": "int main(void) { return 0; }\n"})
+	if output, err := p.run("make"); err == nil || !strings.Contains(output, "does-not-exist") {
+		t.Errorf("make: %v: %s", err, output)
+	}
+}
+
+func TestLoadedLibrary(t *testing.T) {
+	p := newProject(t, map[string]string{
+		"Makefile": "x.txt: x libx.so\n\t./x > $@\nlibx.so: y.c\n\tgcc -shared -o $@ y.c\nx: x.c\n\tgcc -o $@ x.c -ldl\n",
+		"x.c":      "#include <dlfcn.h>\n#include <stdio.h>\nint main(void) { return !dlopen(\"./libx.so\", RTLD_NOW); }\n",
+		"y.c":      "int y;\n",
+	})
+	if output, err := p.run("make"); err == nil {
+		t.Errorf("a placeholder got loaded: %s", output)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	// A script that isn't run by a build tool wants to know whether this works.
+	p := newProject(t, map[string]string{"x.c": "int main(void) { return y; }\n"})
+	if output, err := p.run("sh", "-c", "gcc -c x.c; exit $?"); err == nil {
+		t.Errorf("this can't be compiled: %s", output)
+	}
+}

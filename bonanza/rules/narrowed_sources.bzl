@@ -17,6 +17,7 @@ def _narrowed_sources_impl(rctx):
     rctx.file("options.json", json.encode({
         "element": json.decode(rctx.attr.element),
         "keep_code": rctx.attr.keep_code,
+        "list_code": rctx.attr.list_code,
     }))
     result = rctx.execute(
         python.command + [
@@ -47,6 +48,7 @@ An edit of code leaves this as it is, so doesn't repeat the conversion. See narr
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "environment": attr.string_dict(doc = "The action_environment() of the element."),
         "keep_code": attr.bool(doc = "Whether to leave all code in place, for projects that read it themselves."),
+        "list_code": attr.bool(doc = "Whether to write which files lack their code to narrowed/narrowed.json."),
         "modules": attr.label_list(doc = "Modules that build_element.py needs for the sources."),
         "project": attr.label(doc = "BUILD file of a project_repo(), if sources refer to it."),
         "script": attr.label(mandatory = True, doc = "Repository with narrow.py and what it uses."),

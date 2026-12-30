@@ -95,7 +95,8 @@ and [elements of which the build gets traced](../docs/design/rendezvous.md) need
 that project to be built more than once. Here there is only one build graph, in
 which the kind of an element determines how it gets converted.
 
-Elements that use CMake, Meson, Cargo or Python get converted from their sources:
+Elements that use CMake, Meson, Cargo or Python get converted from their sources, by
+asking their build system what it would do:
 
 1. The repository `narrowed_<element>` has the sources without their code, except for
    files that the build system compiles or reads by itself. See `narrow.py`. Should a
@@ -113,8 +114,33 @@ Elements that use CMake, Meson, Cargo or Python get converted from their sources
    `sandbox_<element>`: `introspect.py` finds out which programs these use.
 4. The repository `bst_<element>` adds the resulting build files to the sources.
 
-The others, which mostly use Make, can't tell what they would do. Neither can
-elements that a converter refuses, which `conversion/report.json` states:
+Autotools, Make and scripts can't tell what they would do. Elements that use these get
+converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
+`introspected_<element>` runs. It runs all commands, but nothing gets compiled:
+
+- `compiler-stand-in` takes the place of the programs that GCC runs: `cc1` and the
+  like, and `collect2`, which links. GCC itself looks for these in `COMPILER_PATH`. So
+  there is no need to change `CC`, or files in the sandbox, and it doesn't matter by
+  which name or path a build runs the compiler. It writes placeholders for objects,
+  libraries and programs, that assemblers, archivers and `strip` can process.
+- If the build runs a program that it compiled, that placeholder first compiles and
+  links itself. What `configure` compiles to find out what is supported isn't replaced.
+- `build-tracer` records this, and `convert-element-trace` converts the result, as it
+  does for elements that were actually built. This is the same for all languages that
+  GCC compiles in this way: C, C++, Objective-C and assembly that gets preprocessed.
+  Compilers for others just run, as do programs that generate code.
+- The code of a program that the build runs isn't among the narrowed sources. The dry
+  run tells which files it lacks. `kept1_<element>` has these, for `introspected1_<element>`
+  to try again, and so on. The third attempt gets all code if it needs more than that. An
+  edit of any other file repeats neither.
+- Interfaces of elements that at least 30% of the others have in their sandbox, such as
+  shells and Make, don't get used: these need to be built anyway.
+
+If the commands use compiled code in ways that could affect the outcome, for example
+by loading a library that the element builds, `dry_run.py` refuses to convert it.
+
+Elements that a converter refuses, which `conversion/report.json` states, need to be
+built to find out how. So do the compilers themselves, which mostly use what they build:
 
 1. The repository `built_<element>` builds the element with its own commands.
    `build-tracer` records what gets executed and read, and `record.py` stores that
@@ -148,12 +174,16 @@ Elements without any code to compile only consist of what they install. The same
 goes for libraries that did not get converted: `installed_library()` provides
 them to dependents, so one element that can't be converted does not affect others.
 
-**Edits are only incremental for CMake, Meson and Python so far.** [The design](../docs/architecture.md#edit-scenarios)
+**Edits are incremental, except for elements that use a recording.** [The design](../docs/architecture.md#edit-scenarios)
 has an edit of a `.c` file only compile that file. With interfaces, that is the
 case: an edit of one line in `libdrm` changes neither its conversion nor that of
 `libva`. On a cluster, building both takes 9 to 10 seconds after such an edit, and
 7 if nothing changed. For C code of `python3-markupsafe` that is 8 seconds and 6.
-Other elements have yet to be tried.
+Dry runs have yet to be tried on a cluster, and for elements of freedesktop-sdk. On
+a single machine, they yield the same build files and interfaces as actual builds for
+12 projects: curl, expat, file, flex, jq, libevent, libffi, lz4, ncurses, pcre2, xz
+and zstd. These take from 5 to about 100% of the processor time that building takes,
+depending on how much a build does other than compiling.
 
 A new commit has the same effect, as `narrow.py` leaves out the Git repository.
 That's not possible if any of the project's build files or scripts mention Git, as
@@ -170,7 +200,7 @@ repeats its build, and the conversions and builds of all of these.
 All 991 elements that freedesktop-sdk's `make build` needs were attempted, on a
 cluster. As these all used recordings at the time, the results are those of
 `convert-element-trace`. They don't tell how the converters for CMake, Meson and
-Python cope with freedesktop-sdk:
+Python, and dry runs, cope with freedesktop-sdk:
 
 | Conversion | Elements |
 | --- | --- |
@@ -230,8 +260,8 @@ outside of its sandbox. Only the compilers that a build needs get assembled.
   optimization, are left out.
 - There is no debug information, as nothing uses it and it is most of what
   compiling creates. `--features=-no_debug_info` enables it.
-- Elements get built twice: once to find out how, and then by the converted
-  targets. Changing any source of an element repeats the recording.
+- Elements that use a recording get built twice: once to find out how, and then by the
+  converted targets. Changing any of their sources repeats the recording.
 - Targets search the header directories that the libraries of all their
   dependencies have according to pkg-config, even if the original command did
   not. A program of NetworkManager doesn't compile because of that: it finds

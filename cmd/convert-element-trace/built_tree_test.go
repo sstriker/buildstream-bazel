@@ -100,6 +100,16 @@ func TestBuiltTree_FlagsPerFile(t *testing.T) {
 	}
 }
 
+func TestBuiltTree_SeveralSourcesAtOnce(t *testing.T) {
+	// Lz4 compiles all of its library with a single command.
+	f := newBuiltTreeFixture(t, "lib/a.c", "lib/b.c", "lib/libx.a")
+	f.run("lib", "gcc -DX=1 -c a.c b.c")
+	f.run("lib", "ar rcs libx.a a.o b.o")
+	x := f.convert(f.tree())["x_objects_0"]
+	expectList(t, "srcs", x.Srcs, "lib/a.c", "lib/b.c")
+	expectList(t, "defines", x.LocalDefines, "X=1")
+}
+
 func TestBuiltTree_MissingIncludeDirectories(t *testing.T) {
 	f := newBuiltTreeFixture(t, "x.c", "x")
 	f.run("", "gcc -Werror=missing-include-dirs -Wmissing-include-dirs -Werror=format=2 x.c -o x")

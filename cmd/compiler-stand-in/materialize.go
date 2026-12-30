@@ -1,0 +1,353 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+)
+
+// runPlaceholder replaces a program that is a placeholder, and runs it.
+func (s *standIn) runPlaceholder(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	match := markers.FindSubmatch(data)
+	if match == nil {
+		return fmt.Errorf("%s is not a placeholder", path)
+	}
+	libraries := map[string]string{}
+	if err = s.compileFor(string(match[1])); err == nil {
+		err = s.replaceFile(path, string(match[1]), libraries)
+	}
+	if err != nil {
+		_ = appendLines(s.state("log"), err.Error())
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	// Libraries can be found by way of the path that is in the program, or by
+	// one that depends on where this is after installation.
+	variables := os.Environ()
+	if len(libraries) > 0 {
+		directories := map[string]bool{}
+		for _, actual := range libraries {
+			directories[filepath.Dir(actual)] = true
+		}
+		variables = withLibraryPath(variables, slices.Sorted(maps.Keys(directories)))
+	}
+	return syscall.Exec(path, os.Args, variables)
+}
+
+// compilations returns the recipes of all objects that a program consists of,
+// including those of the libraries that it uses.
+func (s *standIn) compilations(name string) (map[string]*recipe, error) {
+	result, seen := map[string]*recipe{}, map[string]bool{}
+	var visit func(name string) error
+	var visitInput func(i *input) error
+	visitInput = func(i *input) error {
+		for _, name := range i.Recipes {
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+		for _, m := range i.Members {
+			if err := visitInput(m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	visit = func(name string) error {
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
+		r, err := s.load(name)
+		if err != nil {
+			return err
+		}
+		if r.Compiler != "" {
+			result[name] = r
+		}
+		for _, i := range r.Inputs {
+			if err := visitInput(i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return result, visit(name)
+}
+
+// compileFor compiles all that a program consists of. It reports all sources that
+// lack their contents at once, as the build has to start again if there are any.
+func (s *standIn) compileFor(name string) error {
+	recipes, err := s.compilations(name)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, r := range recipes {
+		if err := s.needSource(r.source()); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
+	}
+	var group sync.WaitGroup
+	limit := make(chan struct{}, runtime.NumCPU())
+	results := make(chan error, len(recipes))
+	for name := range recipes {
+		group.Go(func() {
+			limit <- struct{}{}
+			defer func() { <-limit }()
+			_, err := s.create(name)
+			results <- err
+		})
+	}
+	group.Wait()
+	close(results)
+	for err := range results {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
+
+// source returns the path of what a recipe compiles.
+func (r *recipe) source() string {
+	return absolute(r.Directory, parseCompilation(r.Args, nil).source)
+}
+
+func withLibraryPath(variables, directories []string) []string {
+	const name = "LD_LIBRARY_PATH="
+	result := slices.Clone(variables)
+	for i, v := range result {
+		if value, ok := strings.CutPrefix(v, name); ok {
+			result[i] = name + strings.Join(append([]string{value}, directories...), ":")
+			return result
+		}
+	}
+	return append(result, name+strings.Join(directories, ":"))
+}
+
+// replaceFile replaces a placeholder by the actual program or library, and does
+// so for the libraries that it uses. It adds the paths of these to the given map.
+func (s *standIn) replaceFile(path, name string, libraries map[string]string) error {
+	actual, err := s.create(name)
+	if err != nil {
+		return err
+	}
+	r, err := s.load(name)
+	if err != nil {
+		return err
+	}
+	for _, i := range r.Inputs {
+		if i.Archive || len(i.Recipes) != 1 {
+			continue
+		}
+		used, err := s.load(i.Recipes[0])
+		if err != nil {
+			return err
+		}
+		if used.Linker == "" || libraries[i.Path] != "" {
+			continue
+		}
+		if libraries[i.Path], err = s.create(i.Recipes[0]); err != nil {
+			return err
+		}
+		if err := s.replaceFile(i.Path, i.Recipes[0], libraries); err != nil {
+			return err
+		}
+	}
+	return replaceContents(path, name, actual)
+}
+
+// replaceContents only does so if the file still is the given placeholder. It
+// retains the modification time, as make would build what uses it once more.
+func replaceContents(path, name, actual string) error {
+	path, err := filepath.EvalSymlinks(path)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if match := markers.FindSubmatch(current); match == nil || string(match[1]) != name {
+		return nil
+	}
+	data, err := os.ReadFile(actual)
+	if err != nil {
+		return err
+	}
+	temporary := filepath.Join(filepath.Dir(path), fmt.Sprintf(".stand-in-%d", os.Getpid()))
+	defer os.Remove(temporary)
+	if err := os.WriteFile(temporary, data, info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := os.Chtimes(temporary, info.ModTime(), info.ModTime()); err != nil {
+		return err
+	}
+	return os.Rename(temporary, path)
+}
+
+// create returns the path of the actual file that a recipe is for.
+func (s *standIn) create(name string) (string, error) {
+	directory := s.state("actual", name)
+	r, err := s.load(name)
+	if err != nil {
+		return "", err
+	}
+	output := filepath.Join(directory, "object.o")
+	if r.Linker != "" {
+		output = filepath.Join(directory, r.outputName())
+	}
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return "", err
+	}
+	// The build may run several programs that need this at the same time.
+	lock, err := os.Create(filepath.Join(directory, "lock"))
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(output); err == nil {
+		return output, nil
+	}
+	temporary := filepath.Join(directory, "temporary")
+	// Look for the assembler and archiver that the driver uses.
+	s = &standIn{directory: s.directory, root: s.root, driver: r.Driver}
+	if r.Linker != "" {
+		err = s.linkActual(r, directory, temporary)
+	} else {
+		err = s.compileActual(r, directory, temporary)
+	}
+	if err != nil {
+		return "", err
+	}
+	return output, os.Rename(temporary, output)
+}
+
+// outputName is the name by which programs that use a library look for it.
+func (r *recipe) outputName() string {
+	if l := parseInvocation(r.Args, r.Directory); l.shared && l.soname != "" {
+		return filepath.Base(l.soname)
+	}
+	return "program"
+}
+
+func (s *standIn) compileActual(r *recipe, directory, output string) error {
+	source := r.source()
+	assembly := filepath.Join(directory, "assembly.s")
+	args := slices.Clone(r.Args)
+	args[r.Output] = assembly
+	if messages, err := runTool(r.Directory, r.Environment, append([]string{r.Compiler}, args...)...); err != nil {
+		return fmt.Errorf("compiling %s: %w\n%s", source, err, messages)
+	}
+	defer os.Remove(assembly)
+	command := slices.Concat([]string{r.Driver}, r.Machine, []string{"-c", "-x", "assembler", "-o", output, assembly})
+	if messages, err := runTool(r.Directory, r.Environment, command...); err != nil {
+		return fmt.Errorf("assembling %s: %w\n%s", source, err, messages)
+	}
+	return nil
+}
+
+func (s *standIn) linkActual(r *recipe, directory, output string) error {
+	args := slices.Clone(r.Args)
+	args[r.Output] = output
+	var objects []string
+	for _, i := range slices.Sorted(maps.Keys(r.Inputs)) {
+		paths, err := s.inputFiles(r.Inputs[i], filepath.Join(directory, fmt.Sprintf("input-%d", i)))
+		if err != nil {
+			return err
+		}
+		if len(paths) == 0 {
+			continue
+		}
+		if len(paths) > 1 {
+			objects = append(objects, paths[1:]...)
+		}
+		// Unlike for others, the name matters for a library that has no soname.
+		args[i] = paths[0]
+	}
+	if messages, err := runTool(r.Directory, r.Environment, append([]string{r.Linker}, append(args, objects...)...)...); err != nil {
+		_ = appendLines(s.state("failed_links"), args...)
+		return fmt.Errorf("linking: %w\n%s", err, messages)
+	}
+	return nil
+}
+
+// inputFiles creates the actual files for an input of the linker. An object that
+// consists of others can be several.
+func (s *standIn) inputFiles(i *input, path string) ([]string, error) {
+	switch {
+	case i.Contents != "":
+		// Linker scripts can refer to files next to them, so use the original
+		// for anything that still is the same.
+		if data, err := os.ReadFile(i.Path); err == nil && digest(data) == i.Contents {
+			return []string{i.Path}, nil
+		}
+		return []string{s.state("contents", i.Contents)}, nil
+	case i.Archive:
+		archive, err := s.createArchive(i, path)
+		return []string{archive}, err
+	case len(i.Recipes) == 0:
+		return []string{i.Path}, nil
+	}
+	var result []string
+	for _, name := range i.Recipes {
+		actual, err := s.create(name)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, actual)
+	}
+	return result, nil
+}
+
+func (s *standIn) createArchive(i *input, path string) (string, error) {
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return "", err
+	}
+	output := filepath.Join(path, "archive.a")
+	if err := os.Remove(output); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	var members []string
+	for _, m := range i.Members {
+		files, err := s.inputFiles(m, "")
+		if err != nil {
+			return "", err
+		}
+		members = append(members, files...)
+	}
+	// Archives can have several members of the same name.
+	list := filepath.Join(path, "members")
+	if err := os.WriteFile(list, []byte(strings.Join(members, "\n")+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	archiver, err := s.actual("ar")
+	if err != nil {
+		return "", err
+	}
+	if messages, err := runTool(path, nil, archiver, "qcs", output, "@"+list); err != nil {
+		return "", fmt.Errorf("creating an archive for %s: %w\n%s", i.Path, err, messages)
+	}
+	return output, nil
+}

@@ -207,6 +207,7 @@ WRAPPERS = {
 }
 
 WORD = re.compile(r"[\w.+-]+")
+HEADERS = re.compile(r"/usr/(?:lib/.*/)?include/.*|/usr/lib/.*\.h")
 SCRIPT = re.compile(r".*\.(py|sh|pl|in)|[^.]+")
 # These need the libraries of any dependency.
 LINKING = {"cc", "gcc", "g++", "c++", "clang", "ld", "g-ir-scanner", "g-ir-compiler", "vapigen"}
@@ -263,7 +264,7 @@ class Dependencies:
             library = LIBRARY.fullmatch(path)
             if library and not re.search(r"/(debug|gconv)/", path):
                 self.libraries[name][library[1]].append(prefix + path)
-            elif re.match(r"usr/(lib/.*/)?include/", path) or re.match(r"usr/lib/.*\.h$", path):
+            elif HEADERS.fullmatch("/" + path):
                 self.headers[prefix + path] = name
             distribution = DISTRIBUTION.fullmatch(path)
             if distribution:
@@ -367,11 +368,15 @@ class Introspection(interfaces.Build):
             for path, target in json.load(f).items():
                 os.makedirs(os.path.dirname("%s/%s" % (root, path)), exist_ok=True)
                 os.symlink(target, "%s/%s" % (root, path))
+        self.add_kept_sources(root)
         for path, directories, files in os.walk(root):
             for name in directories + files:
                 full = os.path.join(path, name)
                 if not os.path.islink(full):
                     os.utime(full, (build_element.SOURCE_TIME, build_element.SOURCE_TIME))
+
+    def add_kept_sources(self, root):
+        """For dry_run.py, which can tell which code it needs."""
 
     def finished(self):
         return os.path.exists(self.directory + "/status")
@@ -406,9 +411,7 @@ class Introspection(interfaces.Build):
         tool, script = WRAPPERS[os.path.basename(self.converter)]
         interfaces.write_program(directory + "/bin/" + tool, script.format(
             DIRECTORY, "/usr/bin/" + tool, shlex.quote(spec["build-root"]), shlex.quote(self.options["package_path"])))
-        for linker in ("ld", "ld.bfd", "ld.gold", "ld.lld"):
-            if os.path.exists(self.stage.locate("/usr/bin/" + linker)):
-                interfaces.write_program("%s/ld/%s" % (directory, linker), LINKER.format(DIRECTORY, linker))
+        self.wrap_linkers(directory)
         self.dependencies = Dependencies(self, self.options["repositories"])
         build_element.write(directory + "/imports.json", json.dumps(self.dependencies.manifest()))
         self.environment = dict(spec["public"]["environment"])
@@ -421,6 +424,12 @@ class Introspection(interfaces.Build):
         else:
             build_element.write(directory + "/failure.json", json.dumps(
                 {"tier": 1, "code": "build-system-not-used", "message": "No command runs %s" % tool}))
+
+    def wrap_linkers(self, directory):
+        """Has linkers tell what they failed to link, if compilers look for them in the directory ld."""
+        for linker in ("ld", "ld.bfd", "ld.gold", "ld.lld"):
+            if os.path.exists(self.stage.locate("/usr/bin/" + linker)):
+                interfaces.write_program("%s/ld/%s" % (directory, linker), LINKER.format(DIRECTORY, linker))
 
     def report_needed(self, directory):
         """Writes which elements need to be built, as placeholders don't suffice."""
@@ -454,9 +463,7 @@ class Introspection(interfaces.Build):
             return
         self.stage.resolved = {"": ""}
         output, self.output = self.output, self.output + "/interface"
-        os.mkdir(self.output)
-        super().collect("%s/%s" % (self.stage.root, self.stage.directory(spec["install-root"])))
-        build_element.write(self.output + "/public.json", json.dumps(spec["public"], indent=0, sort_keys=True))
+        self.collect_installed()
         if os.path.exists(directory + "/bundle.json"):
             with open(directory + "/bundle.json", encoding="utf-8") as f:
                 bundle = json.load(f)
@@ -487,18 +494,27 @@ class Introspection(interfaces.Build):
                 moved[original] = path
                 if bundle["generated"].get(original) in outputs:
                     generated[path] = outputs[bundle["generated"][original]]
-        build_element.write(self.output + "/placeholders.json", json.dumps(placeholders, indent=0, sort_keys=True))
-        build_element.write(self.output + "/generated.json", json.dumps(generated, indent=0, sort_keys=True))
-        build_element.write(self.output + "/needed.json", json.dumps({
+        self.finish_interface(placeholders, generated, {
             moved[path]: [moved[other] for other in others if other in moved]
             for path, others in bundle["needed"].items() if path in moved
-        }, indent=0, sort_keys=True))
+        }, build_files)
+        self.output = output
+
+    def collect_installed(self):
+        """Moves what got installed to the output."""
+        os.mkdir(self.output)
+        super().collect("%s/%s" % (self.stage.root, self.stage.directory(self.spec["install-root"])))
+        build_element.write(self.output + "/public.json", json.dumps(self.spec["public"], indent=0, sort_keys=True))
+
+    def finish_interface(self, placeholders, generated, needed, build_files):
+        """Adds what makes the output an interface, other than what got installed."""
+        for name, value in (("placeholders", placeholders), ("generated", generated), ("needed", needed)):
+            build_element.write("%s/%s.json" % (self.output, name), json.dumps(value, indent=0, sort_keys=True))
         repositories = set(re.findall(r"@(bst_\w+)//:library_", "".join(build_files.values())))
         build_element.write(self.output + "/uses.json", json.dumps(sorted(
             name for name, repository in self.options["repositories"].items() if repository in repositories)))
         if self.is_complete(placeholders, generated, build_files.get(".", "")):
             build_element.write(self.output + "/complete", "")
-        self.output = output
 
     @staticmethod
     def outputs(build_files):
@@ -551,13 +567,17 @@ class Introspection(interfaces.Build):
         report.pop("bundle", None)
         for element in report.pop("elements", ()):
             report["exports"] += element.get("exports") or ()
-        if not self.converter.endswith("/convert-element-cargo"):
-            report["headers"] = self.dependencies.used("%s/%s" % (
-                self.stage.root, self.stage.directory(self.spec["build-root"])))
+        report["headers"] = self.used_headers()
         report = json.loads(prefix.sub('"//', json.dumps(report)))
         build_element.write(self.output + "/report.json", json.dumps(report, indent=1, sort_keys=True))
         build_element.write(self.output + "/build_files.json", json.dumps(files, indent=0, sort_keys=True))
         build_element.write(self.output + "/sandbox.json", json.dumps(self.sufficing("\n".join(files.values()))))
+
+    def used_headers(self):
+        """Names of elements with headers that the targets need, but don't refer to."""
+        if self.converter.endswith("/convert-element-cargo"):
+            return []
+        return self.dependencies.used("%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"])))
 
     def collect_changed(self, build_files):
         """Copies the files that targets use, but that aren't like this in the sources."""
@@ -568,7 +588,7 @@ class Introspection(interfaces.Build):
                 written.update(re.findall(r'"([^"\n]+)"', attribute))
             for name in set(re.findall(r'"([^"\n]+)"', text)) - written:
                 path = os.path.normpath("%s/%s" % (package, name))
-                full, source = "%s/%s" % (root, path), "%s/tree/%s" % (self.sources, path)
+                full, source = "%s/%s" % (root, path), self.original(path)
                 if path.startswith("../") or not os.path.isfile(full) or os.path.islink(full) or os.path.islink(source):
                     continue
                 if os.path.exists(source):
@@ -576,12 +596,20 @@ class Introspection(interfaces.Build):
                         continue
                     # Not all is left of the code in sources, so changes to that can't be
                     # used, unless all of it got generated again.
-                    with open(full, "rb") as f:
-                        if narrow.CODE.fullmatch(path) and not narrow.GENERATED.match(f.read(1000)):
-                            continue
+                    if self.lacks_code(path, full):
+                        continue
                 destination = "%s/changed/%s" % (self.output, path)
                 os.makedirs(os.path.dirname(destination), exist_ok=True)
                 shutil.copy(full, destination)
+
+    def original(self, path):
+        """Returns where a source file is as it was."""
+        return "%s/tree/%s" % (self.sources, path)
+
+    def lacks_code(self, path, full):
+        """Returns whether not all of a source file that commands changed is there."""
+        with open(full, "rb") as f:
+            return narrow.CODE.fullmatch(path) and not narrow.GENERATED.match(f.read(1000))
 
     def sufficing(self, text):
         """Names of elements of which the commands in build files don't need anything that has to be built."""
@@ -633,18 +661,19 @@ class Introspection(interfaces.Build):
         return sorted(interfaces - needed)
 
 
-def main():
+def main(introspection=Introspection):
+    """Converts an element with a class like that of this module."""
     converter, options, sources, rootfs, output, *artifacts = sys.argv[1:]
     with open(options, encoding="utf-8") as f:
         options = json.load(f)
     os.umask(0o022)
     os.makedirs(output)
     with build_element.limited_output():
-        introspection = Introspection(
+        introspected = introspection(
             converter, options, *map(os.path.abspath, (sources, "none", rootfs, output)),
             interfaces.load_all(artifacts))
         try:
-            introspection.execute()
+            introspected.execute()
         except (Exception, SystemExit) as error:
             if isinstance(error, OSError) and error.errno not in PATH_ERRORS:
                 raise
@@ -655,7 +684,7 @@ def main():
             os.makedirs(output)
             build_element.write(output + "/failure.json", json.dumps(
                 {"tier": 2, "code": "introspection-error", "message": str(error)[-1000:]}, indent=1))
-        shutil.rmtree(introspection.tmp, ignore_errors=True)
+        shutil.rmtree(introspected.tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

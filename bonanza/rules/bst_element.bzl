@@ -19,7 +19,7 @@ those have to be converted first.
 
 load("@bonanza_freedesktop_sdk//:stages.bzl", "SDK_COPTS", "STAGES_WITHOUT_LIBC", "is_toolchain", "stage_of")
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
-load(":introspected_element.bzl", "introspected_name")
+load(":introspected_element.bzl", "attempts", "introspection_path")
 load(":names.bzl", "repository_name")
 
 SCRIPTS = "conversion_scripts"
@@ -72,8 +72,7 @@ def _bst_element_impl(rctx):
     scripts = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, SCRIPTS)))
     introspection, refusal, artifact, recording = "", None, "", ""
     if rctx.attr.converter:
-        introspected = "@@{}{}//:BUILD.bazel".format(prefix, introspected_name(repository))
-        introspection = _directory(rctx, Label(introspected)) + "/introspection"
+        introspection = str(introspection_path(rctx, prefix, repository, attempts(rctx.attr.converter)))
         failure = rctx.path(introspection + "/failure.json")
         if failure.exists:
             introspection, refusal = "", json.decode(rctx.read(failure))

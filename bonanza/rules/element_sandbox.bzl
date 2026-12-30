@@ -1,6 +1,6 @@
 """The sandbox of an element, for actions."""
 
-load(":introspected_element.bzl", "interface_name", "introspected_name")
+load(":introspected_element.bzl", "attempts", "interface_name", "introspection_path")
 load(":names.bzl", "repository_name")
 
 _ENTER = """\
@@ -43,8 +43,8 @@ def _element_sandbox_impl(rctx):
 
     # Elements of which nothing gets used that needs to be built don't need to be.
     artifacts = {name: build_file.same_package_label("artifact") for name, build_file in rctx.attr.dependencies.items()}
-    introspected = repository(introspected_name(repository_name(rctx.attr.element_name)))
-    sufficing = rctx.path(introspected).dirname.get_child("introspection").get_child("sandbox.json")
+    introspection = introspection_path(rctx, prefix, repository_name(rctx.attr.element_name), attempts(rctx.attr.converter))
+    sufficing = introspection.get_child("sandbox.json")
     if sufficing.exists:
         for name in json.decode(rctx.read(sufficing)):
             artifacts[name] = repository(interface_name(repository_name(name))).same_package_label("interface")
@@ -91,6 +91,7 @@ It has the interfaces of those of which no such programs, or what these use, are
 Prefix the command with the path of enter.sh, and declare files as input. These
 are the artifacts as a whole: workers only load what programs read.""",
     attrs = {
+        "converter": attr.string(mandatory = True, doc = "Name of the converter for its build system."),
         "dependencies": attr.string_keyed_label_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element_name": attr.string(mandatory = True),
         "environment": attr.string(mandatory = True, doc = "Variables to set, as a JSON object."),

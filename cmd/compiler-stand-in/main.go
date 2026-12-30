@@ -1,0 +1,166 @@
+// compiler-stand-in takes the place of the programs that GCC runs, so that the
+// build of a project tells what it compiles and links without doing that. What
+// it writes instead of an object, library or program is a placeholder, which
+// remembers how to create the actual file.
+//
+// GCC looks for its subprograms in the directories of COMPILER_PATH first, so
+// a build with it set to a directory with links called cc1, cc1plus, cc1obj,
+// cc1objplus and collect2 to this program uses them. Neither the compiler
+// driver nor the project notice: the actual driver still processes all options,
+// under any name or path that a build runs it by, and the actual assembler and
+// archiver process the placeholders. One set of rules thereby covers all
+// languages that GCC compiles like this. Others are simply compiled.
+//
+// Two things need actual code:
+//
+//   - Programs that the build runs, like those that generate code. The dynamic
+//     loader of placeholders for programs is this program, so running one has it
+//     compile what the program consists of, replace the file, and run that.
+//   - Tests of what the compiler or system supports. See isTest.
+//
+// The directory that has this program also has:
+//
+//	root       a file with the path of the sources
+//	narrowed   a list of sources, relative to that, that lack their contents
+//	state/     what this program stores
+//
+// If it needs one that is listed, it writes that to state/needed_sources and
+// fails. Those that it only looks for headers in are in state/opened. If it fails
+// to compile a program, state/log and state/failed_links have the messages, and
+// the arguments of the linker, one per line. If the build tries to load a
+// placeholder for a library, it opens the file state/loaded.
+//
+// Together with build-tracer, this yields the same trace as an actual build. To
+// have that list the headers that code uses, this opens those that it may
+// include, regardless of any conditions.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime/debug"
+	"syscall"
+)
+
+func main() {
+	// This runs for each file, and doesn't live long.
+	debug.SetGCPercent(-1)
+	if path, err := os.Readlink("/proc/self/exe"); err == nil {
+		if s := interpreterOf("/proc/self/exe"); s != nil {
+			exitWith(s.runPlaceholder(path))
+		}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		exitWith(err)
+	}
+	s := newStandIn(filepath.Dir(executable))
+	name := filepath.Base(os.Args[0])
+	s.program = name
+	if name == "collect2" {
+		exitWith(s.link(os.Args[1:]))
+	}
+	exitWith(s.compile(os.Args[1:]))
+}
+
+func exitWith(err error) {
+	if err == nil {
+		os.Exit(0)
+	}
+	fmt.Fprintf(os.Stderr, "compiler-stand-in: %v\n", err)
+	var status *exec.ExitError
+	if errors.As(err, &status) && status.ExitCode() > 0 {
+		os.Exit(status.ExitCode())
+	}
+	os.Exit(1)
+}
+
+// standIn is an invocation of this program.
+type standIn struct {
+	// directory is where the program is.
+	directory string
+	// program is the one that this takes the place of.
+	program string
+	// root is the path of the sources.
+	root string
+	// narrowed has the files that lack their contents, relative to root. It is
+	// only set once it is needed.
+	narrowed map[string]bool
+	// driver is the compiler driver that runs this.
+	driver string
+}
+
+func newStandIn(directory string) *standIn {
+	s := &standIn{directory: directory, driver: os.Getenv("COLLECT_GCC")}
+	if root, err := os.ReadFile(filepath.Join(directory, "root")); err == nil {
+		s.root = filepath.Clean(trimNewline(string(root)))
+	}
+	return s
+}
+
+// state returns the path of something that this program stores.
+func (s *standIn) state(names ...string) string {
+	return filepath.Join(append([]string{s.directory, "state"}, names...)...)
+}
+
+// runActual replaces this process by the actual program.
+func (s *standIn) runActual(args []string) error {
+	path, err := s.actual(s.program)
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
+}
+
+// environment returns the variables without those that cause this program to be used.
+func environment(variables []string) []string {
+	var result []string
+	for _, v := range variables {
+		if !hasAnyPrefix(v, "COMPILER_PATH=", "COLLECT_") {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+// driverPath returns the path of the compiler driver.
+func (s *standIn) driverPath() (string, error) {
+	driver, err := exec.LookPath(s.driver)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(driver)
+}
+
+// actual returns the path of a program that the compiler driver would run.
+func (s *standIn) actual(program string) (string, error) {
+	driver, err := s.driverPath()
+	if err != nil {
+		return "", err
+	}
+	output, err := s.cached("program "+program+" of "+driver, func() ([]byte, error) {
+		command := exec.Command(driver, "-print-prog-name="+program)
+		command.Env = environment(os.Environ())
+		return command.Output()
+	})
+	if err != nil {
+		return "", fmt.Errorf("%s -print-prog-name=%s: %w", driver, program, err)
+	}
+	return exec.LookPath(trimNewline(string(output)))
+}
+
+// cached returns the result of a function that yields the same for equal keys.
+func (s *standIn) cached(key string, function func() ([]byte, error)) ([]byte, error) {
+	path := s.state("cache", digest([]byte(key)))
+	if output, err := os.ReadFile(path); err == nil {
+		return output, nil
+	}
+	output, err := function()
+	if err != nil {
+		return nil, err
+	}
+	return output, writeAtomically(path, output, 0o644)
+}
