@@ -105,6 +105,9 @@ compiler that the dry run had. `map_directory()` has a parameter for it. This wa
 - Someone can use another compiler, as with any other rule.
 - An edit in GCC goes up through the stages, and stops at the first that comes out the same.
 
+How to recognize toolchains without names of elements, and which are the same, is in
+[a separate design](toolchains.md).
+
 Actions that configure and convert run the compiler too, for example to check what it
 supports. That is why toolchains from targets don't suffice by themselves: as long as
 conversions are repository rules, these need a compiler from a whole build.
@@ -314,7 +317,7 @@ Looked up on 2026-12-30:
   set of targets, and a transition that sets the stage. That suits what several stages build
   from the same sources, such as the libraries of GCC. It links to stubs of glibc.
 - **`binutils`, `gmp`, `mpfr`, `mpc`, `isl`, `m4`, `bison`, `sed`, `bash`, `coreutils`** and
-  more do build from source, with a target for each library and an action for each file. Of the 59
+  more do build from source, with a target for each library and an action per file. Of the 59
   elements in `bootstrap` that build something, 29 have a module by that name. Most have the
   same version, as GMP 6.3.0 and M4 1.4.21 do. Flex, xz and elfutils don't.
 - **`rules_cc_autoconf`** does what `configure` does as an action for each check, using the
@@ -327,15 +330,11 @@ that the build itself uses. Binutils wasn't tried, as its sources can't be downl
 
 A module has its `BUILD` files already, so it needs neither a dry run nor `map_directory()`.
 What it builds isn't what the element declares, though: options, patches and installed files
-can differ. That makes it an option for tools that only the build uses, and not a default. A
-project would have to list which elements a module replaces. The first candidate is
-`bootstrap/build/binutils-stage1`, one of the eight, which 36 elements of the bootstrap use.
-`bootstrap/binutils` is less suitable: 600 elements use it, most of them in `components`.
+can differ. [Recognizing toolchains](toolchains.md) has where modules could fit in.
 
 ## To decide
 
 - **Whether Bonanza should get this**, and who does it.
-- **Whether modules of the Bazel Central Registry may replace elements** that only the build
-  uses, see above.
+- **Whether modules of the Bazel Central Registry may replace parts of toolchains.**
 - **Where the list of libraries and programs comes from.** The proposal is a file that a tool
   updates, as for `needed.json`.
