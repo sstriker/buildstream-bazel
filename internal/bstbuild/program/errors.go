@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	reportsError = regexp.MustCompile(`(?i)(^|[ :])(fatal )?error: |^make.*\*\*\* |needs a program|undefined reference`)
+	reportsError = regexp.MustCompile(`(?i)(^|[ :])(fatal )?error: |make(\[\d+\])?: \*\*\* |needs a program|undefined reference`)
 	// Make mentions these for all that depends on what failed.
 	isConsequence = regexp.MustCompile(`^make.*(\*\*\* Waiting for|not remade because)`)
 )

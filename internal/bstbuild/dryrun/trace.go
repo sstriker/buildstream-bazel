@@ -299,10 +299,15 @@ func (d *dryRun) checkCommand(line []byte, extracted map[string]bool) error {
 		return nil
 	}
 	var options []string
-	tool := inspects.FindStringSubmatch(path.Base(arguments[0]))
+	program := path.Base(arguments[0])
+	tool := inspects.FindStringSubmatch(program)
 	arguments = arguments[1:]
 	// Libtool uses nm to tell the linker which symbols to export.
 	if tool == nil || tool[1] == "nm" && slices.Contains(arguments, "-B") {
+		return nil
+	}
+	// The stand-in got the actual objects for these.
+	if d.Options.Programs != nil && isInspector(program) {
 		return nil
 	}
 	for _, a := range arguments {

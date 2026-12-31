@@ -60,6 +60,10 @@ var inspectors = []string{"/usr/bin", "/usr/*/bin"}
 // inspector matches their names.
 var inspector = regexp.MustCompile(`^(.+-)?(nm|objdump|readelf)$`)
 
+func isInspector(name string) bool {
+	return inspector.MatchString(name) && !strings.HasSuffix(name, "gcc-nm")
+}
+
 func (d *dryRun) stageInspectors() error {
 	directories := map[string]bool{}
 	for _, pattern := range inspectors {
@@ -78,7 +82,7 @@ func (d *dryRun) stageInspectors() error {
 		}
 		var names []string
 		for _, e := range entries {
-			if inspector.MatchString(e.Name()) && !strings.HasSuffix(e.Name(), "gcc-nm") {
+			if isInspector(e.Name()) {
 				names = append(names, e.Name())
 			}
 		}
