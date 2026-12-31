@@ -284,7 +284,8 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 		Environment: environment(os.Environ()), Source: source, Headers: list,
 	}
 	for _, a := range c.driver {
-		if hasAnyPrefix(a, "-m", "--target=") {
+		// The assembler creates the debug information for what's written in its language.
+		if hasAnyPrefix(a, "-m", "--target=") || c.assembly && hasAnyPrefix(a, "-g", "-fdebug-prefix-map=", "-ffile-prefix-map=") {
 			r.Machine = append(r.Machine, a)
 		}
 	}

@@ -43,7 +43,7 @@ func TestAssemblerOptions(t *testing.T) {
 	p := newProject(t, map[string]string{
 		"Makefile": `
 main: main.c a.S
-	gcc -c -Wa,--noexecstack a.S
+	gcc -c -g -Wa,--noexecstack a.S
 	gcc -c main.c
 	gcc -o $@ main.o a.o
 `,
@@ -61,6 +61,9 @@ main: main.c a.S
 		t.Fatal(err)
 	}
 	defer f.Close()
+	if f.Section(".debug_line") == nil {
+		t.Error("this lacks debug information")
+	}
 	for _, program := range f.Progs {
 		if program.Type == elf.PT_GNU_STACK && program.Flags&elf.PF_X != 0 {
 			t.Error("the stack is executable")
