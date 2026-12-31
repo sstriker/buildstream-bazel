@@ -85,7 +85,7 @@ def _converted_element_impl(ctx):
         )
         return output
 
-    complete = narrow("complete", keep_code = True)
+    complete = narrow("complete", keep_code = True, list_code = True)
     narrowed = narrow("narrowed", list_code = True, run_tools = True)
     git = [narrow("git_" + kind, git = kind) for kind in ["description", "repository"]] if ctx.attr.has_git else []
 
@@ -255,35 +255,90 @@ def _converted_element_impl(ctx):
 def _tool(repository, **kwargs):
     return attr.label(cfg = "exec", default = repository, **kwargs)
 
+def _combined_element_impl(ctx):
+    name = ctx.label.name
+    element = json.decode(ctx.attr.element)
+    dependencies = {dependency: target[BstElementInfo] for target, dependency in ctx.attr.deps.items()}
+
+    def combine(kind, program, inputs, tools, **settings):
+        output = ctx.actions.declare_directory("{}/{}".format(name, kind))
+        file = ctx.actions.declare_file("{}/{}_inputs.json".format(name, kind))
+        ctx.actions.write(file, json.encode({"element": element, "program": program.path} | settings))
+        ctx.actions.run(
+            mnemonic = "Combine",
+            arguments = ["combine", file.path, output.path],
+            env = ctx.attr.environment,
+            executable = ctx.file._convert_in_steps,
+            inputs = [file] + inputs,
+            outputs = [output],
+            progress_message = "Combine {} of {}".format(kind, ctx.attr.element_name),
+            tools = [program] + tools,
+        )
+        return output
+
+    artifact = combine(
+        "artifact",
+        ctx.file._build_image if element["type"] in ["collect_integration", "compose", "flatpak_image"] else ctx.file._build_element,
+        ctx.files.sources + [d.artifact for d in dependencies.values()] + ctx.files._rootfs,
+        ctx.files.source_programs,
+        artifacts = {n: d.artifact.path for n, d in dependencies.items()},
+        rootfs = ctx.file._enter.dirname,
+        source_programs = [p.dirname for p in ctx.files.source_programs],
+        sources = ctx.file.sources.path if ctx.file.sources else "none",
+    )
+    interface = None
+    if element["type"] == "filter":
+        filtered = dependencies[element["layout"][0][1][0]].interface
+        if filtered:
+            interface = combine("interface", ctx.file._filter_interface, [filtered], [], interface = filtered.path)
+    return [
+        DefaultInfo(files = depset([artifact])),
+        BstElementInfo(artifact = artifact, interface = interface),
+    ]
+
+# What rules for elements have in common.
+_ELEMENT_ATTRS = {
+    "deps": attr.label_keyed_string_dict(providers = [BstElementInfo], doc = "The elements in its sandbox, with their names."),
+    "element": attr.string(mandatory = True, doc = "The element without its sources, in the format of resolve.py."),
+    "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+    "environment": attr.string_dict(doc = "The action_environment() of the element."),
+    "source_programs": attr.label_list(allow_files = True, doc = "Programs that stage kinds of sources."),
+    "sources": attr.label(allow_single_file = True, doc = "The directory of the element_sources(), if there are any."),
+    "_convert_in_steps": _tool("@converter_tools//:bin/convert-in-steps", allow_single_file = True),
+    "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh", allow_single_file = True),
+    "_rootfs": attr.label(default = "@ubuntu_rootfs//:rootfs"),
+}
+
+combined_element = rule(
+    implementation = _combined_element_impl,
+    doc = "An element that combines or selects files of others. If it has commands, these don't compile anything.",
+    attrs = _ELEMENT_ATTRS | {
+        "_build_element": _tool("@converter_tools//:bin/build-element", allow_single_file = True),
+        "_build_image": _tool("@converter_tools//:bin/build-image", allow_single_file = True),
+        "_filter_interface": _tool("@converter_tools//:bin/filter-interface", allow_single_file = True),
+    },
+)
+
 converted_element = rule(
     implementation = _converted_element_impl,
     doc = "An element of which the commands run with stand-ins for the compiler. Others then compile and link each file.",
-    attrs = {
+    attrs = _ELEMENT_ATTRS | {
         "compiler": attr.string_list(doc = "Names of the elements in deps that compiling and linking has in its sandbox."),
-        "deps": attr.label_keyed_string_dict(providers = [BstElementInfo], doc = "The elements in its sandbox, with their names."),
         "discover": attr.bool(doc = "Whether needed isn't known. Later attempts then get what the first turns out to need, once all of deps are built."),
-        "element": attr.string(mandatory = True, doc = "The element without its sources, in the format of resolve.py."),
-        "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
-        "environment": attr.string_dict(doc = "The action_environment() of the element."),
         "groups": attr.int(default = 8, doc = "The number of actions that compile it."),
         "has_git": attr.bool(doc = "Whether the sources have Git repositories."),
         "integrates": attr.bool(doc = "Whether integration commands run in its sandbox."),
         "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
-        "source_programs": attr.label_list(allow_files = True, doc = "Programs that stage kinds of sources."),
-        "sources": attr.label(allow_single_file = True, doc = "The directory of the element_sources(), if there are any."),
         "staging": attr.string(mandatory = True, doc = "The parts of the element about its sources."),
         "_build_units": _tool("@converter_tools//:bin/build-units", allow_single_file = True),
         "_configure_tools": _tool("//:configure_tools"),
-        "_convert_in_steps": _tool("@converter_tools//:bin/convert-in-steps", allow_single_file = True),
         "_convert_tools": _tool("//:convert_tools"),
         "_dry_run": _tool("@converter_tools//:bin/dry-run-element", allow_single_file = True),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh", allow_single_file = True),
         "_git": _tool("@converter_tools//:bin/git-stand-in", allow_single_file = True),
         "_narrow_sources": _tool("//:narrow_tools"),
         "_plan_integration": _tool("@converter_tools//:bin/plan-integration", allow_single_file = True),
         "_plan_tools": _tool("//:plan_tools"),
         "_replay_tools": _tool("//:replay_tools"),
-        "_rootfs": attr.label(default = "@ubuntu_rootfs//:rootfs"),
     },
 )
 
@@ -311,7 +366,27 @@ def _package(name):
 def _target(name):
     return "//{}:{}".format(_package(name), _package(name).rpartition("/")[2])
 
-def action_build_file(name, element, base, artifact, sources, modules, needed, environment, integrates, prebuilt):
+# Elements of these kinds run commands that dry-run-element understands.
+_CONVERTED_KINDS = ["autotools", "make", "makemaker", "manual", "modulebuild"]
+
+def prebuilt_elements(elements, order):
+    """Returns the names of elements that only have files which others import."""
+    result = {}
+    for name in order:
+        element = elements.get(name)
+        if not element or element["type"] not in ["compose", "filter", "import", "stack"]:
+            continue
+        if not [d for _, names in element["layout"] for d in names if d not in result]:
+            result[name] = None
+    return result
+
+def has_actions(element):
+    """Whether action_build_file() knows what to do for an element, other than a prebuilt one."""
+    if element["type"] != "build":
+        return element["type"] != "import"
+    return element["kind"] in _CONVERTED_KINDS and not [s for s in element["sources"] if s["kind"] == "cargo2"]
+
+def action_build_file(name, element, base, artifact, compiler, environment, integrates, modules, needed, prebuilt, sources):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -319,32 +394,37 @@ def action_build_file(name, element, base, artifact, sources, modules, needed, e
       element: The element, in the format of resolve.py.
       base: What canonical labels of repositories of the project start with.
       artifact: Label of the BUILD file of its artifact().
-      sources: Name of the repository with its sources.
-      modules: Names of repositories with programs that stage these.
-      needed: Which elements it needs the artifact of, or None if that isn't known.
+      compiler: Names of the elements that its compiler consists of, or None if that isn't known.
       environment: Its action_environment().
       integrates: Whether integration commands run in its sandbox.
+      modules: Names of repositories with programs that stage these.
+      needed: Which elements it needs the artifact of, or None if that isn't known.
       prebuilt: The names of elements that have a prebuilt_element().
+      sources: Name of the repository with its sources.
     """
     attributes = {"name": _package(name).rpartition("/")[2], "visibility": ["//visibility:public"]}
     rule = "prebuilt_element"
     if name in prebuilt:
         attributes["artifact"] = artifact.replace("//:BUILD.bazel", "//:artifact")
     else:
-        rule = "converted_element"
+        rule = "combined_element"
         dependencies = {d: None for _, names in element["layout"] for d in names}
         attributes |= {
-            "compiler": [d for d in dependencies if d in prebuilt],
             "deps": {_target(d): d for d in dependencies},
-            "discover": needed == None,
-            "element": json.encode({key: value for key, value in element.items() if key != "sources"}),
+            "element": json.encode({key: value for key, value in element.items() if key != "sources" or element["type"] != "build"}),
             "element_name": name,
             "environment": environment,
-            "has_git": bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]]),
-            "integrates": integrates,
-            "needed": needed or [],
             "source_programs": ["{}{}//:{}".format(base, m, m.replace("_", "-")) for m in modules],
             "sources": "{}{}//:sources".format(base, sources) if element["sources"] else "",
-            "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
         }
+        if element["type"] == "build":
+            rule = "converted_element"
+            attributes |= {
+                "compiler": dependencies.keys() if compiler == None else [d for d in dependencies if d in compiler],
+                "discover": needed == None,
+                "has_git": bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]]),
+                "integrates": integrates,
+                "needed": needed or [],
+                "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
+            }
     return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))

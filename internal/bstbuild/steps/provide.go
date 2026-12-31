@@ -2,9 +2,7 @@ package steps
 
 import (
 	"errors"
-	"fmt"
 	"os"
-	"slices"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
@@ -101,41 +99,4 @@ func (in *ProvideInputs) copyGit(needed map[string]bool, output string) error {
 		return files.CopyTree(in.GitRepository+"/repositories", output+"/git/repositories")
 	}
 	return nil
-}
-
-// Interface copies what others use of an element that got converted.
-func Interface(attempts []string, output string) error {
-	last := Final(attempts)
-	if last == "" {
-		return unfinished(attempts)
-	}
-	last += "/result"
-	if artifact.Exists(last + "/failure.json") {
-		var failure struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}
-		if err := pyjson.ReadFile(last+"/failure.json", &failure); err != nil {
-			return err
-		}
-		return fmt.Errorf("can't be converted: %s: %s", failure.Code, failure.Message)
-	}
-	if !artifact.Exists(last + "/interface/complete") {
-		return errors.New("the conversion can't tell what this installs")
-	}
-	return files.CopyTree(last+"/interface", output)
-}
-
-// unfinished tells what the last attempt still asked for.
-func unfinished(attempts []string) error {
-	var all []string
-	for _, name := range []string{"built.json", "result/needed_sources.json", "result/needed_headers.json"} {
-		names, err := readNames(attempts[len(attempts)-1] + "/" + name)
-		if err != nil {
-			return err
-		}
-		all = append(all, names...)
-	}
-	all = slices.DeleteFunc(all, func(name string) bool { return name == "" })
-	return fmt.Errorf("%d attempts weren't enough, the last one needed %q", len(attempts), all)
 }

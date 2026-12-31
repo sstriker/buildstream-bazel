@@ -47,13 +47,12 @@ type options struct {
 	Objects   []string            `json:"objects"`
 }
 
-// result returns the output of dry-run-element.
-func (o *options) result() string {
-	return steps.Final(o.Attempts) + "/result"
-}
-
 func (o *options) inputs() (*unitbuild.Inputs, error) {
-	result := &unitbuild.Inputs{Units: o.result() + "/units", Sources: o.Sources, Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
+	converted, err := steps.Converted(o.Attempts)
+	if err != nil {
+		return nil, err
+	}
+	result := &unitbuild.Inputs{Units: converted + "/units", Sources: o.Sources, Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
 	for name, directory := range o.Artifacts {
 		a, err := artifact.Load(directory)
 		if err != nil {
@@ -102,8 +101,12 @@ func (o *options) run(command string, arguments []string) error {
 	if command == "compile" {
 		return unitbuild.Compile(box, root, rootfs, arguments[1], arguments[2])
 	}
+	converted, err := steps.Converted(o.Attempts)
+	if err != nil {
+		return err
+	}
 	return unitbuild.Link(box, root, rootfs, &unitbuild.LinkInputs{
-		Units: o.result() + "/units", Interface: o.result() + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects,
+		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects,
 	}, arguments[1])
 }
 
