@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -242,7 +243,9 @@ func (s *standIn) defaultDirectories(args []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	command := []string{compiler, "-E", "-quiet", "-v"}
+	// Without the option, a compiler that has no such directories yet fails, as it doesn't
+	// find stdc-predef.h. That is the one that GCC builds its first libraries with.
+	command := []string{compiler, "-E", "-quiet", "-v", "-ffreestanding"}
 	for i, a := range args {
 		if hasAnyPrefix(a, "-isysroot", "-imultiarch", "-imultilib", "-iprefix") && i+1 < len(args) {
 			command = append(command, a, args[i+1])
@@ -257,7 +260,11 @@ func (s *standIn) defaultDirectories(args []string) ([]string, error) {
 	output, err := s.cached(strings.Join(append(command, variables...), "\x00"), func() ([]byte, error) {
 		run := exec.Command(command[0], append(command[1:], "/dev/null", "-o", "/dev/null")...)
 		run.Env = variables
-		return run.CombinedOutput()
+		output, err := run.CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("%s: %w: %s", compiler, err, output)
+		}
+		return output, err
 	})
 	if err != nil {
 		return nil, err
