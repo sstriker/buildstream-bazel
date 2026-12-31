@@ -43,7 +43,7 @@ transition cleanly.
       cluster. So far, that has only been done for 12 projects on a single machine.
       Find out which elements still need a recording, and how often attempts repeat.
     - `needed.json` doesn't tell yet of which elements that use Autotools, Make or
-      scripts others need more than an interface. Run `bonanza/update_needed.py` after
+      scripts others need more than an interface. Run `cmd/update-needed` after
       a build of all elements, which also tells which interfaces aren't accurate.
       Judging by `elements.json`, half of the elements can only be converted after 25
       builds of whole elements in a row, up to 48. With only actual artifacts that would
@@ -165,8 +165,8 @@ transition cleanly.
     only been done for the first few elements of freedesktop-sdk.
   - Convert the elements of freedesktop-sdk that ask Git something with `git-stand-in` on a cluster,
     each in its own sandbox. So far, their questions have been compared outside of these.
-  - Port the remaining scripts of `bonanza/` to Go: `update_needed.py`, and those that create the
-    root file system.
+  - Port the remaining scripts of `bonanza/` to Go, which create the root file system.
+  - Have `update-needed` also write the keys `compilers` and `rust_compilers` of `needed.json`.
   - Keep a test that converts and builds a small BuildStream project with Bazel, like the one
     that the scripts and programs were compared with, in this repository.
   - `inspect-compiler` goes by the names of compilers and what commands mention. An

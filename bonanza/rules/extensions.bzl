@@ -183,7 +183,7 @@ def _build_tools(elements):
             counts[name] = counts.get(name, 0) + 1
     return {name: None for name, count in counts.items() if count >= 10 and count * 10 >= len(builds) * 3}
 
-# Errors have a limited size. update_needed.py has the same number.
+# Errors have a limited size. update-needed has the same number.
 NEEDED_PARTS = 8
 
 def _elements_impl(module_ctx):

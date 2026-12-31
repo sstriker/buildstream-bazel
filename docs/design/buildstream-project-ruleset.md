@@ -25,7 +25,7 @@ directory instead of a URL.
 In [`bonanza/`](../../bonanza/README.md), elements are repositories that get evaluated once
 something needs them, which obtain sources, convert, and fall back to the commands of the
 element. The name of the module is still that of freedesktop-sdk. What a person still runs is
-`update_needed.py`, which writes `needed.json`. That is about earlier builds: without it, builds
+`update-needed`, which writes `needed.json`. That is about earlier builds: without it, builds
 only take longer.
 
 `resolve.py` runs as part of the build, unless `bst.project()` has its output already.
@@ -187,8 +187,7 @@ package that it imports does.
 The output for elements of freedesktop-sdk and test projects is the same as that of the
 scripts. So a build repeats conversions once, but only targets whose `BUILD` files change.
 
-What remains are 600 lines of scripts that people run, like `update_needed.py`, and those that
-create the root file system. Porting these doesn't repeat anything.
+What remains are the scripts that create the root file system. Porting these doesn't repeat anything.
 
 ## Steps
 

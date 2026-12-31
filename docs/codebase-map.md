@@ -20,6 +20,7 @@ The things you actually run.
 | `cmd/narrow-sources`, `cmd/introspect-element`, `cmd/configure-element`, `cmd/dry-run-element`, `cmd/convert-element` | Convert an element of a BuildStream project without building it: leave out what doesn't matter, run the converter of its build system or a dry run, and write `BUILD` files. See [`../bonanza/README.md`](../bonanza/README.md). |
 | `cmd/configure-headers`, `cmd/filter-interface`, `cmd/compare-interface` | Interfaces of elements: which headers a configure step uses, those of filter elements, and whether one matches what the element installs. |
 | `cmd/convert-integration`, `cmd/plan-integration`, `cmd/create-index`, `cmd/compare-image` | Integration commands as actions, see [`design/artifacts-from-targets.md`](design/artifacts-from-targets.md). |
+| `cmd/update-needed` | Updates `needed.json` of a project after a build: which dependencies an element needs more of than their interface. |
 | `cmd/run-in-sandbox`, `cmd/copy-listed` | Used by these actions. |
 | `cmd/assemble-artifact` | Puts together what an element installs, from what its converted targets build. |
 | `cmd/create-toolchain`, `cmd/create-rust-toolchain` | Make a compiler that elements consist of usable without a sandbox. |

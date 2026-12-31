@@ -258,7 +258,7 @@ built to find out how. So do the compilers themselves, which mostly use what the
    elements:
 
    ```sh
-   python3 update_needed.py
+   go run ../cmd/update-needed freedesktop_sdk
    ```
 
    The key `tests` lists elements that use Autotools or Make and for which to convert tests too.

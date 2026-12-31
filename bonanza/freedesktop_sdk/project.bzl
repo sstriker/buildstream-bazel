@@ -204,7 +204,7 @@ _project = tag_class(
         "directory": attr.label(doc = "A file next to project.conf, such as //:MODULE.bazel."),
         "elements": attr.label(doc = "The output of resolve.py, if not to load the project as part of the build."),
         "jobs": attr.int(default = 4, doc = "The number of jobs of elements that can't use the jobserver of a worker."),
-        "needed": attr.label(doc = "The output of update_needed.py. This only makes builds faster."),
+        "needed": attr.label(doc = "The output of update-needed. This only makes builds faster."),
         "options": attr.string_dict(doc = "Options of the project."),
         "rust_compiler": attr.string(doc = "The element that has the Rust compiler."),
         "rust_compiler_parts": attr.string_list(doc = "Elements that it needs to run, without directories or .bst."),

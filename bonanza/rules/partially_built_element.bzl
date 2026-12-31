@@ -195,7 +195,7 @@ needed_elements = repository_rule(
     implementation = _needed_elements_impl,
     doc = """Tells what to update in needed.json. As clients can't download files, this is by way of an error.
 
-See update_needed.py.""",
+See cmd/update-needed.""",
     attrs = {
         "elements": attr.string_list(mandatory = True, doc = "Names of elements that have a partially_built_element()."),
         "repository": attr.string(mandatory = True, doc = "The name of this repository, as that of an attribute has a prefix."),
