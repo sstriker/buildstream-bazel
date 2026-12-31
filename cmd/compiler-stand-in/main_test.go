@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
+	"github.com/sstriker/buildstream-bazel/internal/testtree"
 )
 
 func expectList(t *testing.T, what string, got []string, want ...string) {
@@ -441,4 +442,28 @@ func TestTool(t *testing.T) {
 			t.Errorf("%v: %s", err, output)
 		}
 	})
+}
+
+// TestMacroIncludes checks that a name that a macro stands for is relative to the file that
+// includes it.
+func TestMacroIncludes(t *testing.T) {
+	root := testtree.Write(t, t.TempDir(), map[string]string{
+		"build/main.c":      "#define BEFORE \"../b/before.c\"\n#include \"../src/a/user.c\"\n#define LATER \"later.c\"\n",
+		"src/a/user.c":      "#include BEFORE\n#include LATER\n",
+		"src/b/before.c":    "",
+		"src/a/later.c":     "",
+		"src/b/later.c":     "",
+		"build/unused.c":    "",
+		"src/a/unrelated.c": "",
+	})
+	s := &standIn{directory: t.TempDir(), root: root}
+	c := parseCompilation([]string{"-nostdinc", "main.c"}, nil)
+	headers, _, err := s.headers(c, root+"/build", root+"/build/main.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(headers)
+	if want := []string{root + "/src/a/later.c", root + "/src/a/user.c", root + "/src/b/before.c"}; !slices.Equal(headers, want) {
+		t.Errorf("got %q", headers)
+	}
 }

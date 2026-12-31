@@ -75,6 +75,9 @@ func (s *standIn) tool(args []string) error {
 		}
 		lacksContents = lacksContents || s.isNarrowed(path) || strings.Contains(string(body), generatedMarker)
 		for _, i := range includedNames(body) {
+			if i.computed {
+				continue
+			}
 			if i.quoted {
 				lines = append(lines, fmt.Sprintf("#include %q", i.name))
 			} else {

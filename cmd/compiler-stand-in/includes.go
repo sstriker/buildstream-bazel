@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // searchPath has the directories in which the compiler looks for headers.
@@ -41,6 +42,11 @@ type includedName struct {
 	name string
 	// quoted is whether it can be relative to the file itself.
 	quoted bool
+	// defined is whether a macro stands for it.
+	defined bool
+	// computed is whether #include has a macro instead of a name. Any that is defined can be
+	// the one, also in another file.
+	computed bool
 }
 
 // includedNames returns the names of the files that code may include. There is a
@@ -75,9 +81,14 @@ func parseDirective(line []byte) (includedName, bool) {
 		word = i
 	}
 	value := bytes.TrimLeft(line[word:], " \t")
+	defined := false
 	switch string(line[:word]) {
 	case "include", "include_next", "import":
+		if len(value) > 0 && (value[0] == '_' || unicode.IsLetter(rune(value[0]))) {
+			return includedName{computed: true}, true
+		}
 	case "define":
+		defined = true
 		i := bytes.IndexAny(value, " \t")
 		if i < 0 {
 			return includedName{}, false
@@ -97,7 +108,7 @@ func parseDirective(line []byte) (includedName, bool) {
 	if length < 1 {
 		return includedName{}, false
 	}
-	return includedName{name: string(value[1 : length+1]), quoted: closing == '"'}, true
+	return includedName{name: string(value[1 : length+1]), quoted: closing == '"', defined: defined}, true
 }
 
 // headers returns the files that code may include, directly or by way of others.
@@ -168,6 +179,7 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 	for _, name := range c.forced {
 		findNextTo(cwd, name)
 	}
+	var macros macroIncludes
 	for len(queue) > 0 {
 		path := queue[0]
 		queue = queue[1:]
@@ -186,6 +198,12 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 			result = append(result, path)
 		}
 		for _, included := range includedNames(body) {
+			for _, directory := range macros.add(filepath.Dir(path), included) {
+				findNextTo(directory.path, directory.name)
+			}
+			if included.computed {
+				continue
+			}
 			if included.quoted {
 				findNextTo(filepath.Dir(path), included.name)
 			} else {
@@ -194,6 +212,32 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 		}
 	}
 	return result, through, nil
+}
+
+// macroIncludes has the names that macros stand for, and the directories of files that include
+// what a macro stands for. The compiler looks there, rather than next to the definition.
+type macroIncludes struct {
+	names, directories []string
+}
+
+type nextTo struct{ path, name string }
+
+// add returns the combinations that this adds.
+func (m *macroIncludes) add(directory string, included includedName) []nextTo {
+	var result []nextTo
+	switch {
+	case included.computed && !slices.Contains(m.directories, directory):
+		m.directories = append(m.directories, directory)
+		for _, name := range m.names {
+			result = append(result, nextTo{directory, name})
+		}
+	case included.defined && included.quoted && !slices.Contains(m.names, included.name):
+		m.names = append(m.names, included.name)
+		for _, d := range m.directories {
+			result = append(result, nextTo{d, included.name})
+		}
+	}
+	return result
 }
 
 // parents returns the directories that a path goes through and leaves again. They have to
