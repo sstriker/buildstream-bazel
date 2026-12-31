@@ -81,7 +81,8 @@ func longName(name, names string) (string, error) {
 	if !isLong {
 		return strings.TrimSuffix(name, "/"), nil
 	}
-	start, err := strconv.Atoi(offset)
+	// Thin archives have an additional slash in the last column for names of 15 characters.
+	start, err := strconv.Atoi(strings.TrimRight(offset, " /"))
 	if err != nil || start < 0 || start > len(names) {
 		return "", fmt.Errorf("invalid name %q", name)
 	}

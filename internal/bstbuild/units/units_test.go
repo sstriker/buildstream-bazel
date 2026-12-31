@@ -3,6 +3,7 @@ package units
 import (
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -60,10 +61,12 @@ func TestStripOptions(t *testing.T) {
 func TestArchiveMembers(t *testing.T) {
 	t.Chdir(t.TempDir())
 	const long = "a_name_that_does_not_fit.o"
+	const exact = "characters_15.o"
 	write(t, "a.o", "odd")
 	write(t, long, "even")
+	write(t, exact, "exact")
 	for _, options := range []string{"rc", "rcT"} {
-		run(t, "ar", options, options+".a", "a.o", long)
+		run(t, "ar", options, options+".a", "a.o", long, exact)
 		data := read(t, options+".a")
 		if !IsArchive(data) {
 			t.Errorf("%s isn't an archive", options)
@@ -72,8 +75,9 @@ func TestArchiveMembers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(members) != 2 || members[0].Name != "a.o" || string(members[0].Data) != "odd" || members[1].Name != long || string(members[1].Data) != "even" {
-			t.Errorf("%s has %q", options, members)
+		want := []Member{{"a.o", []byte("odd")}, {long, []byte("even")}, {exact, []byte("exact")}}
+		if !reflect.DeepEqual(members, want) {
+			t.Errorf("%s has %q instead of %q", options, members, want)
 		}
 	}
 }

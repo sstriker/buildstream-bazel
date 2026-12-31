@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -164,7 +165,7 @@ func (s *standIn) link(args []string) error {
 		}
 		if r.Inputs[i], err = s.describe(path); err != nil {
 			// The actual one has a message for this.
-			return s.runActual(args)
+			return errors.Join(appendLines(s.state("log"), err.Error()), s.runActual(args))
 		}
 		compiled = compiled || len(r.Inputs[i].Recipes) > 0 || r.Inputs[i].Archive
 	}
