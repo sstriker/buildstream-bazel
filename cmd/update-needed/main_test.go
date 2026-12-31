@@ -22,7 +22,7 @@ esac
 exit 1
 `,
 	})
-	if err := run(directory, []string{"sh", directory + "/build", "build"}); err != nil {
+	if err := run(directory, nil, []string{"sh", directory + "/build", "build"}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(directory + "/needed.json")
@@ -37,7 +37,35 @@ exit 1
 	if want := `{"groups":{"a":32},"needed":{"a":["b"],"b":["c","integration:ldconfig"],"d":["b"]},"partly_known":[]}`; string(got) != want {
 		t.Errorf("got %s", got)
 	}
-	if err := run(directory, []string{"echo", "other error"}); err == nil || !strings.Contains(err.Error(), "other error") {
+	if err := run(directory, nil, []string{"echo", "other error"}); err == nil || !strings.Contains(err.Error(), "other error") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestSources(t *testing.T) {
+	directory := testtree.Write(t, t.TempDir(), map[string]string{
+		"elements.json": `{"elements": {"x/a.bst": {}, "y.bst:x/a.bst": {}}}`,
+		"needed.json":   `{"needed": {}, "sources": {"gone.bst": ["a.c"], "x/a.bst": ["a.c"]}}`,
+		"build": `#!/bin/sh
+case "$2" in
+@requested_sdk//x/a:a) echo 'NEEDED<{"sources": {"x/a.bst": ["a.c", "x/*.c"]}}>' ;;
+@requested_sdk//y.bst/x/a:a) echo 'NEEDED<{"sources": {"y.bst:x/a.bst": []}}>' ;;
+esac
+exit 1
+`,
+	})
+	command := []string{"sh", directory + "/build", "build"}
+	if err := run(directory, []string{"x/a.bst", "y.bst:x/a.bst"}, command); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(directory + "/needed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(strings.Fields(string(data)), ""), `{"needed":{},"sources":{"x/a.bst":["a.c","x/*.c"]}}`; got != want {
+		t.Errorf("got %s", got)
+	}
+	if err := run(directory, []string{"other.bst"}, command); err == nil {
+		t.Error("this doesn't exist")
 	}
 }

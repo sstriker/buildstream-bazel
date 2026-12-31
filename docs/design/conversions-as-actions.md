@@ -405,6 +405,20 @@ another attempt. From the third one on, a source that is needed brings along the
 directory for the same language, as GCC compiles dozens of programs that generate code. If the last one is reached, it gets the artifacts of all dependencies. The
 element then gets converted again after more edits than necessary.
 
+**Sources that are known to be needed.** The key `sources` of `needed.json` has those of which
+conversions need the contents, by element. Names like `gcc/*.cc` stand for all files of a
+directory with that extension. `narrow-sources` leaves these as they are, so the first attempt
+has them. An element that isn't in there takes more attempts, and so does one that needs others
+since. The result is the same. This is worth it for elements that compile many programs and run
+these. To update it, run this in the directory `bonanza`, which builds that element:
+
+```sh
+go run ../cmd/update-needed -sources bootstrap/build/gcc-stage1.bst freedesktop_sdk
+```
+
+A build can't return files to clients of Bonanza. So this builds the target of the element in
+`@requested_sdk`, which always fails with an error that has the list.
+
 **Artifacts.** Conversions use interfaces, so don't wait for others to compile. If one needs an
 actual artifact, for example to run a program, there are two cases. If `needed.json` has the
 element, only what it lists is an input, and the build fails if that isn't enough. Otherwise
@@ -448,7 +462,8 @@ libraries with that. The key `runs_programs` lists such elements. These have two
    that isn't part of the element. The same actions compile and link it: Distribute,
    Compile, Libraries and Link.
 2. The second one runs these programs. What it finds to compile and link refers to them, so
-   nothing gets compiled twice.
+   nothing gets compiled twice. It runs the same commands, so starts with all that the first
+   one asked for.
 
 **Elements that inspect what they build.** The GNU C library asks the linker which of its
 objects the loader of programs needs, and compiles those once more with other options. It also

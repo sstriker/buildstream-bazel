@@ -17,7 +17,9 @@
 // includes, so all of that remains. In return, this also leaves input of tools like
 // Bison without its code, as compiler-stand-in takes the place of these. The same goes
 // for data of tests and documentation, as dry-run-element notices if anything reads that.
-// If those tools do run, which the option run_tools tells, their input remains.
+// If those tools do run, which the option run_tools tells, their input remains. So does
+// what the option needed has, as earlier conversions asked for that. The names of these are
+// in kept.json.
 //
 // For configure-element, the option for_configure leaves out much more, as it takes few
 // files to find out what the system supports. All others consist of a line with a marker
@@ -47,9 +49,11 @@ type options struct {
 	ForConfigure bool   `json:"for_configure"`
 	Git          string `json:"git"`
 	KeepCode     bool   `json:"keep_code"`
-	ListCode     bool   `json:"list_code"`
-	RunTools     bool   `json:"run_tools"`
-	ListLinks    bool   `json:"list_links"`
+	// Needed has sources that remain as they are, see narrow.Patterns.
+	Needed    []string `json:"needed"`
+	ListCode  bool     `json:"list_code"`
+	RunTools  bool     `json:"run_tools"`
+	ListLinks bool     `json:"list_links"`
 }
 
 func (o *options) purpose() narrow.Purpose {
@@ -144,17 +148,17 @@ func write(o *options, root, output string) error {
 			return err
 		}
 	}
-	narrowed := []string{}
+	narrowed, kept := []string{}, []string{}
 	if o.ForConfigure {
 		err = narrow.ForConfigure(root)
 	} else if !o.KeepCode {
-		narrowed, err = narrow.Narrow(root, o.purpose())
+		narrowed, kept, err = narrow.Narrow(root, o.purpose(), o.Needed)
 	}
 	if err != nil {
 		return err
 	}
 	if o.ListCode {
-		if err := pyjson.WriteFile(output+"/narrowed.json", narrowed); err != nil {
+		if err := errors.Join(pyjson.WriteFile(output+"/narrowed.json", narrowed), pyjson.WriteFile(output+"/kept.json", kept)); err != nil {
 			return err
 		}
 	}

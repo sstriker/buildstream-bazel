@@ -199,3 +199,15 @@ func TestSecondConversion(t *testing.T) {
 		t.Error("this takes another attempt")
 	}
 }
+
+func TestNeededSources(t *testing.T) {
+	f := newFixture(t, "code")
+	f.write("narrowed/narrowed.json", `["a.c", "x/1.c", "x/2.c"]`)
+	f.write("narrowed/kept.json", `["x/3.c"]`)
+	f.check("attempt2")
+	f.write("other/result/needed_sources.json", `["x/1.c", "x/2.c"]`)
+	err := NeededSources("e.bst", "narrowed", append(f.attempts, "other"))
+	if want := `NEEDED<{"sources":{"e.bst":["a.c","x/*.c"]}}>`; err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+}

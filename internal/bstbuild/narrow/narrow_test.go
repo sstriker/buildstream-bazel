@@ -57,7 +57,7 @@ func TestNarrow(t *testing.T) {
 		forStandIn := purpose != ForConverter
 		root := t.TempDir()
 		write(t, root, sources)
-		narrowed, err := Narrow(root, purpose)
+		narrowed, _, err := Narrow(root, purpose, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestNarrowCrates(t *testing.T) {
 		"vendor/c/lib.rs": "mod d;\n", "vendor/c/.cargo-checksum.json": "{}",
 	}
 	write(t, root, files)
-	narrowed, err := Narrow(root, ForCompilerStandIn)
+	narrowed, _, err := Narrow(root, ForCompilerStandIn, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

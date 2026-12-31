@@ -5,6 +5,9 @@
 //	convert-in-steps attempt <inputs.json> <output>
 //	convert-in-steps combine <inputs.json> <output>
 //	convert-in-steps interface <output> <attempt>...
+//	convert-in-steps needed <element> <output of narrow-sources> <attempt>...
+//
+// The last one always fails, see [steps.NeededSources].
 package main
 
 import (
@@ -38,14 +41,16 @@ func run(command string, arguments []string, log *os.File) error {
 		return steps.Combine(in, arguments[1], log)
 	case "interface":
 		return steps.Interface(arguments[1:], arguments[0])
+	case "needed":
+		return steps.NeededSources(arguments[0], arguments[1], arguments[2:])
 	}
-	return errors.New("the first argument has to be provide, attempt, combine or interface")
+	return errors.New("the first argument has to be provide, attempt, combine, interface or needed")
 }
 
 func main() {
 	program.Main(func(log *os.File) error {
 		if len(os.Args) < 4 {
-			return errors.New("usage: convert-in-steps (provide|attempt|combine|interface) arguments")
+			return errors.New("usage: convert-in-steps (provide|attempt|combine|interface|needed) arguments")
 		}
 		return run(os.Args[1], os.Args[2:], log)
 	})

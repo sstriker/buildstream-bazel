@@ -12,6 +12,7 @@ BstElementInfo = provider(
     doc = "What others can use of an element.",
     fields = {
         "artifact": "Directory with all that it installs, in the format of internal/bstbuild/artifact.",
+        "attempts": "Outputs of narrow-sources and of the attempts of its first conversion, or None.",
         "interface": "The same with placeholders for what needs to be built, or None if there is no such thing.",
     },
 )
@@ -31,7 +32,7 @@ _EXECUTION_REQUIREMENTS = {"no-sandbox": "1"}
 def _prebuilt_element_impl(ctx):
     return [
         DefaultInfo(files = depset([ctx.file.artifact])),
-        BstElementInfo(artifact = ctx.file.artifact, interface = None),
+        BstElementInfo(artifact = ctx.file.artifact, attempts = None, interface = None),
     ]
 
 prebuilt_element = rule(
@@ -95,7 +96,7 @@ def _converted_element_impl(ctx):
         return output
 
     complete = narrow("complete", keep_code = True, list_code = True)
-    narrowed = narrow("narrowed", list_code = True, run_tools = True)
+    narrowed = narrow("narrowed", list_code = True, needed = ctx.attr.needed_sources, run_tools = True)
     git = [narrow("git_" + kind, git = kind) for kind in ["description", "repository"]] if ctx.attr.has_git else []
 
     def inputs_of(programs):
@@ -326,7 +327,7 @@ def _converted_element_impl(ctx):
     artifact = compile("", converted, programs)
     return [
         DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, interface = interface),
+        BstElementInfo(artifact = artifact, attempts = [narrowed] + (programs.attempts if programs else converted), interface = interface),
         OutputGroupInfo(interface = depset([interface])),
     ]
 
@@ -376,7 +377,7 @@ def _combined_element_impl(ctx):
             interface = combine("interface", ctx.file._filter_interface, [filtered], [], interface = filtered.path)
     return [
         DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, interface = interface),
+        BstElementInfo(artifact = artifact, attempts = None, interface = interface),
     ]
 
 # What rules for elements have in common.
@@ -414,6 +415,7 @@ converted_element = rule(
         "runs_programs": attr.bool(doc = "Whether it runs programs that it builds itself, and that take long to compile."),
         "integrates": attr.bool(doc = "Whether integration commands run in its sandbox."),
         "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
+        "needed_sources": attr.string_list(doc = "Sources that conversions need the contents of, as names or patterns like src/*.c. It takes them another attempt to ask for one that this lacks."),
         "staging": attr.string(mandatory = True, doc = "The parts of the element about its sources."),
         "_build_units": _tool("@converter_tools//:bin/build-units", allow_single_file = True),
         "_configure_tools": _tool("//:configure_tools"),
@@ -424,6 +426,29 @@ converted_element = rule(
         "_plan_integration": _tool("@converter_tools//:bin/plan-integration", allow_single_file = True),
         "_plan_tools": _tool("//:plan_tools"),
         "_replay_tools": _tool("//:replay_tools"),
+    },
+)
+
+def _requested_sources_impl(ctx):
+    output = ctx.actions.declare_file(ctx.label.name)
+    attempts = ctx.attr.element[BstElementInfo].attempts
+    ctx.actions.run(
+        mnemonic = "Requested",
+        arguments = ["needed", ctx.attr.element_name] + [a.path for a in attempts],
+        executable = ctx.file._convert_in_steps,
+        inputs = attempts,
+        outputs = [output],
+        progress_message = "Requested by {}".format(ctx.attr.element_name),
+    )
+    return [DefaultInfo(files = depset([output]))]
+
+requested_sources = rule(
+    implementation = _requested_sources_impl,
+    doc = """Tells which sources the conversion of an element needed. This always fails, see cmd/update-needed.""",
+    attrs = {
+        "element": attr.label(mandatory = True, providers = [BstElementInfo], doc = "A converted_element()."),
+        "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+        "_convert_in_steps": _tool("@converter_tools//:bin/convert-in-steps", allow_single_file = True),
     },
 )
 
@@ -508,7 +533,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, prebuilt, runs_programs, sources):
+def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_sources, prebuilt, runs_programs, sources):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -522,6 +547,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
       integrates: Whether integration commands run in its sandbox.
       modules: Names of repositories with programs that stage these.
       needed: Which elements it needs the artifact of, or None if that isn't known.
+      needed_sources: Which sources its conversion needs the contents of, as far as that is known.
       prebuilt: The names of elements that have a prebuilt_element().
       runs_programs: Whether it runs large programs that it builds itself.
       sources: Name of the repository with its sources.
@@ -551,7 +577,13 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
                 "groups": groups,
                 "integrates": integrates,
                 "needed": needed or [],
+                "needed_sources": needed_sources,
                 "runs_programs": runs_programs,
                 "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
             }
     return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))
+
+def requests_build_file(name):
+    """Returns the BUILD file with the requested_sources() of an element that has a converted_element()."""
+    attributes = {"name": _package(name).rpartition("/")[2], "element": "@action_sdk" + _target(name), "element_name": name}
+    return """load("@bonanza_rules//:element_actions.bzl", "requested_sources")\n\n""" + _call("requested_sources", attributes)

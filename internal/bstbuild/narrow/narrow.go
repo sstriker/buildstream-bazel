@@ -170,14 +170,16 @@ const (
 	ForCompilerStandIn
 )
 
-// Narrow leaves out code, and returns the names of files that are left without it.
-func Narrow(root string, purpose Purpose) ([]string, error) {
+// Narrow leaves out code, and returns the names of files that are left without it. It does
+// not do so for those that are needed according to earlier conversions, see [Patterns]. It
+// returns the names of these as well.
+func Narrow(root string, purpose Purpose, needed []string) (result, kept []string, err error) {
 	forStandIn := purpose != ForConverter
 	keep, err := findConfiguredSources(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	result := []string{}
+	result, kept = []string{}, []string{}
 	err = artifact.Walk(root, func(file string, entry fs.DirEntry) error {
 		base := entry.Name()
 		if entry.IsDir() {
@@ -203,6 +205,10 @@ func Narrow(root string, purpose Purpose) ([]string, error) {
 		if !entry.Type().IsRegular() || !(isCode || isGrammar || isData || isRust) || keep.match(base) {
 			return nil
 		}
+		if matches(needed, file) {
+			kept = append(kept, file)
+			return nil
+		}
 		contents, err := os.ReadFile(root + "/" + file)
 		if err != nil {
 			return err
@@ -224,7 +230,8 @@ func Narrow(root string, purpose Purpose) ([]string, error) {
 		return rewrite(root+"/"+file, contents)
 	})
 	slices.Sort(result)
-	return result, err
+	slices.Sort(kept)
+	return result, kept, err
 }
 
 // remaining returns the lines of a file that conversions need.

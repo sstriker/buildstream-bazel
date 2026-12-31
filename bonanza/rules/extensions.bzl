@@ -6,7 +6,7 @@ load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
 load(":compilers.bzl", "compiler_name")
-load(":element_actions.bzl", "action_build_file", "action_elements", "compiler_parts", "has_actions", "prebuilt_elements")
+load(":element_actions.bzl", "action_build_file", "action_elements", "compiler_parts", "has_actions", "prebuilt_elements", "requests_build_file")
 load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
@@ -477,12 +477,23 @@ def _elements_impl(module_ctx):
                 integrates = element["type"] == "build" and runs_integration(element, elements),
                 modules = source_programs(element),
                 needed = needed.get(name),
+                needed_sources = known.get("sources", {}).get(name, []),
                 prebuilt = prebuilt,
                 runs_programs = name in known.get("runs_programs", []),
                 sources = sources_name(name),
             )
             for name, element in elements.items()
             if name in prebuilt or has_actions(element)
+        },
+    )
+
+    # These always fail, so are not in the same repository.
+    action_elements(
+        name = "requested_sdk",
+        build_files = {
+            name.removesuffix(".bst").replace(":", "/"): requests_build_file(name)
+            for name, element in elements.items()
+            if element["type"] == "build" and name not in prebuilt and has_actions(element)
         },
     )
     _elements_hub(

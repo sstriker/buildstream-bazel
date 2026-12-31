@@ -1,6 +1,6 @@
 // Command update-needed updates needed.json of a project, after a build of all its elements.
 //
-//	update-needed <directory of needed.json and elements.json> [<command>...]
+//	update-needed [-sources <element>]... <directory of needed.json and elements.json> [<command>...]
 //
 // The command is the one to build with, up to and including "build". The default is
 // bonanza_bazel build. It gets run in the current directory.
@@ -17,15 +17,23 @@
 // Elements in partly_known are ones that this hasn't been done for since there are interfaces
 // of elements that filter others, or that use Autotools, Make or scripts. This also prints which
 // interfaces aren't accurate, and don't get used for that reason.
+//
+// With -sources, this instead updates which sources the conversion of an element needs the
+// contents of. That is for conversions that are actions, see bonanza/rules/element_actions.bzl.
+// Each time that one asks for more, it takes another attempt. That matters most to elements
+// that compile and run many programs. It takes a build of just that element. A list that is
+// out of date costs such an attempt again, but doesn't affect the result.
 package main
 
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,6 +47,7 @@ const parts = 8
 // findings is what the error of a needed_elements() has.
 type findings struct {
 	Needed      map[string][]string `json:"needed"`
+	Sources     map[string][]string `json:"sources"`
 	Differences map[string][]string `json:"differences"`
 }
 
@@ -83,7 +92,43 @@ func merge(known map[string]json.RawMessage, found map[string][]string, elements
 	return len(result), changed, err
 }
 
-func run(directory string, command []string) error {
+// build returns what is in the error of a target that always fails.
+func build(command []string, target string) (findings, error) {
+	output, err := exec.Command(command[0], append(slices.Clone(command[1:]), target)...).CombinedOutput()
+	result, ok := parse(output)
+	if !ok {
+		return result, fmt.Errorf("%s\ncould not build %s: %v", output[max(0, len(output)-4000):], target, err)
+	}
+	return result, nil
+}
+
+// findSources updates the contents of needed.json with the sources that conversions need.
+func findSources(known map[string]json.RawMessage, names []string, elements map[string]json.RawMessage, command []string) error {
+	sources := map[string][]string{}
+	if data := known["sources"]; data != nil {
+		if err := json.Unmarshal(data, &sources); err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
+		if elements[name] == nil {
+			return fmt.Errorf("there is no element %s", name)
+		}
+		directory := strings.ReplaceAll(strings.TrimSuffix(name, ".bst"), ":", "/")
+		found, err := build(command, "@requested_sdk//"+directory+":"+path.Base(directory))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s needs %d files or patterns, of which %d were known\n", name, len(found.Sources[name]), len(sources[name]))
+		sources[name] = found.Sources[name]
+	}
+	maps.DeleteFunc(sources, func(name string, files []string) bool { return elements[name] == nil || len(files) == 0 })
+	var err error
+	known["sources"], err = json.Marshal(sources)
+	return err
+}
+
+func run(directory string, sourcesOf, command []string) error {
 	var known map[string]json.RawMessage
 	var project struct {
 		Elements map[string]json.RawMessage `json:"elements"`
@@ -91,14 +136,18 @@ func run(directory string, command []string) error {
 	if err := errors.Join(pyjson.ReadFile(directory+"/needed.json", &known), pyjson.ReadFile(directory+"/elements.json", &project)); err != nil {
 		return err
 	}
+	if len(sourcesOf) > 0 {
+		if err := findSources(known, sourcesOf, project.Elements, command); err != nil {
+			return err
+		}
+		return write(directory, known)
+	}
 	found, differences := map[string][]string{}, map[string][]string{}
 	for i := range parts {
 		target := fmt.Sprintf("@needed_%d//:needed", i)
-		// This always fails.
-		output, err := exec.Command(command[0], append(slices.Clone(command[1:]), target)...).CombinedOutput()
-		part, ok := parse(output)
-		if !ok {
-			return fmt.Errorf("%s\ncould not build %s: %v", output[max(0, len(output)-4000):], target, err)
+		part, err := build(command, target)
+		if err != nil {
+			return err
 		}
 		maps.Copy(found, part.Needed)
 		maps.Copy(differences, part.Differences)
@@ -107,11 +156,7 @@ func run(directory string, command []string) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(known, "", " ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(directory+"/needed.json", append(data, '\n'), 0o644); err != nil {
+	if err := write(directory, known); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(differences)) {
@@ -121,16 +166,30 @@ func run(directory string, command []string) error {
 	return nil
 }
 
+func write(directory string, known map[string]json.RawMessage) error {
+	data, err := json.MarshalIndent(known, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(directory+"/needed.json", append(data, '\n'), 0o644)
+}
+
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "usage: %s <directory of needed.json and elements.json> [<command>...]\n", os.Args[0])
+	var sourcesOf []string
+	flag.Func("sources", "an element to update the needed sources of (repeatable)", func(name string) error {
+		sourcesOf = append(sourcesOf, name)
+		return nil
+	})
+	flag.Parse()
+	if flag.NArg() < 1 {
+		fmt.Fprintf(os.Stderr, "usage: %s [-sources <element>]... <directory of needed.json and elements.json> [<command>...]\n", os.Args[0])
 		os.Exit(2)
 	}
-	command := os.Args[2:]
+	command := flag.Args()[1:]
 	if len(command) == 0 {
 		command = []string{"bonanza_bazel", "build"}
 	}
-	if err := run(os.Args[1], command); err != nil {
+	if err := run(flag.Arg(0), sourcesOf, command); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
