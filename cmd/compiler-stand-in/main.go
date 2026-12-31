@@ -16,7 +16,7 @@
 //   - Programs that the build runs, like those that generate code. The dynamic
 //     loader of placeholders for programs is this program, so running one has it
 //     compile what the program consists of, replace the file, and run that.
-//   - Tests of what the compiler or system supports. See isTest.
+//   - Tests of what the compiler, the system or a library of the project supports. See isTest.
 //
 // It takes the place of programs that generate files in addition, for as far as a
 // recognizer in internal/recognize tells what these would write. Those have to be

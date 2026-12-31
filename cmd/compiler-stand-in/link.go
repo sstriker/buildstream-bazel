@@ -203,7 +203,26 @@ func (s *standIn) link(args []string) error {
 	if err := os.Remove(output); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.WriteFile(output, fillTemplate(template, strings.TrimPrefix(content, units.Marker)), 0o777)
+	name := strings.TrimPrefix(content, units.Marker)
+	if isTest(output) {
+		if err := s.tryLink(name); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(output, fillTemplate(template, name), 0o777)
+}
+
+// tryLink links for a check of whether something is in a library that the project builds
+// itself, like those that MPFR does for GMP as part of GCC. A placeholder of the library
+// has no symbols. What the check compiled itself is an actual object already.
+func (s *standIn) tryLink(name string) error {
+	// Programs of recipes get run directly, rather than being in the place of others.
+	plain := newStandIn(s.directory)
+	if err := plain.compileFor(name); err != nil {
+		return err
+	}
+	_, err := plain.create(name)
+	return err
 }
 
 // storeOthers stores the contents of files of the project, such as version scripts.

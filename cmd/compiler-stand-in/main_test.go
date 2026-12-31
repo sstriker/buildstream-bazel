@@ -280,6 +280,41 @@ func TestCheck(t *testing.T) {
 }
 
 // TestOwnCompiler builds a compiler, and then a file with that.
+// TestCheckOfLibrary has a check of whether a library that got built has a function, like that
+// of a project in a subdirectory. Nothing runs the output.
+func TestCheckOfLibrary(t *testing.T) {
+	const check = "int %s(void);\nint main(void) { return %s(); }\n"
+	p := newProject(t, map[string]string{
+		"Makefile":        "all: lib.a\n\tsh ./configure > result\nlib.a: a.o b.o\n\tar qc $@ $^\n",
+		"a.c":             "int present(void) { return 0; }\n",
+		"b.c":             "int another(void) { return 0; }\n",
+		"conftest_yes.c":  strings.ReplaceAll(check, "%s", "present"),
+		"conftest_no.c":   strings.ReplaceAll(check, "%s", "absent"),
+		"conftest_none.c": "int main(void) { return 0; }\n",
+		"configure":       "for n in yes no none; do gcc -o conftest conftest_$n.c lib.a 2>> log && echo $n; done; true\n",
+	})
+	if output, err := p.run("make"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	expectList(t, "checks that succeeded", strings.Fields(p.read("result")), "yes", "none")
+	if !strings.Contains(p.read("log"), "absent") {
+		t.Error("the check didn't get the message of the linker")
+	}
+	if !p.isPlaceholder("a.o") {
+		t.Error("a.o is not a placeholder")
+	}
+	// It has to start again with the contents of sources, rather than have the wrong outcome.
+	p.write("../narrowed", "a.c\nb.c")
+	p.write("a.c", "")
+	p.write("b.c", "")
+	if output, err := p.run("sh", "-c", "rm -rf lib.a *.o ../state/actual; make"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	needed := strings.Fields(p.read("../state/needed_sources"))
+	slices.Sort(needed)
+	expectList(t, "needed sources", slices.Compact(needed), "a.c", "b.c")
+}
+
 func TestOwnCompiler(t *testing.T) {
 	files := map[string]string{
 		"Makefile": "b.o: b.c stage/cc1\n\tgcc -Bstage/ -O2 -c b.c\nstage/cc1: cc1.o other.o\n\tmkdir -p stage\n\tgcc -o $@ cc1.o other.o\n",
