@@ -246,7 +246,7 @@ func CompileCrates(s *actionbox.Sandbox, root, rootfs, group, output string) err
 	if err := errors.Join(os.MkdirAll(output, 0o755), pyjson.ReadFile(group+"/crates.json", &names)); err != nil || len(names) == 0 {
 		return err
 	}
-	l := &linker{units: group, created: map[string]string{}, placed: map[string]string{}}
+	l := newLinker(group)
 	var err error
 	if l.recipes, err = units.LoadRecipes(group); err != nil {
 		return err
@@ -254,6 +254,7 @@ func CompileCrates(s *actionbox.Sandbox, root, rootfs, group, output string) err
 	if l.box, err = newBox(s, root, rootfs); err != nil {
 		return err
 	}
+	defer l.remove()
 	if artifact.Exists(group + "/libraries") {
 		if err := l.stageLibraries(group + "/libraries"); err != nil {
 			return err
@@ -312,14 +313,14 @@ func (l *linker) prepareCrate(r *units.Recipe) error {
 		if err != nil {
 			return err
 		}
-		if name, err := l.place(paths[0], i.Path, id); err != nil {
+		if name, err := l.place(paths[0], i.Path, id, share); err != nil {
 			return err
 		} else if name != i.Path {
 			return fmt.Errorf("several crates use a different %s", i.Path)
 		}
 	}
 	for name, digest := range r.Files {
-		if _, err := l.place(l.units+"/contents/"+digest, name, digest); err != nil {
+		if _, err := l.place(l.units+"/contents/"+digest, name, digest, files.CopyContents); err != nil {
 			return err
 		}
 	}

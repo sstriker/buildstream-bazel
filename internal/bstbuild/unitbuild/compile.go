@@ -29,6 +29,7 @@ func Compile(s *actionbox.Sandbox, root, rootfs, group, output string) error {
 	if err != nil {
 		return err
 	}
+	defer b.remove()
 	if err := b.overlay(group + "/root"); err != nil {
 		return err
 	}

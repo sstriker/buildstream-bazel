@@ -45,14 +45,28 @@ type linker struct {
 	created map[string]string
 	// maps has those of what the linker describes these in, by the same identifiers.
 	maps map[string]string
+	// archives has the paths of those that this created, by what these consist of. All
+	// compilers of GCC are linked with the same large one.
+	archives map[string]string
 	// placed tells what is at a path in the sandbox, for as far as this put it there.
 	placed map[string]string
 	count  int
 }
 
+func newLinker(directory string) *linker {
+	return &linker{
+		units:    directory,
+		created:  map[string]string{},
+		maps:     map[string]string{},
+		archives: map[string]string{},
+		placed:   map[string]string{},
+	}
+}
+
 // Link links everything that the element installs, and creates its artifact.
 func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output string) error {
-	l := &linker{units: in.Units, programs: in.Programs, created: map[string]string{}, maps: map[string]string{}, placed: map[string]string{}}
+	l := newLinker(in.Units)
+	l.programs = in.Programs
 	var err error
 	if l.index, err = units.LoadIndex(in.Units); err != nil {
 		return err
@@ -63,6 +77,7 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 	if l.box, err = newBox(s, root, rootfs); err != nil {
 		return err
 	}
+	defer l.remove()
 	if err := l.stageLibraries(in.Libraries); err != nil {
 		return err
 	}
@@ -259,6 +274,10 @@ func (l *linker) createOne(id string) error {
 
 // archive creates one with the names that members have. There can be several of the same.
 func (l *linker) archive(i *units.Input) (string, error) {
+	id, err := key(i)
+	if err != nil || l.archives[id] != "" {
+		return l.archives[id], err
+	}
 	r, err := l.driver(i)
 	if err != nil {
 		return "", err
@@ -276,7 +295,7 @@ func (l *linker) archive(i *units.Input) (string, error) {
 		}
 		for part, from := range paths {
 			member := fmt.Sprintf("%s/%d.%d/%s", directory, number, part, path.Base(m.Path))
-			if err := files.CopyContents(from, l.output(member)); err != nil {
+			if err := share(from, l.output(member)); err != nil {
 				return "", err
 			}
 			members = append(members, outputs+"/"+member)
@@ -286,8 +305,24 @@ func (l *linker) archive(i *units.Input) (string, error) {
 	if err := os.WriteFile(l.output(list), quoteList(members), 0o644); err != nil {
 		return "", err
 	}
-	_, err = l.run("/", r.Environment, archiver, "qcsD", outputs+"/"+output, "@"+outputs+"/"+list)
-	return l.output(output), err
+	if _, err := l.run("/", r.Environment, archiver, "qcsD", outputs+"/"+output, "@"+outputs+"/"+list); err != nil {
+		return "", err
+	}
+	l.archives[id] = l.output(output)
+	return l.archives[id], os.RemoveAll(l.output(directory))
+}
+
+// share has a file be at another path too, for programs that only read it. Copies of all
+// objects of a compiler take gigabytes.
+func share(from, to string) error {
+	if err := os.MkdirAll(path.Dir(to), 0o755); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(from); err == nil && info.Mode().IsRegular() && os.Link(from, to) == nil {
+		return nil
+	}
+	// Such as when that is on another file system.
+	return files.CopyContents(from, to)
 }
 
 // quoteList returns the contents of a file with arguments.
@@ -306,8 +341,8 @@ func quoteList(names []string) []byte {
 }
 
 // place has a file be at the path that it had during the build. If that is in use for
-// another one, it returns the path of a copy.
-func (l *linker) place(from, name, key string) (string, error) {
+// another one, it returns another path. It adds the file with [share] or [files.CopyContents].
+func (l *linker) place(from, name, key string, add func(from, to string) error) (string, error) {
 	if l.placed[name] == key {
 		return name, nil
 	}
@@ -315,7 +350,11 @@ func (l *linker) place(from, name, key string) (string, error) {
 		name = outputs + "/" + l.new("-other") + "/" + path.Base(name)
 	}
 	l.placed[name] = key
-	return name, l.copy(from, name)
+	full, err := l.replace(name)
+	if err != nil {
+		return "", err
+	}
+	return name, add(from, full)
 }
 
 func key(i *units.Input) (string, error) {
@@ -351,7 +390,7 @@ func (l *linker) link(id string, r *units.Recipe) (string, error) {
 			if part > 0 {
 				original = fmt.Sprintf("%s.%d.o", i.Path, part)
 			}
-			name, err := l.place(from, original, fmt.Sprint(id, part))
+			name, err := l.place(from, original, fmt.Sprint(id, part), share)
 			switch {
 			case err != nil:
 				return "", err
@@ -371,15 +410,16 @@ func (l *linker) link(id string, r *units.Recipe) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if _, err := l.place(source, name, id); err != nil {
+		if _, err := l.place(source, name, id, files.CopyContents); err != nil {
 			return "", err
 		}
 	}
+	// This changes their mode, so these are copies.
 	if err := l.makeExecutable(r); err != nil {
 		return "", err
 	}
 	for name, digest := range r.Files {
-		if _, err := l.place(l.units+"/contents/"+digest, name, digest); err != nil {
+		if _, err := l.place(l.units+"/contents/"+digest, name, digest, files.CopyContents); err != nil {
 			return "", err
 		}
 	}

@@ -40,6 +40,11 @@ func newBox(s *actionbox.Sandbox, root, rootfs string) (*box, error) {
 	return &box{tree, rootfs, temporary}, os.Mkdir(temporary+"/units", 0o755)
 }
 
+// remove deletes what commands wrote, which is a lot for elements like GCC.
+func (b *box) remove() {
+	_ = errors.Join(os.RemoveAll(b.temporary), os.RemoveAll(b.tree.Root))
+}
+
 // output returns the path of a file that a command wrote.
 func (b *box) output(name string) string {
 	return b.temporary + strings.TrimPrefix(outputs, "/tmp") + "/" + name

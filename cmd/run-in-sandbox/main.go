@@ -37,6 +37,7 @@ func run(file, root, directory, rootfs string, command []string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = errors.Join(os.RemoveAll(temporary), os.RemoveAll(tree.Root)) }()
 	// The execution root itself can be below what the other directory takes the place of.
 	if below, ok := strings.CutPrefix(root, "/tmp/"); ok {
 		if err := os.MkdirAll(temporary+"/"+below, 0o755); err != nil {
