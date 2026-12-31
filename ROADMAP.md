@@ -124,15 +124,14 @@ transition cleanly.
     everything starts from are left. This includes the compilers. GCC compiles its libraries
     with itself, so it needs two conversions, which so far only a small project had. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
-    has the order of steps. `@action_sdk` has the elements that use Autotools, CMake, Make,
-    Meson, Python or scripts, most of which so far only got built locally. Next are compilers,
-    starting with Binutils. The stand-in only takes the place of GCC, so other languages take
-    more:
+    has the order of steps. `@action_sdk` has the elements that use Autotools, Cargo, CMake,
+    Make, Meson, Python or scripts, most of which so far only got built locally. Next are
+    compilers, starting with Binutils. Other languages than C, C++ and Rust take more:
     - Conversions of the four elements in Go compile these as a whole. Go could tell what
       it would run (`go build -n`).
-    - The 11 elements with crates, and Rust itself, have no actions yet. Cargo can run a
-      stand-in for `rustc` (`RUSTC_WRAPPER`). Crates depend on each other, so compiling
-      them takes several rounds of actions.
+    - So do those of projects that run `rustc` without Cargo, such as Mesa with Meson.
+    - Rust itself, which builds a compiler and then runs that.
+    - The 14 elements with crates have yet to be built this way.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).

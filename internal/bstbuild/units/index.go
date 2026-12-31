@@ -57,6 +57,9 @@ type Installed struct {
 func Normalize(r *Recipe) {
 	r.Environment = slices.DeleteFunc(r.Environment, func(v string) bool {
 		variable, _, _ := strings.Cut(v, "=")
+		if r.Crate != nil {
+			return ofBuild[variable] || strings.HasPrefix(variable, "COLLECT_")
+		}
 		return !variables[variable]
 	})
 	slices.Sort(r.Environment)
@@ -74,6 +77,12 @@ func Normalize(r *Recipe) {
 var variables = map[string]bool{
 	"C_INCLUDE_PATH": true, "COLLECT_GCC": true, "COLLECT_GCC_OPTIONS": true, "COMPILER_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true, "LANG": true, "LC_ALL": true,
 	"LD_LIBRARY_PATH": true, "LD_RUN_PATH": true, "LIBRARY_PATH": true, "OBJC_INCLUDE_PATH": true, "PATH": true, "SOURCE_DATE_EPOCH": true,
+}
+
+// ofBuild are the ones to leave out for crates, of which code can use any variable.
+var ofBuild = map[string]bool{
+	"_": true, "CARGO_MAKEFLAGS": true, "COMPILER_PATH": true, "DESTDIR": true, "LD_DEBUG": true, "LD_DEBUG_OUTPUT": true, "LD_PRELOAD": true, "MAKEFLAGS": true, "MAKELEVEL": true, "MAKEOVERRIDES": true,
+	"MAKE_TERMERR": true, "MAKE_TERMOUT": true, "MFLAGS": true, "NINJA_STATUS": true, "OLDPWD": true, "PWD": true, "RUSTC_WORKSPACE_WRAPPER": true, "RUSTC_WRAPPER": true, "SHLVL": true,
 }
 
 // temporary matches the start of names that the compiler driver chooses at random.
@@ -130,12 +139,16 @@ func (w *Writer) AddInstalled(name string, data []byte) error {
 		return err
 	}
 	placeholder := data
-	if input.Archive {
+	if IsArchive(data) {
 		members, err := ArchiveMembers(name, data)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(input.Members, func(m *Input) bool { return len(m.Recipes) > 0 })
+		// It could be the placeholder of a crate.
+		i := 0
+		if input.Archive {
+			i = slices.IndexFunc(input.Members, func(m *Input) bool { return len(m.Recipes) > 0 })
+		}
 		if i < 0 {
 			return fmt.Errorf("%s has no placeholders", name)
 		}

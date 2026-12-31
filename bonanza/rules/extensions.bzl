@@ -456,8 +456,12 @@ def _elements_impl(module_ctx):
             repository = "needed_{}".format(i),
         )
     prebuilt = prebuilt_elements(elements, lock["order"])
-    compilers = known.get("compilers", {})
-    compilers = {name: compilers[name] for name in lock["order"] if name in compilers}
+
+    def compilers_of(key):
+        compilers = known.get(key, {})
+        return {name: compilers[name] for name in lock["order"] if name in compilers}
+
+    compilers, rust_compilers = compilers_of("compilers"), compilers_of("rust_compilers")
     action_elements(
         name = "action_sdk",
         build_files = {
@@ -466,7 +470,7 @@ def _elements_impl(module_ctx):
                 element,
                 artifact = artifacts[name],
                 base = base,
-                compiler = compiler_parts(element, compilers),
+                compiler = compiler_parts(element, compilers, rust_compilers),
                 environment = action_environment(element),
                 groups = known.get("groups", {}).get(name, 8),
                 integrates = element["type"] == "build" and runs_integration(element, elements),

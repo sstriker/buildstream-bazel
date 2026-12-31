@@ -29,6 +29,8 @@ type LinkInputs struct {
 	Libraries string
 	// Objects has the output of each group.
 	Objects []string
+	// Crates has the output of each group, by round.
+	Crates [][]string
 	// Programs has those that the element itself built before, by their identifier.
 	Programs string
 }
@@ -68,6 +70,9 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 		}
 		l.created[id] = in.Objects[groupOf(id, len(in.Objects))] + "/" + id + ".o"
 	}
+	if err := l.addCrates(in.Crates); err != nil {
+		return err
+	}
 	if in.Programs != "" {
 		if err := files.Visit(in.Programs, func(id string, _ fs.DirEntry) error {
 			l.created[id] = in.Programs + "/" + id
@@ -93,6 +98,26 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 	}
 	maps.Copy(built, records)
 	return assemble.Assemble(in.Interface, built, output)
+}
+
+// addCrates adds the outputs of crates that something else than another one uses.
+func (l *linker) addCrates(outputs [][]string) error {
+	var s *schedule
+	for id, r := range l.recipes {
+		if r.Part == "" {
+			continue
+		}
+		if len(outputs) == 0 {
+			return errors.New("the element has crates, but no actions for these")
+		}
+		if s == nil {
+			s = newSchedule(l.recipes, len(outputs), len(outputs[0]))
+		}
+		crate := s.uses(r)[0]
+		at := s.positions[crate]
+		l.created[id] = outputs[at.round][at.group] + "/" + crate + "/" + r.Part
+	}
+	return nil
 }
 
 func (l *linker) stageLibraries(directory string) error {

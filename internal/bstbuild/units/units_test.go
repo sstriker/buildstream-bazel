@@ -137,3 +137,18 @@ func TestWriter(t *testing.T) {
 		t.Error("a recipe refers to a file that is gone")
 	}
 }
+
+// TestDescribePart describes the placeholder for a static library that is an output of a crate.
+func TestDescribePart(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const id = "0123456789abcdef0123456789abcdef"
+	write(t, PartMember, "\x7fELF"+Marker+id+"\n")
+	run(t, "ar", "rc", "x.a", PartMember)
+	input, err := Describe("/build/x.a", read(t, "x.a"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.Archive || !slices.Equal(input.Recipes, []string{id}) || input.Path != "/build/x.a" {
+		t.Errorf("unexpected input: %+v", input)
+	}
+}

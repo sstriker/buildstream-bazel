@@ -87,7 +87,7 @@ func (s *standIn) compilations(name string) (map[string]*units.Recipe, error) {
 		if err != nil {
 			return err
 		}
-		if r.Compiler != "" {
+		if r.Compiler != "" || r.Crate != nil {
 			result[name] = r
 		}
 		for _, i := range r.Inputs {
@@ -110,7 +110,11 @@ func (s *standIn) compileFor(name string) error {
 	maps.DeleteFunc(recipes, func(name string, _ *units.Recipe) bool { return s.isCreated(name) })
 	var failures []error
 	for _, r := range recipes {
-		if err := s.needSource(r.Source); err != nil {
+		if r.Crate != nil {
+			if err := s.needCrate(r); err != nil {
+				failures = append(failures, err)
+			}
+		} else if err := s.needSource(r.Source); err != nil {
 			failures = append(failures, err)
 		} else if body, err := s.readCode(r.Source); err == nil && bytes.Contains(body, []byte(generatedMarker)) {
 			failures = append(failures, fmt.Errorf("%s is the output of a stand-in", r.Source), s.needGenerated(body))
@@ -224,8 +228,14 @@ func (s *standIn) create(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if r.Part != "" {
+		created, err := s.create(r.Inputs[0].Recipes[0])
+		return filepath.Join(created, r.Part), err
+	}
 	output := filepath.Join(directory, "object.o")
-	if r.Linker != "" {
+	if r.Crate != nil {
+		output = filepath.Join(directory, "crate")
+	} else if r.Linker != "" {
 		output = filepath.Join(directory, outputName(r))
 	}
 	if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -252,9 +262,12 @@ func (s *standIn) create(name string) (string, error) {
 	}
 	// Look for the assembler and archiver that the driver uses.
 	s = &standIn{directory: s.directory, root: s.root, driver: r.Driver}
-	if r.Linker != "" {
+	switch {
+	case r.Crate != nil:
+		err = s.compileCrate(r, directory, temporary)
+	case r.Linker != "":
 		err = s.linkActual(r, name, directory, temporary)
-	} else {
+	default:
 		err = s.compileActual(r, directory, temporary)
 	}
 	if err != nil {

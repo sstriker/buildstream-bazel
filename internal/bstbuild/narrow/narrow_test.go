@@ -184,3 +184,21 @@ func TestIgnoreChanges(t *testing.T) {
 		t.Errorf("the index has %q", files)
 	}
 }
+
+func TestNarrowCrates(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"a/src/lib.rs": "mod x;\n#[path = \"y.rs\"]\nmod z;\nconst A: &str = include_str!(\"../b\"); // text\n", "a/build.rs": "fn main() {}\n",
+		"vendor/c/lib.rs": "mod d;\n", "vendor/c/.cargo-checksum.json": "{}",
+	}
+	write(t, root, files)
+	narrowed, err := Narrow(root, ForCompilerStandIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(narrowed, []string{"a/src/lib.rs"}) {
+		t.Errorf("narrowed %q", narrowed)
+	}
+	files["a/src/lib.rs"] = "#[path = \"y.rs\"\ninclude_str!(\"../b\"/* " + artifact.Marker + "a/src/lib.rs */\n"
+	checkFiles(t, root, files)
+}

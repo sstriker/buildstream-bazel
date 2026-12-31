@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -464,5 +465,34 @@ exit 3
 	}
 	if !strings.Contains(reads, "/c.h") || strings.Contains(reads, "missing") || strings.Contains(reads, "written") {
 		t.Errorf("unexpected reads: %s", reads)
+	}
+}
+
+func TestBuildTracer_CreateBelow(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "build-tracer")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = mustDir(t)
+	if err := build.Run(); err != nil {
+		t.Fatalf("go build: %v", err)
+	}
+	source, below := t.TempDir(), t.TempDir()
+	program := filepath.Join(t.TempDir(), "create")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho >> "+source+"/runs\necho \"${1##*/}\" > \"$1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"BUILD_TRACER_STOP_READS=", "BUILD_TRACER_STOP_READS=1"} {
+		cmd := exec.Command(bin, "--out", filepath.Join(t.TempDir(), "trace"), "--source-root", source, "--create-below", below, "--create-with", program, "--",
+			"/bin/sh", "-c", `read a < "$1/a"; read b < "$1/a"; read c < "$1/c"; echo $a $b $c; exit 3`, "sh", below)
+		cmd.Env = append(os.Environ(), mode)
+		out, err := cmd.Output()
+		if cmd.ProcessState.ExitCode() != 3 || string(out) != "a a c\n" {
+			t.Errorf("%s: %v: %q", mode, err, out)
+		}
+		if runs, err := os.ReadFile(source + "/runs"); err != nil || len(runs) != 2 {
+			t.Errorf("%s: got run %d times", mode, len(runs))
+		}
+		if err := errors.Join(os.Remove(below+"/a"), os.Remove(below+"/c"), os.Remove(source+"/runs")); err != nil {
+			t.Error(err)
+		}
 	}
 }

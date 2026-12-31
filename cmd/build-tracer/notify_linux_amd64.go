@@ -172,6 +172,7 @@ func hungUp(fd int) bool {
 func handleOpen(listener int, n *notification, w io.Writer, reads *readRecorder) {
 	pid, flags := int(n.pid), n.args[2]
 	path := resolveOpenPath(pid, int32(n.args[0]), readCString(pid, uintptr(n.args[1]), 4096))
+	reads.create.open(path)
 	if path == "" || !reads.wants(path, flags) || !canOpen(pid, path, flags) {
 		return
 	}

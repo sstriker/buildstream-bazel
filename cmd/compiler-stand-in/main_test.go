@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -113,12 +114,12 @@ func newProject(t *testing.T, files map[string]string) *project {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, output)
 	}
-	for _, name := range []string{"bin", "state"} {
+	for _, name := range []string{"bin", "state", "state/libraries"} {
 		if err := os.Mkdir(filepath.Join(directory, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"cc1", "cc1plus", "collect2"} {
+	for _, name := range []string{"cc1", "cc1plus", "collect2", libraryCreator} {
 		if err := os.Symlink("../stand-in", filepath.Join(directory, "bin", name)); err != nil {
 			t.Fatal(err)
 		}
@@ -247,6 +248,14 @@ func TestLoadedLibrary(t *testing.T) {
 	})
 	if output, err := p.run("make"); err == nil {
 		t.Errorf("a placeholder got loaded: %s", output)
+	}
+	// It tells what to create, which build-tracer has happen as the program opens that.
+	path := regexp.MustCompile(regexp.QuoteMeta(p.directory) + "/state/libraries/[0-9a-f]+").FindString(p.read("libx.so"))
+	if output, err := p.run(filepath.Join(p.directory, "bin", libraryCreator), path); path == "" || err != nil {
+		t.Fatalf("%q: %v: %s", path, err, output)
+	}
+	if output, err := p.run("./x"); err != nil {
+		t.Errorf("%v: %s", err, output)
 	}
 }
 

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"debug/elf"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,8 +15,35 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
-// emptyMarker is what templates have in the place of an actual marker.
-const emptyMarker = units.Marker + "00000000000000000000000000000000"
+// noRecipe is what templates have in the place of the digest of an actual recipe.
+const noRecipe = "00000000000000000000000000000000"
+
+// libraryCreator is the name to run this program by, with a path from placeholders.
+const libraryCreator = "create-library"
+
+// fillTemplate returns a placeholder for a recipe.
+func fillTemplate(template []byte, recipe string) []byte {
+	return bytes.ReplaceAll(template, []byte(noRecipe), []byte(recipe))
+}
+
+// createLibrary writes the actual library that a placeholder is for. Programs that load the
+// placeholder thereby find what they look for, as they do with any library that uses others.
+func (s *standIn) createLibrary(path string) error {
+	name := filepath.Base(path)
+	err := s.askFor(name, maximumCompilations)
+	if err == nil {
+		err = s.compileFor(name)
+	}
+	var actual string
+	if err == nil {
+		actual, err = s.create(name)
+	}
+	if err != nil {
+		return errors.Join(err, appendLines(s.state("log"), err.Error()))
+	}
+	temporary := fmt.Sprintf("%s.%d", path, os.Getpid())
+	return errors.Join(copyProgram(actual, temporary), os.Rename(temporary, path))
+}
 
 // Where programs get loaded. It should differ from where this one is.
 const programAddress = "0x70000000"
@@ -22,8 +51,8 @@ const programAddress = "0x70000000"
 // template returns a placeholder for a program or shared library.
 //
 // These are actual ones, as builds process them in ways that require it, like
-// by strip. The loader of programs is this program. Libraries need one that
-// isn't valid, so that no program can use them.
+// by strip. The loader of programs is this program. Libraries need another
+// one, see createLibrary.
 //
 // They have the directories to search for libraries, as builds change these.
 func (s *standIn) template(l *invocation) ([]byte, error) {
@@ -41,12 +70,12 @@ func (s *standIn) template(l *invocation) ([]byte, error) {
 			return nil, err
 		}
 		defer os.RemoveAll(directory)
-		code := placeholderCode(emptyMarker) + ".text\n.globl _start\n_start: hlt\n"
+		code := placeholderCode(units.Marker+noRecipe) + ".text\n.globl _start\n_start: hlt\n"
 		args := []string{linker, "-o", "output"}
 		isDynamic := l.shared || slices.Contains(l.search, "-rpath")
 		loader := filepath.Join(s.directory, "stand-in")
 		if isDynamic {
-			library := s.state("loaded")
+			library := s.state("libraries", noRecipe)
 			if err := os.WriteFile(filepath.Join(directory, "loaded.s"), []byte(".section .note.GNU-stack,\"\",@progbits\n"), 0o644); err != nil {
 				return nil, err
 			}

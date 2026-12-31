@@ -383,8 +383,8 @@ this should first be discussed with those who develop Bonanza.
 
 `bonanza/rules/element_actions.bzl` has these. The repository `@action_sdk` has a package for
 each element, such as `@action_sdk//components/libpng`, that builds its artifact. It covers
-elements that import files, and those whose commands run Autotools, CMake, Make, Meson,
-Python or scripts. The ones that Cargo builds follow.
+elements that import files, and those whose commands run Autotools, Cargo, CMake, Make,
+Meson, Python or scripts.
 
 | Action | What it does | Command |
 | --- | --- | --- |
@@ -395,6 +395,7 @@ Python or scripts. The ones that Cargo builds follow.
 | Provide, before each but the first of these | Copies what earlier attempts asked for | `convert-in-steps provide` |
 | Interface | Copies what others use of the last attempt | `convert-in-steps interface` |
 | Distribute, Compile, Libraries, Link | See [groups](#without-map_directory) | `build-units` |
+| Collect, Crates, 8 rounds of each | The same for Rust, see below | `build-units` |
 
 **Attempts.** An action can't ask for more inputs while it runs. So a conversion that turns
 out to need something writes what that is, and the next attempt gets it. Provide has all that
@@ -415,7 +416,25 @@ well, and Link does the same to the actual files.
 **Compilers.** Compile and link actions don't have the whole sandbox of an element as input,
 only its compiler. The key `compilers` of `needed.json` has the elements that each compiler
 consists of. An element uses the last one that is in its sandbox. Without that key, these
-actions get the whole sandbox, so repeat more often.
+actions get the whole sandbox, so repeat more often. The key `rust_compilers` is the same for
+elements that use Cargo, in addition to the compiler that links.
+
+**Crates.** Cargo runs a stand-in for `rustc` in the dry run, by way of `RUSTC_WRAPPER`. Two
+things differ from C:
+
+- *A crate needs others to be compiled first*, as opposed to a source file. How many depend on
+  each other in turn isn't known up front, so there are 8 rounds. Collect gives each group of a
+  round what it needs of earlier ones. If there are more levels, groups of the last round
+  compile several crates in turn. If there are fewer, the other actions have nothing to do.
+- *The compiler tells which files a crate consists of.* So all files of its package are an
+  input, other than those of tests and examples, and what its code includes from elsewhere.
+
+Build scripts have to run for Cargo to tell what to compile. The dry run compiles these, along
+with what they use.
+
+**Libraries that a build loads.** A build can load a module that it just built, as Perl does
+for its documentation. The placeholder for a library depends on a file that doesn't exist.
+`build-tracer` has the stand-in compile the actual library when something opens that file.
 
 **Elements that run what they build.** Small programs, such as ones that generate code, get
 compiled in passing by the conversion. GCC however builds a compiler, and compiles its
@@ -433,8 +452,9 @@ The key `groups` has the number of compile actions of an element, if that isn't 
 **No fallback.** If an element can't be converted, the build fails and tells why. It doesn't
 silently build the element as a whole.
 
-In a local test with 26 elements, among which flex, xz, jq, file, brotli (CMake) and libsrtp
-(CMake, and Meson with link-time optimization), all artifacts are identical to those of whole
+In a local test with 28 elements, among which flex, xz, jq, file, brotli (CMake), libsrtp
+(CMake, and Meson with link-time optimization) and a workspace of five crates that use 17
+others, all artifacts are identical to those of whole
 builds. This is what repeats after an edit in xz:
 
 | Edit | In xz | In `file`, which runs a program that uses the library | In others that link it |
@@ -442,6 +462,8 @@ builds. This is what repeats after an edit in xz:
 | A comment at the end of a file | 1 of 8 groups | | |
 | Code, or its columns, which are in debug information | 1 of 8 groups, link | Configure, convert, link | Link |
 | A public header | Convert, compile all, link | The same, and the group that uses it | The same |
+
+An edit in a crate of the workspace compiles that one and the two that use it.
 
 ## What the Bazel Central Registry has
 

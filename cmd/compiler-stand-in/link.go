@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -204,7 +203,7 @@ func (s *standIn) link(args []string) error {
 	if err := os.Remove(output); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.WriteFile(output, bytes.Replace(template, []byte(emptyMarker), []byte(content), 1), 0o777)
+	return os.WriteFile(output, fillTemplate(template, strings.TrimPrefix(content, units.Marker)), 0o777)
 }
 
 // storeOthers stores the contents of files of the project, such as version scripts.

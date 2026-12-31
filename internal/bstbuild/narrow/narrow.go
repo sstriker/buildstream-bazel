@@ -39,6 +39,11 @@ var (
 	assembly = patterns.Full(`.*\.(?:s|S|asm)`)
 	include  = regexp.MustCompile(`(?m)^[ \t]*[#%][ \t]*(?:include|include_next|import)\b.*$|^[ \t]*#[ \t]*define[ \t]+\w+[ \t]*(?:"[^"\n]+"|<[^>\n]+>).*$`)
 
+	// What crates consist of, and how these refer to other files and to libraries. A stand-in
+	// for the compiler looks for that.
+	rustCode = patterns.Full(`.*\.rs`)
+	rustUses = regexp.MustCompile(`\binclude(?:_str|_bytes)?!\s*\(\s*"[^"\n]+"|#!?\[[^\]\n]*\bpath\s*=\s*"[^"\n]+"|#\[link\([^\]]*\]`)
+
 	// Input of the tools that compiler-stand-in takes the place of, unless it needs these.
 	grammar = patterns.Full(`.*\.(?:gperf|l|y)`)
 	// What tells which files these write.
@@ -180,17 +185,22 @@ func Narrow(root string, purpose Purpose) ([]string, error) {
 			if base == "cmake" || base == "CMake" || base == "cmake_modules" {
 				return filepath.SkipDir
 			}
+			// Nobody edits a vendored crate, and build scripts use many.
+			if forStandIn && artifact.IsFile(root+"/"+file+"/.cargo-checksum.json") {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		isCode, isGrammar, isData := Code.MatchString(base), false, false
+		isRust := purpose == ForCompilerStandIn && rustCode.MatchString(base) && base != "build.rs"
 		if forStandIn {
 			if assembly.MatchString(base) || purpose == ForCompilerStandIn && generatorInput.MatchString(base) {
 				return nil
 			}
 			isGrammar = grammar.MatchString(base)
-			isData = !isCode && !isGrammar && data.MatchString(path.Dir(file)) && !mayBeBuildSystem.MatchString(base)
+			isData = !isCode && !isGrammar && !isRust && data.MatchString(path.Dir(file)) && !mayBeBuildSystem.MatchString(base)
 		}
-		if !entry.Type().IsRegular() || !(isCode || isGrammar || isData) || keep.match(base) {
+		if !entry.Type().IsRegular() || !(isCode || isGrammar || isData || isRust) || keep.match(base) {
 			return nil
 		}
 		contents, err := os.ReadFile(root + "/" + file)
@@ -202,7 +212,11 @@ func Narrow(root string, purpose Purpose) ([]string, error) {
 			// That way one can tell which file got installed.
 			contents = []byte(artifact.Marker + file + "\n")
 		} else {
-			contents = remaining(contents, isGrammar)
+			if isRust {
+				contents = bytes.Join(rustUses.FindAll(contents, -1), []byte("\n"))
+			} else {
+				contents = remaining(contents, isGrammar)
+			}
 			if forStandIn {
 				contents = fmt.Appendf(contents, "/* %s%s */\n", artifact.Marker, file)
 			}

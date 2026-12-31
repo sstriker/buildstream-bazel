@@ -5,6 +5,8 @@
 //	build-units distribute <options.json> <installed> <group>...
 //	build-units compile <options.json> <rootfs> <group> <output>
 //	build-units libraries <options.json> <output>
+//	build-units collect <options.json> <group>...
+//	build-units crates <options.json> <rootfs> <group> <output>
 //	build-units link <options.json> <rootfs> <output>
 //
 // The options are a JSON object with these keys, as far as a command needs them:
@@ -16,6 +18,8 @@
 //	staged     the names of elements that the compiler consists of
 //	sandbox    a file with the layout and artifacts of just those, as for run-in-sandbox
 //	installed, libraries, objects   what link gets from the others
+//	crates     the outputs of the command with that name, by round. For collect, just of earlier ones
+//	rounds     the number of all rounds
 //
 // Paths are relative to the current directory.
 package main
@@ -46,6 +50,8 @@ type options struct {
 	Libraries string              `json:"libraries"`
 	Objects   []string            `json:"objects"`
 	Programs  string              `json:"programs"`
+	Crates    [][]string          `json:"crates"`
+	Rounds    int                 `json:"rounds"`
 }
 
 // programs returns the directory of an artifact that the package dryrun has the programs in.
@@ -75,7 +81,7 @@ func (o *options) inputs() (*unitbuild.Inputs, error) {
 	return result, nil
 }
 
-var errUsage = errors.New("usage: build-units (distribute|compile|libraries|link) options.json arguments")
+var errUsage = errors.New("usage: build-units (distribute|compile|libraries|collect|crates|link) options.json arguments")
 
 func (o *options) run(command string, arguments []string) error {
 	root, err := os.Getwd()
@@ -95,8 +101,14 @@ func (o *options) run(command string, arguments []string) error {
 			return err
 		}
 		return unitbuild.Libraries(o.Layout, in, arguments[0])
+	case command == "collect":
+		in, err := o.inputs()
+		if err != nil {
+			return err
+		}
+		return unitbuild.Collect(in, &unitbuild.CrateInputs{Objects: o.Objects, Libraries: o.Libraries, Crates: o.Crates, Rounds: o.Rounds}, arguments)
 	}
-	if command == "compile" && len(arguments) != 3 || command == "link" && len(arguments) != 2 || command != "compile" && command != "link" {
+	if count := map[string]int{"compile": 3, "crates": 3, "link": 2}[command]; len(arguments) != count {
 		return errUsage
 	}
 	box, err := actionbox.Load(o.Sandbox)
@@ -107,15 +119,18 @@ func (o *options) run(command string, arguments []string) error {
 	if !path.IsAbs(rootfs) {
 		rootfs = root + "/" + rootfs
 	}
-	if command == "compile" {
+	switch command {
+	case "compile":
 		return unitbuild.Compile(box, root, rootfs, arguments[1], arguments[2])
+	case "crates":
+		return unitbuild.CompileCrates(box, root, rootfs, arguments[1], arguments[2])
 	}
 	converted, err := steps.Converted(o.Attempts)
 	if err != nil {
 		return err
 	}
 	return unitbuild.Link(box, root, rootfs, &unitbuild.LinkInputs{
-		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects, Programs: o.programs(),
+		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects, Crates: o.Crates, Programs: o.programs(),
 	}, arguments[1])
 }
 

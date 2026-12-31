@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -74,6 +75,8 @@ type nativeOptions struct {
 	// stopReads disables the use of notifications, which is what happens
 	// if the kernel doesn't support them.
 	stopReads bool
+	// create is nil unless there are files to create once these get opened.
+	create *creator
 }
 
 func main() {
@@ -83,6 +86,8 @@ func main() {
 	outReads := flag.String("out-reads", "", "optional: path to write the absolute paths of all files outside of --source-root to that got opened for reading, as a JSON list. Tells what the command needs from the system. Requires the native backend.")
 	outGenerated := flag.String("out-generated", "", "optional: directory to copy sources below --source-root to that the command generates and reads, as they may no longer exist afterwards. Requires the native backend.")
 	outProcesses := flag.String("out-processes", "", "optional: path to write what each process ran, the files below --source-root that it read and changed, and how long it took, as one JSON object per line. As opposed to the trace, this differs each time. Requires --source-root and the native backend.")
+	createBelow := flag.String("create-below", "", "optional: absolute path of a directory. If the command opens a file in there that doesn't exist, --create-with first runs with its path. Requires --source-root and the native backend.")
+	createWith := flag.String("create-with", "", "with --create-below: the path of a program")
 	marker := flag.String("marker", "", "with --out-marked: what the first line of files that lack their contents starts with. The rest of that line is a name.")
 	outMarked := flag.String("out-marked", "", "path to write the names in such files that get opened by other programs than those that copy or move files, as a JSON list. This is all that gets recorded, which takes hardly any time. Requires --marker and a kernel that supports notifications of system calls.")
 	var prefixSubs prefixSubFlag
@@ -107,6 +112,15 @@ func main() {
 		os.Exit(2)
 	}
 
+	var create *creator
+	if *createBelow != "" {
+		if *sourceRoot == "" || *createWith == "" {
+			fmt.Fprintln(os.Stderr, "build-tracer: --create-below requires --source-root and --create-with")
+			os.Exit(2)
+		}
+		create = &creator{directory: filepath.Clean(*createBelow), program: *createWith}
+	}
+
 	// Both backends write the raw strace-format trace to a
 	// temp file; canonicalize() rewrites it into the form
 	// Bazel hashes (pid-stripped, stable temp-path placeholders)
@@ -123,13 +137,13 @@ func main() {
 
 	var exitCode int
 	if *useStrace || !nativeBackendAvailable() {
-		if *outReads != "" || *outGenerated != "" || *outProcesses != "" {
-			fmt.Fprintln(os.Stderr, "build-tracer: --out-reads, --out-generated and --out-processes require the native backend")
+		if *outReads != "" || *outGenerated != "" || *outProcesses != "" || create != nil {
+			fmt.Fprintln(os.Stderr, "build-tracer: --out-reads, --out-generated, --out-processes and --create-below require the native backend")
 			os.Exit(2)
 		}
 		exitCode = runStrace(rawPath, args, *sourceRoot != "")
 	} else {
-		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated, outProcesses: *outProcesses, stopReads: os.Getenv("BUILD_TRACER_STOP_READS") != ""})
+		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated, outProcesses: *outProcesses, stopReads: os.Getenv("BUILD_TRACER_STOP_READS") != "", create: create})
 	}
 
 	// Canonicalize even on non-zero exit — partial traces from

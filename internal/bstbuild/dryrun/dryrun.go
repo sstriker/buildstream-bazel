@@ -70,10 +70,13 @@ const (
 )
 
 var (
-	// subprograms are what compilers run.
-	subprograms = []string{"cc1", "cc1plus", "cc1obj", "cc1objplus", "collect2"}
+	// subprograms are what compilers run, and other names of the stand-in.
+	subprograms = []string{"cc1", "cc1plus", "cc1obj", "cc1objplus", "collect2", "create-library", "rustc-wrapper"}
 	// runs has the programs that tools for generating code run in turn.
 	runs = map[string][]string{"bison": {"m4"}, "flex": {"m4"}, "help2man": {"perl"}, "lex": {"m4"}, "yacc": {"m4"}}
+
+	// createLibraries has build-tracer run the stand-in for libraries that commands load.
+	createLibraries = []string{"--create-below", bstbuild.Tracked + "/state/libraries", "--create-with", bstbuild.Tracked + "/ld/create-library"}
 
 	programOfProject = regexp.MustCompile(`\$\(execpath :([^)]*)`)
 	usedRepository   = regexp.MustCompile(`@(bst_\w+)//:library_`)
@@ -226,6 +229,10 @@ func (d *dryRun) runWithoutCompiling() error {
 		// on that, which may ask for more.
 		environment["MAKEFLAGS"] = strings.TrimSpace("-k " + environment["MAKEFLAGS"])
 	}
+	if d.Options.Units {
+		// Cargo runs that in place of rustc.
+		environment["RUSTC_WRAPPER"] = bstbuild.Tracked + "/ld/rustc-wrapper"
+	}
 	if err := d.stagePrograms(); err != nil {
 		return err
 	}
@@ -244,9 +251,7 @@ func (d *dryRun) sibling(name string) string {
 func (d *dryRun) stageStandIns() error {
 	if err := errors.Join(
 		os.Mkdir(d.Directory+"/ld", 0o755),
-		os.Mkdir(d.Directory+"/state", 0o755),
-		// Placeholders of libraries refer to it.
-		os.WriteFile(d.Directory+"/state/loaded", nil, 0o644),
+		os.MkdirAll(d.Directory+"/state/libraries", 0o755),
 		files.Copy(d.Converter, d.Directory+"/stand-in"),
 		os.WriteFile(d.Directory+"/root", []byte(d.Element.BuildRoot), 0o644),
 		os.WriteFile(d.Directory+"/install_root", []byte(d.Element.InstallRoot), 0o644),
@@ -307,7 +312,7 @@ func (d *dryRun) stageTools() error {
 func (d *dryRun) runTraced(_ *bstbuild.Build, command string, environment map[string]string, directory string, wrapper []string, trace string) error {
 	last := len(wrapper) - 1
 	wrapper = slices.Concat(
-		wrapper[:last], []string{"--out-processes", "/tmp/" + strings.TrimSuffix(trace, ".trace") + ".processes"}, wrapper[last:])
+		wrapper[:last], []string{"--out-processes", "/tmp/" + strings.TrimSuffix(trace, ".trace") + ".processes"}, createLibraries, wrapper[last:])
 	if err := d.changeLibtool(libtoolSettings, libtoolSettings+libtoolLine); err != nil {
 		return err
 	}

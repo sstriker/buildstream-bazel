@@ -211,6 +211,35 @@ def _converted_element_impl(ctx):
     def has_artifact(name):
         return ctx.attr.discover or name in ctx.attr.needed or not dependencies[name].interface
 
+    def compile_crates(prefix, common, libraries, objects, inputs):
+        """Compiles crates, and returns what each group of each round wrote."""
+        rounds = []
+        for number in range(ctx.attr.crate_rounds):
+            kind = "{}crates_{}_".format(prefix, number)
+            groups = [directory("{}group_{}".format(kind, i)) for i in range(ctx.attr.groups)]
+            file = options(kind + "options", common | {
+                "crates": [[r.path for r in results] for results in rounds],
+                "libraries": libraries.path,
+                "objects": [o.path for o in objects],
+                "rounds": ctx.attr.crate_rounds,
+            })
+            earlier = [r for results in rounds for r in results]
+            run("Collect", ctx.file._build_units, ["collect", file.path] + [g.path for g in groups], [file, libraries] + inputs + objects + earlier, groups)
+            results = []
+            file = options(kind + "compile_options", {"sandbox": sandbox.path})
+            for i, group in enumerate(groups):
+                results.append(directory("{}{}".format(kind, i)))
+                run(
+                    "Crates",
+                    ctx.file._build_units,
+                    ["crates", file.path, rootfs, group.path, results[-1].path],
+                    [file, group] + compiler,
+                    [results[-1]],
+                    environment = ctx.attr.environment,
+                )
+            rounds.append(results)
+        return rounds
+
     def compile(prefix, converted, programs):
         """Compiles and links what a conversion found, and returns the artifact with that."""
         installed, libraries = directory(prefix + "installed"), directory(prefix + "libraries")
@@ -223,14 +252,16 @@ def _converted_element_impl(ctx):
             "sources": complete.path + "/tree",
             "staged": ctx.attr.compiler,
         }
-        file = options(prefix + "distribute_options", common | {
+        used = common | {
             "artifacts": {n: (d.artifact if has_artifact(n) else d.interface).path for n, d in dependencies.items()},
-        })
+        }
+        inputs = [complete] + own + converted + [d.artifact if has_artifact(n) else d.interface for n, d in dependencies.items()]
+        file = options(prefix + "distribute_options", used)
         run(
             "Distribute",
             ctx.file._build_units,
             ["distribute", file.path, installed.path] + [g.path for g in groups],
-            [file, complete] + own + converted + [d.artifact if has_artifact(n) else d.interface for n, d in dependencies.items()],
+            [file] + inputs,
             [installed] + groups,
         )
         objects = []
@@ -249,8 +280,10 @@ def _converted_element_impl(ctx):
         # This has all artifacts as input. Linking only repeats if what it uses of these changes.
         file = options(prefix + "libraries_options", common | {"artifacts": {n: d.artifact.path for n, d in dependencies.items()}})
         run("Libraries", ctx.file._build_units, ["libraries", file.path, libraries.path], [file] + converted + artifacts, [libraries])
+        crates = compile_crates(prefix, used, libraries, objects, inputs)
         file = options(prefix + "link_options", {
             "attempts": common["attempts"],
+            "crates": [[r.path for r in results] for results in crates],
             "installed": installed.path,
             "libraries": libraries.path,
             "objects": [o.path for o in objects],
@@ -262,7 +295,7 @@ def _converted_element_impl(ctx):
             "Link",
             ctx.file._build_units,
             ["link", file.path, rootfs, artifact.path],
-            [file, installed, libraries] + own + converted + objects + compiler,
+            [file, installed, libraries] + own + converted + objects + [r for results in crates for r in results] + compiler,
             [artifact],
             environment = ctx.attr.environment,
         )
@@ -361,6 +394,7 @@ converted_element = rule(
     doc = "An element of which the commands run with stand-ins for the compiler. Others then compile and link each file.",
     attrs = _ELEMENT_ATTRS | {
         "compiler": attr.string_list(doc = "Names of the elements in deps that compiling and linking has in its sandbox."),
+        "crate_rounds": attr.int(doc = "How often to compile a set of crates that others use, if there are any."),
         "discover": attr.bool(doc = "Whether needed isn't known. Later attempts then get what the first turns out to need, once all of deps are built."),
         "groups": attr.int(default = 8, doc = "The number of actions that compile it."),
         "has_git": attr.bool(doc = "Whether the sources have Git repositories."),
@@ -404,8 +438,11 @@ def _package(name):
 def _target(name):
     return "//{}:{}".format(_package(name), _package(name).rpartition("/")[2])
 
+# There are few crates that others need more of in turn. These are part of the last round.
+_CRATE_ROUNDS = 8
+
 # Elements of these kinds run commands that dry-run-element understands.
-_CONVERTED_KINDS = ["autotools", "cmake", "make", "makemaker", "manual", "meson", "modulebuild", "pyproject"]
+_CONVERTED_KINDS = ["autotools", "cargo", "cmake", "make", "makemaker", "manual", "meson", "modulebuild", "pyproject"]
 
 def prebuilt_elements(elements, order):
     """Returns the names of elements that only have files which others import."""
@@ -418,14 +455,15 @@ def prebuilt_elements(elements, order):
             result[name] = None
     return result
 
-def compiler_parts(element, compilers):
-    """Returns the names of the elements that the compiler of an element consists of.
+def compiler_parts(element, compilers, rust_compilers):
+    """Returns the names of the elements that the compilers of an element consist of.
 
     Args:
       element: The element.
       compilers: For each element that provides a compiler, in the order in which these get
         built, the names of all that compiler consists of. An element uses the last one in
         its sandbox.
+      rust_compilers: The same for Rust, in addition to the other one, which links crates.
 
     Returns:
       A list of names, or None if compilers has none at all.
@@ -433,17 +471,29 @@ def compiler_parts(element, compilers):
     if not compilers:
         return None
     dependencies = {d: None for _, names in element["layout"] for d in names}
-    result = []
-    for name, parts in compilers.items():
-        if name in dependencies:
-            result = [p for p in parts if p in dependencies]
-    return result
+
+    def last_of(compilers):
+        result = []
+        for name, parts in compilers.items():
+            if name in dependencies:
+                result = [p for p in parts if p in dependencies]
+        return result
+
+    parts = {p: None for p in last_of(compilers)}
+    if _uses_cargo(element):
+        parts.update({p: None for p in last_of(rust_compilers)})
+    return list(parts)
 
 def has_actions(element):
     """Whether action_build_file() knows what to do for an element, other than a prebuilt one."""
     if element["type"] != "build":
         return element["type"] != "import"
-    return element["kind"] in _CONVERTED_KINDS and not [s for s in element["sources"] if s["kind"] == "cargo2"]
+    return element["kind"] in _CONVERTED_KINDS
+
+def _uses_cargo(element):
+    if element["type"] != "build":
+        return False
+    return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
 def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, prebuilt, runs_programs, sources):
     """Returns the BUILD file of an element for action_elements().
@@ -482,6 +532,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
             rule = "converted_element"
             attributes |= {
                 "compiler": dependencies.keys() if compiler == None else [d for d in dependencies if d in compiler],
+                "crate_rounds": _CRATE_ROUNDS if _uses_cargo(element) else 0,
                 "discover": needed == None,
                 "has_git": bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]]),
                 "groups": groups,

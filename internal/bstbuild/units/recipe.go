@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"regexp"
 	"slices"
 )
@@ -53,7 +54,40 @@ type Recipe struct {
 	Runpath string `json:"runpath,omitempty"`
 	// Searched has the names of libraries that only the linker itself finds.
 	Searched []string `json:"searched,omitempty"`
+	// Crate is there if it is a crate, in the language Rust. The driver then is that of the
+	// linker, and Output the index of the directory of the outputs. Headers are the files of
+	// the package, and the keys of Inputs just numbers.
+	Crate *Crate `json:"crate,omitempty"`
+	// Part is the name of an output of the only one in Inputs, which is a crate.
+	Part string `json:"part,omitempty"`
 }
+
+// Crate is what recipes of these have in addition.
+type Crate struct {
+	Name string `json:"name"`
+	// Rustc is the path of the compiler.
+	Rustc string `json:"rustc"`
+	// Outputs are names of files, other than those that only are for Cargo.
+	Outputs []string `json:"outputs"`
+}
+
+// Links returns whether the linker creates any of the outputs.
+func (c *Crate) Links() bool {
+	return slices.ContainsFunc(c.Outputs, func(name string) bool { return path.Ext(name) != ".rlib" && path.Ext(name) != ".rmeta" })
+}
+
+// OutputDirectory returns the path of that of a crate.
+func (r *Recipe) OutputDirectory() string {
+	directory := r.Args[r.Output]
+	if path.IsAbs(directory) {
+		return path.Clean(directory)
+	}
+	return path.Join(r.Directory, directory)
+}
+
+// PartMember is the name of the member of archives that are placeholders themselves, other
+// than archives that have some.
+const PartMember = "stand-in-part.o"
 
 // Input is a file that the linker uses. Builds may change or delete it later on,
 // so this has what it consists of.
@@ -103,6 +137,9 @@ func Describe(path string, data []byte, store func(digest string, data []byte) e
 				return nil, err
 			}
 			result.Members = append(result.Members, described)
+		}
+		if len(members) == 1 && members[0].Name == PartMember {
+			return &Input{Path: path, Recipes: result.Members[0].Recipes}, nil
 		}
 		return result, nil
 	}

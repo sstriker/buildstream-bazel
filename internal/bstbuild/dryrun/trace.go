@@ -251,19 +251,6 @@ func (d *dryRun) installedHeaders() (map[string]bool, error) {
 
 // checkCommands refuses if these use compiled code.
 func (d *dryRun) checkCommands() error {
-	logs, err := filepath.Glob(d.Directory + "/loaded.*")
-	if err != nil {
-		return err
-	}
-	for _, name := range logs {
-		data, err := os.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		if bytes.Contains(data, []byte(bstbuild.Tracked+"/state/loaded")) {
-			return refusal("A command loads a library that the element builds")
-		}
-	}
 	extracted, err := d.extractedSymbols()
 	if err != nil {
 		return err

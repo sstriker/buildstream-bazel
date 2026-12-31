@@ -4404,5 +4404,18 @@
   "bootstrap/build/gcc-stage2.bst",
   "components/_private/gcc-base.bst",
   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst"
- ]
+ ],
+ "rust_compilers": {
+  "components/rust.bst": [
+   "bootstrap/glibc.bst",
+   "bootstrap/zlib-ng.bst",
+   "components/gcc-libs.bst",
+   "components/libffi.bst",
+   "components/libxml2.bst",
+   "components/llvm.bst",
+   "components/rust.bst",
+   "components/zlib.bst",
+   "components/zstd.bst"
+  ]
+ }
 }

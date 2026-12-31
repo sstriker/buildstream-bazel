@@ -37,13 +37,18 @@
 // If it needs one that is listed, it writes that to state/needed_sources and
 // fails. Those that it only looks for headers in are in state/opened. If it fails
 // to compile a program, state/log and state/failed_links have the messages, and
-// the arguments of the linker, one per line. If the build tries to load a
-// placeholder for a library, it opens the file state/loaded.
+// the arguments of the linker, one per line. Placeholders for libraries depend
+// on a file in state/libraries/ that has the name of their recipe. The option --create-below
+// of build-tracer has create-library, which is another link to this program, write the actual
+// library there if a program of the build loads it, such as a module for Python or Perl.
 //
 // It does so with the digests of recipes in state/needed_programs as well, for programs that
 // consist of many files, or that are compilers. A project that builds a compiler can use that
 // for its libraries. GCC runs cc1 and the like from the directory of the option -B, if there
 // are any. Such placeholders therefore are never replaced, but do what is described above.
+//
+// Cargo runs rustc-wrapper if RUSTC_WRAPPER has the path of a link with that name to this
+// program. It only compiles build scripts, and what these use. Crates get recipes as well.
 //
 // Together with build-tracer, this yields the same trace as an actual build. To
 // have that list the headers that code uses, this opens those that it may
@@ -89,6 +94,12 @@ func main() {
 			fmt.Println(tool)
 		}
 		return
+	}
+	if name == libraryCreator && len(os.Args) == 2 {
+		exitWith(s.createLibrary(os.Args[1]))
+	}
+	if name == rustcWrapper {
+		exitWith(s.rustc(os.Args[1:]))
 	}
 	if _, ok := recognize.StandInTools()[name]; ok {
 		exitWith(s.tool(os.Args[1:]))

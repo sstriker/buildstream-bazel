@@ -80,6 +80,7 @@ type readRecorder struct {
 	// the command got started.
 	generated string
 	started   time.Time
+	create    *creator
 }
 
 // sourceExtensions are those of files that compilers read, for as far as builds
@@ -295,6 +296,7 @@ func runNative(out string, args []string, options nativeOptions) int {
 	if sourceRoot != "" || outReads != "" {
 		reads = &readRecorder{
 			everything: outReads != "",
+			create:     options.create,
 			seen:       map[string]struct{}{},
 			generated:  options.outGenerated,
 			// Clocks of file systems may be behind a bit.
@@ -488,6 +490,7 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder, 
 				// filter only keeps those: compilers open
 				// headers below `-I.` and `-I..` that way.
 				path := resolveOpenPath(pid, int32(regs.Rdi), readCString(pid, uintptr(regs.Rsi), 4096))
+				reads.create.open(path)
 				if !reads.wants(path, regs.Rdx) {
 					// Don't stop at the exit.
 					return
