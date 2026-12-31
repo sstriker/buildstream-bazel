@@ -410,7 +410,8 @@ conversions need the contents, by element. Names like `gcc/*.cc` stand for all f
 directory with that extension. `narrow-sources` leaves these as they are, so the first attempt
 has them. An element that isn't in there takes more attempts, and so does one that needs others
 since. The result is the same. This is worth it for elements that compile many programs and run
-these. To update it, run this in the directory `bonanza`, which builds that element:
+these. An edit of a source in the list repeats the conversion, so it only has those that something
+did read, and not the others that attempts bring along. To update it, run this in the directory `bonanza`, which builds that element:
 
 ```sh
 go run ../cmd/update-needed -sources bootstrap/build/gcc-stage1.bst freedesktop_sdk

@@ -14,7 +14,9 @@
 // of these files. Installing a file as it is doesn't count, unless it is a header, so
 // the interface has a placeholder for it. The option "kept" is a directory with the ones
 // to add. These can use others in turn, so it can take a few attempts to know all of them.
-// The output always has kept.json, with the names of files for which that was done.
+// The output always has kept.json, with the names of files for which that was done. It also
+// has used_sources.json, with those that it does need: of the ones that it has just because an
+// earlier conversion needed these, and of the ones that it asks for.
 //
 // With the option "configured", this continues with what configure-element wrote there.
 //
@@ -89,6 +91,8 @@ type dryRun struct {
 	commands []string
 	// narrowed has the names of sources that lack their contents.
 	narrowed map[string]bool
+	// kept has those that have them because an earlier conversion needed that.
+	kept map[string]bool
 	// copied has those that configuring copied, of which nothing would notice that.
 	copied map[string]bool
 	// recipes has what placeholders of compiled files consist of, by their path.
@@ -115,6 +119,11 @@ func Execute(conversion *introspect.Conversion) error {
 		return err
 	}
 	d.narrowed = names
+	if file := d.Sources + "/kept.json"; artifact.Exists(file) {
+		if d.kept, err = readNames(file); err != nil {
+			return err
+		}
+	}
 	d.Hooks.AddSources = d.addKeptSources
 	d.Hooks.Original = d.original
 	d.Hooks.LacksCode = func(name, _ string) (bool, error) { return d.narrowed[name], nil }
@@ -192,6 +201,10 @@ func (d *dryRun) addKeptSources(root string) error {
 	kept, err := configure.AddKept(d.Options.Kept, root, d.Output)
 	for _, name := range kept {
 		delete(d.narrowed, name)
+		if d.kept == nil {
+			d.kept = map[string]bool{}
+		}
+		d.kept[name] = true
 	}
 	return err
 }

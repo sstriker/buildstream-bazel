@@ -21,9 +21,11 @@ func NeededSources(name, narrowed string, attempts []string) error {
 	if err != nil {
 		return err
 	}
-	needed := slices.Clone(kept)
+	// Attempts also get sources that these don't turn out to need. Having the contents of one
+	// repeats the conversion if it gets edited.
+	var needed []string
 	for _, directory := range attempts {
-		names, err := readNames(directory + "/result/needed_sources.json")
+		names, err := readNames(directory + "/result/used_sources.json")
 		if err != nil {
 			return err
 		}

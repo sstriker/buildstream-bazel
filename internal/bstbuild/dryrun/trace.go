@@ -111,7 +111,7 @@ func (d *dryRun) reportNeededSources() (bool, error) {
 	if needed["*"] {
 		maps.Copy(needed, d.narrowed)
 	}
-	read, err := d.read(needed)
+	read, err := d.read(d.narrowed, needed)
 	if err != nil {
 		return false, err
 	}
@@ -128,14 +128,20 @@ func (d *dryRun) reportNeededSources() (bool, error) {
 		return false, err
 	}
 	maps.DeleteFunc(needed, func(name string, _ bool) bool { return !d.narrowed[name] })
-	if len(needed) == 0 {
-		return false, nil
+	used, err := d.read(d.kept, nil)
+	if err != nil {
+		return false, err
+	}
+	maps.Copy(used, needed)
+	if err := pyjson.WriteFile(d.Output+"/used_sources.json", artifact.SortedKeys(used)); err != nil || len(needed) == 0 {
+		return false, err
 	}
 	return true, pyjson.WriteFile(d.Output+"/needed_sources.json", artifact.SortedKeys(needed))
 }
 
-// read returns the sources without contents that commands read, apart from some.
-func (d *dryRun) read(except map[string]bool) (map[string]bool, error) {
+// read returns those of the given sources that commands read, apart from some. The stand-in
+// doesn't count.
+func (d *dryRun) read(sources, except map[string]bool) (map[string]bool, error) {
 	seen, result := map[string]bool{}, map[string]bool{}
 	return result, d.eachLine(func(line []byte) error {
 		match := opened.FindSubmatch(line)
@@ -148,7 +154,7 @@ func (d *dryRun) read(except map[string]bool) (map[string]bool, error) {
 			name = d.Element.BuildRoot + "/" + name
 		}
 		name, ok := strings.CutPrefix("/"+artifact.Follow(d.Stage.Root, name), d.Element.BuildRoot+"/")
-		if ok && d.narrowed[name] && !except[name] {
+		if ok && sources[name] && !except[name] {
 			result[name] = true
 		}
 		return nil
