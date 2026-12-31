@@ -211,3 +211,20 @@ func TestNeededSources(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestSummarize(t *testing.T) {
+	short := "a.c:1: error: x\nmake: *** [a.o] Error 1\n"
+	if got := string(summarize([]byte(short))); got != short {
+		t.Errorf("got %q", got)
+	}
+	filler := strings.Repeat("checking for something... yes\n", 500)
+	long := strings.Repeat("x", 1000)
+	got := string(summarize([]byte(filler + "tool: no idea\nmake[1]: *** [Makefile:2: b.o] Error 1\nmake[1]: *** Waiting for unfinished jobs....\n" + filler + long + " error: y\n" + filler + "end\n")))
+	head, tail, _ := strings.Cut(got, "\n[...]\n")
+	if want := "tool: no idea\nmake[1]: *** [Makefile:2: b.o] Error 1\nchecking for something... yes\n" + long[:500] + "[...]"; head != want {
+		t.Errorf("got %q", head)
+	}
+	if len(tail) != maximumMessages || !strings.HasSuffix(tail, "end\n") {
+		t.Errorf("got %q", tail)
+	}
+}
