@@ -20,6 +20,10 @@ BstElementInfo = provider(
 _CONFIGURE_ATTEMPTS = 3
 _CONVERT_ATTEMPTS = 4
 
+# Elements like GCC run many programs, some of which run others in turn. Each of these can
+# take another attempt.
+_CONVERT_ATTEMPTS_OF_COMPILERS = 8
+
 # These programs create a sandbox of their own. That of Bazel has symlinks instead of the
 # inputs, which don't work in there. Bonanza has no use for this.
 _EXECUTION_REQUIREMENTS = {"no-sandbox": "1"}
@@ -97,10 +101,16 @@ def _converted_element_impl(ctx):
     def inputs_of(programs):
         return programs.attempts + [programs.artifact] if programs and programs.artifact else []
 
-    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None):
-        """Runs a program until it has what it needs."""
+    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False):
+        """Runs a program until it has what it needs.
+
+        With always_ends, the last attempt has all artifacts, whether it needs them or not.
+        If earlier ones didn't suffice, more edits repeat it, but the element does get built.
+        """
         result = []
         for i in range(count):
+            has_all = always_ends and ctx.attr.discover and i == count - 1
+            needed = [n for n, d in dependencies.items() if d.interface] if has_all else ctx.attr.needed
             given = []
             if i:
                 given = [directory("{}_given_{}".format(kind, i))]
@@ -125,7 +135,7 @@ def _converted_element_impl(ctx):
                 "converter": converter.path if converter else "",
                 "dependencies": {
                     n: {
-                        "artifact": d.artifact.path if not d.interface or n in ctx.attr.needed else "",
+                        "artifact": d.artifact.path if not d.interface or n in needed else "",
                         "interface": d.interface.path if d.interface else "",
                     }
                     for n, d in dependencies.items()
@@ -135,7 +145,7 @@ def _converted_element_impl(ctx):
                 "given": given[0].path if given else "",
                 "integration_plan": [p.path for p in plan],
                 "integration_tools": integration[0].dirname if integration else "",
-                "known": ctx.attr.needed,
+                "known": needed,
                 "options": settings,
                 "previous": [r.path for r in result],
                 "program": program.path,
@@ -147,7 +157,7 @@ def _converted_element_impl(ctx):
                 kind.capitalize(),
                 ctx.file._convert_in_steps,
                 ["attempt", file.path, output.path],
-                [file] + ([sources] if sources else []) + given + result + configured + plan + inputs_of(programs) + interfaces + prebuilt + known + ctx.files._rootfs,
+                [file] + ([sources] if sources else []) + given + result + configured + plan + inputs_of(programs) + interfaces + (artifacts if has_all else prebuilt + known) + ctx.files._rootfs,
                 [output],
                 tools = [program, ctx.file._git] + tools + integration,
                 environment = ctx.attr.environment,
@@ -188,7 +198,7 @@ def _converted_element_impl(ctx):
     def convert(kind, programs):
         return attempts(
             kind,
-            _CONVERT_ATTEMPTS,
+            _CONVERT_ATTEMPTS_OF_COMPILERS if ctx.attr.runs_programs else _CONVERT_ATTEMPTS,
             ctx.file._dry_run,
             [f for f in ctx.files._convert_tools if f.basename == "compiler-stand-in"][0],
             narrowed,
@@ -196,6 +206,7 @@ def _converted_element_impl(ctx):
             ctx.files._convert_tools,
             configured,
             programs = programs,
+            always_ends = True,
             **integration
         )
 

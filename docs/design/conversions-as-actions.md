@@ -391,7 +391,7 @@ Meson, Python or scripts.
 | Narrow | Stages the sources, with all or some of their contents | `narrow-sources` |
 | Plan | Tells which files integration commands create | `convert-in-steps attempt` |
 | Configure, 3 times | Runs the commands that configure the element | the same |
-| Convert, 4 times | Runs all others, with a stand-in for the compiler | the same |
+| Convert, 4 times, or 8 for `runs_programs` | Runs all others, with a stand-in for the compiler | the same |
 | Provide, before each but the first of these | Copies what earlier attempts asked for | `convert-in-steps provide` |
 | Interface | Copies what others use of the last attempt | `convert-in-steps interface` |
 | Distribute, Compile, Libraries, Link | See [groups](#without-map_directory) | `build-units` |
@@ -400,7 +400,9 @@ Meson, Python or scripts.
 **Attempts.** An action can't ask for more inputs while it runs. So a conversion that turns
 out to need something writes what that is, and the next attempt gets it. Provide has all that
 could be asked for as input: it repeats often, but what uses its output doesn't. Once an
-attempt succeeds, those that follow do nothing.
+attempt succeeds, those that follow do nothing. Programs can run others, each of which takes
+another attempt. If the last one is reached, it gets the artifacts of all dependencies. The
+element then gets converted again after more edits than necessary.
 
 **Artifacts.** Conversions use interfaces, so don't wait for others to compile. If one needs an
 actual artifact, for example to run a program, there are two cases. If `needed.json` has the
