@@ -226,22 +226,12 @@ func (s *standIn) link(args []string) error {
 	// The linker compiles with these, for link-time optimization.
 	variables := append(environment(os.Environ()), "COLLECT_GCC="+s.driver, "COLLECT_GCC_OPTIONS="+os.Getenv("COLLECT_GCC_OPTIONS"))
 	r := &units.Recipe{Driver: driver, Args: slices.Clone(args), Output: l.output, Directory: cwd, Environment: variables, Inputs: map[int]*units.Input{}}
-	compiled, selected := false, false
-	for i, path := range l.files {
-		if !s.isBuilt(path) {
-			r.Inputs[i] = &units.Input{Path: path}
-			continue
-		}
-		if r.Inputs[i], err = s.describe(path); err != nil {
-			// The actual one has a message for this.
-			return errors.Join(appendLines(s.state("log"), err.Error()), s.runActual(args))
-		}
-		compiled = compiled || len(r.Inputs[i].Recipes) > 0 || r.Inputs[i].Archive
-		selected = selected || l.selects[i] && len(r.Inputs[i].AllRecipes()) > 0 && r.Inputs[i].Archive
+	replaces, err := s.describeInputs(r, l)
+	if err != nil {
+		// The actual one has a message for this.
+		return errors.Join(appendLines(s.state("log"), err.Error()), s.runActual(args))
 	}
-	if !compiled || l.partial && !selected && l.mapped == 0 {
-		// Part of a test, or written in another language. Merging placeholders has the output
-		// refer to the recipes of all of them.
+	if !replaces {
 		return s.runActual(args)
 	}
 	r.Args[l.output], r.Searched, r.Partial, r.Map = "", l.missing, l.partial, l.mapped
@@ -286,6 +276,34 @@ func (s *standIn) link(args []string) error {
 		}
 	}
 	return os.WriteFile(output, fillTemplate(template, name), 0o777)
+}
+
+// describeInputs adds what files consist of to a recipe. It returns whether to write a
+// placeholder, rather than running the actual linker.
+func (s *standIn) describeInputs(r *units.Recipe, l *invocation) (bool, error) {
+	compiled, selected, hasOthers := false, false, false
+	for i, path := range l.files {
+		if !s.isBuilt(path) {
+			r.Inputs[i] = &units.Input{Path: path}
+			hasOthers = true
+			continue
+		}
+		described, err := s.describe(path)
+		if err != nil {
+			return false, err
+		}
+		r.Inputs[i] = described
+		compiled = compiled || len(described.Recipes) > 0 || described.Archive
+		hasOthers = hasOthers || described.HasContents()
+		selected = selected || l.selects[i] && len(described.AllRecipes()) > 0 && described.Archive
+	}
+	if !compiled {
+		// Part of a test, or written in another language.
+		return false, nil
+	}
+	// Merging placeholders has the output refer to the recipes of all of them. It wouldn't
+	// refer to actual objects.
+	return !l.partial || selected || hasOthers || l.mapped > 0, nil
 }
 
 // linkPartially writes the placeholder for an object that consists of others.

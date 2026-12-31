@@ -127,6 +127,11 @@ func (i *Input) AllRecipes() []string {
 	return result
 }
 
+// HasContents returns whether this or a member is an actual file, rather than a placeholder.
+func (i *Input) HasContents() bool {
+	return i.Contents != "" || slices.ContainsFunc(i.Members, (*Input).HasContents)
+}
+
 // Marker is what placeholders contain, followed by the digest of a recipe.
 const Marker = "compiler-stand-in recipe "
 

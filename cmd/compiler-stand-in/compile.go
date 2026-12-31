@@ -145,6 +145,29 @@ func driverOptions(quoted string) []string {
 	return result
 }
 
+// parentArguments returns the command line of the driver. It doesn't tell the programs that
+// it runs about the options that are for others.
+func parentArguments() ([]string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", os.Getppid()))
+	if err != nil {
+		return nil, err
+	}
+	return expandArguments(strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")), nil
+}
+
+// assemblerOptions returns those that the driver passes on to the assembler.
+func assemblerOptions(command []string) []string {
+	var result []string
+	for i, a := range command {
+		if strings.HasPrefix(a, "-Wa,") {
+			result = append(result, a)
+		} else if a == "-Xassembler" && i+1 < len(command) {
+			result = append(result, a, command[i+1])
+		}
+	}
+	return result
+}
+
 func (c *compilation) hasDriverOption(names ...string) bool {
 	return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(c.driver, n) })
 }
@@ -261,10 +284,15 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 		Environment: environment(os.Environ()), Source: source, Headers: list,
 	}
 	for _, a := range c.driver {
-		if hasAnyPrefix(a, "-m", "-Wa,", "--target=") {
+		if hasAnyPrefix(a, "-m", "--target=") {
 			r.Machine = append(r.Machine, a)
 		}
 	}
+	command, err := parentArguments()
+	if err != nil {
+		return err
+	}
+	r.Machine = append(r.Machine, assemblerOptions(command)...)
 	for i, a := range r.Args {
 		if i == c.output {
 			r.Args[i] = ""

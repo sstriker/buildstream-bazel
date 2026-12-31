@@ -407,9 +407,11 @@ func (s *standIn) inputFiles(i *units.Input, path string) ([]string, error) {
 	switch {
 	case i.Contents != "":
 		// Linker scripts can refer to files next to them, so use the original
-		// for anything that still is the same.
-		if data, err := os.ReadFile(i.Path); err == nil && units.Digest(data) == i.Contents {
-			return []string{i.Path}, nil
+		// for anything that still is the same. Members of archives only have a name.
+		if filepath.IsAbs(i.Path) {
+			if data, err := os.ReadFile(i.Path); err == nil && units.Digest(data) == i.Contents {
+				return []string{i.Path}, nil
+			}
 		}
 		return []string{s.state("contents", i.Contents)}, nil
 	case i.Archive:
