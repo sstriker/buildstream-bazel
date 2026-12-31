@@ -9,7 +9,7 @@ import (
 var (
 	reportsError = regexp.MustCompile(`(?i)(^|[ :])(fatal )?error: |^make.*\*\*\* |needs a program|undefined reference`)
 	// Make mentions these for all that depends on what failed.
-	isConsequence = regexp.MustCompile(`^make.*(\*\*\* Waiting for|\*\*\* No rule to make target|not remade because)`)
+	isConsequence = regexp.MustCompile(`^make.*(\*\*\* Waiting for|not remade because)`)
 )
 
 // maximumLine is how many bytes [Errors] returns of a line.
@@ -20,16 +20,22 @@ const maximumLine = 500
 func Errors(log io.Reader, maximum int) []byte {
 	reader := bufio.NewReader(log)
 	var result []byte
-	before := ""
+	before, seen := "", map[string]bool{}
 	for len(result) < maximum {
 		line, err := reader.ReadString('\n')
 		if err != nil && line == "" {
 			break
 		}
-		if !reportsError.MatchString(line) || isConsequence.MatchString(line) {
+		// Each directory that something builds in can lack the same file.
+		if isConsequence.MatchString(line) || seen[line] {
+			before = ""
+			continue
+		}
+		if !reportsError.MatchString(line) {
 			before = line
 			continue
 		}
+		seen[line] = true
 		// What failed tends to write why right before Make does.
 		for _, l := range []string{before, line} {
 			if len(l) > maximumLine {
