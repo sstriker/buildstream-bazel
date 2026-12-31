@@ -418,7 +418,8 @@ go run ../cmd/update-needed -sources bootstrap/build/gcc-stage1.bst freedesktop_
 ```
 
 A build can't return files to clients of Bonanza. So this builds the target of the element in
-`@requested_sdk`, which always fails with an error that has the list.
+`@requested_sdk`, which always fails with an error that has the list. If `needed` doesn't have
+the element yet, this adds the artifacts that its conversion needed as well.
 
 **Artifacts.** Conversions use interfaces, so don't wait for others to compile. If one needs an
 actual artifact, for example to run a program, there are two cases. If `needed.json` has the

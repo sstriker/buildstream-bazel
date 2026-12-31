@@ -200,7 +200,7 @@ func TestSecondConversion(t *testing.T) {
 	}
 }
 
-func TestNeededSources(t *testing.T) {
+func TestNeeded(t *testing.T) {
 	f := newFixture(t, "code")
 	f.write("narrowed/narrowed.json", `["a.c", "b.c", "x/1.c", "x/2.c"]`)
 	f.write("narrowed/kept.json", `["x/3.c"]`)
@@ -208,8 +208,8 @@ func TestNeededSources(t *testing.T) {
 	f.write("attempt2/result/used_sources.json", `["a.c"]`)
 	f.write("other/result/needed_sources.json", `["b.c", "x/1.c", "x/2.c"]`)
 	f.write("other/result/used_sources.json", `["x/1.c", "x/2.c", "x/3.c"]`)
-	err := NeededSources("e.bst", "narrowed", append(f.attempts, "other"))
-	if want := `NEEDED<{"sources":{"e.bst":["a.c","x/*.c"]}}>`; err == nil || err.Error() != want {
+	err := Needed("e.bst", "narrowed", append(f.attempts, "other"))
+	if want := `NEEDED<{"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]}}>`; err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
 }

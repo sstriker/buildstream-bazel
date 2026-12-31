@@ -12,7 +12,7 @@ BstElementInfo = provider(
     doc = "What others can use of an element.",
     fields = {
         "artifact": "Directory with all that it installs, in the format of internal/bstbuild/artifact.",
-        "attempts": "Outputs of narrow-sources and of the attempts of its first conversion, or None.",
+        "attempts": "Outputs of narrow-sources and of all attempts to convert it, or None.",
         "interface": "The same with placeholders for what needs to be built, or None if there is no such thing.",
     },
 )
@@ -335,7 +335,7 @@ def _converted_element_impl(ctx):
     artifact = compile("", compiler, converted, programs).artifact
     return [
         DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, attempts = [narrowed] + (programs.attempts if programs else converted), interface = interface),
+        BstElementInfo(artifact = artifact, attempts = [narrowed] + (programs.attempts if programs else []) + converted, interface = interface),
         OutputGroupInfo(interface = depset([interface])),
     ]
 

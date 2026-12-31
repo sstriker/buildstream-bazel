@@ -19,7 +19,7 @@
 // interfaces aren't accurate, and don't get used for that reason.
 //
 // With -sources, this instead updates which sources the conversion of an element needs the
-// contents of. That is for conversions that are actions, see bonanza/rules/element_actions.bzl.
+// contents of, and which elements it needs if that isn't known. That is for conversions that are actions, see bonanza/rules/element_actions.bzl.
 // Each time that one asks for more, it takes another attempt. That matters most to elements
 // that compile and run many programs. It takes a build of just that element. A list that is
 // out of date costs such an attempt again, but doesn't affect the result.
@@ -104,6 +104,10 @@ func build(command []string, target string) (findings, error) {
 
 // findSources updates the contents of needed.json with the sources that conversions need.
 func findSources(known map[string]json.RawMessage, names []string, elements map[string]json.RawMessage, command []string) error {
+	var needed map[string][]string
+	if err := json.Unmarshal(known["needed"], &needed); err != nil {
+		return err
+	}
 	sources := map[string][]string{}
 	if data := known["sources"]; data != nil {
 		if err := json.Unmarshal(data, &sources); err != nil {
@@ -121,11 +125,16 @@ func findSources(known map[string]json.RawMessage, names []string, elements map[
 		}
 		fmt.Printf("%s needs %d files or patterns, of which %d were known\n", name, len(found.Sources[name]), len(sources[name]))
 		sources[name] = found.Sources[name]
+		if _, ok := needed[name]; !ok {
+			fmt.Printf("%s needs %s\n", name, strings.Join(found.Needed[name], ", "))
+			needed[name] = found.Needed[name]
+		}
 	}
 	maps.DeleteFunc(sources, func(name string, files []string) bool { return elements[name] == nil || len(files) == 0 })
-	var err error
+	var err, neededErr error
 	known["sources"], err = json.Marshal(sources)
-	return err
+	known["needed"], neededErr = json.Marshal(needed)
+	return errors.Join(err, neededErr)
 }
 
 func run(directory string, sourcesOf, command []string) error {

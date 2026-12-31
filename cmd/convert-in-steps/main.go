@@ -42,7 +42,7 @@ func run(command string, arguments []string, log *os.File) error {
 	case "interface":
 		return steps.Interface(arguments[1:], arguments[0])
 	case "needed":
-		return steps.NeededSources(arguments[0], arguments[1], arguments[2:])
+		return steps.Needed(arguments[0], arguments[1], arguments[2:])
 	}
 	return errors.New("the first argument has to be provide, attempt, combine, interface or needed")
 }
