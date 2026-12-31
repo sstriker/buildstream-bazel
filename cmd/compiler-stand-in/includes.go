@@ -132,6 +132,11 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 	for _, name := range c.forced {
 		h.findNextTo(cwd, name)
 	}
+	for _, m := range c.macros {
+		if included, ok := parseDirective([]byte("define " + strings.Replace(m, "=", " ", 1))); ok {
+			h.include(cwd, included)
+		}
+	}
 	seen := map[string]bool{}
 	for len(h.queue) > 0 {
 		path := h.queue[0]

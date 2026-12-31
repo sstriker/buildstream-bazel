@@ -63,6 +63,8 @@ type compilation struct {
 	targets []string
 	search  searchPath
 	forced  []string
+	// macros has those that options define, as NAME=VALUE.
+	macros []string
 	// driver has the options of the compiler driver.
 	driver []string
 }
@@ -100,6 +102,8 @@ func parseCompilation(args, driver []string) *compilation {
 			c.targets = append(c.targets, value)
 		case "-include", "-imacros":
 			c.forced = append(c.forced, value)
+		case "-D":
+			c.macros = append(c.macros, value)
 		case "-I", "-iquote", "-isystem", "-idirafter":
 			c.search.add(a, value)
 		default:

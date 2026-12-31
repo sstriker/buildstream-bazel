@@ -449,21 +449,23 @@ func TestTool(t *testing.T) {
 func TestMacroIncludes(t *testing.T) {
 	root := testtree.Write(t, t.TempDir(), map[string]string{
 		"build/main.c":      "#define BEFORE \"../b/before.c\"\n#include \"../src/a/user.c\"\n#define LATER \"later.c\"\n",
-		"src/a/user.c":      "#include BEFORE\n#include LATER\n",
+		"src/a/user.c":      "#include BEFORE\n#include LATER\n# include OPTION\n# include SYSTEM\n",
 		"src/b/before.c":    "",
 		"src/a/later.c":     "",
+		"src/a/option.h":    "",
+		"include/system.h":  "",
 		"src/b/later.c":     "",
 		"build/unused.c":    "",
 		"src/a/unrelated.c": "",
 	})
 	s := &standIn{directory: t.TempDir(), root: root}
-	c := parseCompilation([]string{"-nostdinc", "main.c"}, nil)
+	c := parseCompilation([]string{"-nostdinc", "-D", "SYSTEM=<system.h>", "-D", "OPTION=\"option.h\"", "-D", "N=1", "-D", "X", "-I", root + "/include", "main.c"}, nil)
 	headers, _, err := s.headers(c, root+"/build", root+"/build/main.c")
 	if err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(headers)
-	if want := []string{root + "/src/a/later.c", root + "/src/a/user.c", root + "/src/b/before.c"}; !slices.Equal(headers, want) {
+	if want := []string{root + "/include/system.h", root + "/src/a/later.c", root + "/src/a/option.h", root + "/src/a/user.c", root + "/src/b/before.c"}; !slices.Equal(headers, want) {
 		t.Errorf("got %q", headers)
 	}
 }
