@@ -13,8 +13,10 @@ import (
 )
 
 // maximumCompilations is how many files this compiles for a program that the build runs, if
-// it can ask for that instead.
-const maximumCompilations = 40
+// it can ask for that instead. Those of GCC that generate code consist of about 70, most of
+// them small ones of libiberty. If something else had to compile these first, the build would
+// not get to the compiler that it runs later on.
+const maximumCompilations = 100
 
 // linkerPrograms are what collect2 runs, and what the scripts that GCC has for these in its
 // own build are called.
