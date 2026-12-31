@@ -108,15 +108,17 @@ def _converted_element_impl(ctx):
         If earlier ones didn't suffice, more edits repeat it, but the element does get built.
         """
         result = []
+        earlier = programs.attempts if programs and programs.artifact else []
         for i in range(count):
             has_all = always_ends and ctx.attr.discover and i == count - 1
             needed = [n for n, d in dependencies.items() if d.interface] if has_all else ctx.attr.needed
             given = []
-            if i:
+            if i or earlier:
                 given = [directory("{}_given_{}".format(kind, i))]
                 file = options("{}_requests_{}".format(kind, i), {
                     "artifacts": {n: d.artifact.path for n, d in dependencies.items() if d.interface} if ctx.attr.discover else {},
                     "complete": complete.path,
+                    "earlier": [e.path for e in earlier],
                     "everything": bool(sources) and i == count - 1,
                     "git_description": git[0].path if git else "",
                     "git_repository": git[1].path if git else "",
@@ -126,7 +128,7 @@ def _converted_element_impl(ctx):
                     "Provide",
                     ctx.file._convert_in_steps,
                     ["provide", file.path, given[0].path],
-                    [file, complete] + git + result + (artifacts if ctx.attr.discover else []),
+                    [file, complete] + git + earlier + result + (artifacts if ctx.attr.discover else []),
                     given,
                 )
             output = directory("{}_{}".format(kind, i))

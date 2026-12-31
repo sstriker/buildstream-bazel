@@ -181,3 +181,21 @@ func TestWiden(t *testing.T) {
 		t.Error("this only got what it asked for")
 	}
 }
+
+// TestSecondConversion checks that one starts with what the first needed.
+func TestSecondConversion(t *testing.T) {
+	f := newFixture(t, "code")
+	f.check("attempt2")
+	f.provide.Previous, f.provide.Earlier = nil, f.attempts
+	if err := Provide(&f.provide, "given"); err != nil {
+		t.Fatal(err)
+	}
+	in := f.in
+	in.Options, in.Given, in.Programs = map[string]any{}, "given", &Programs{Attempts: f.attempts, Artifact: "artifact"}
+	if err := Attempt(&in, "second", os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	if !artifact.Exists("second/final") {
+		t.Error("this takes another attempt")
+	}
+}

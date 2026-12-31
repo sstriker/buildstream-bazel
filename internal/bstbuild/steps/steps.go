@@ -190,6 +190,15 @@ func (a *attempt) useEarlier() error {
 		}
 		a.addBuilt(names)
 	}
+	if a.Programs != nil {
+		if first := Final(a.Programs.Attempts); first != "" {
+			names, err := readNames(first + "/built.json")
+			if err != nil {
+				return err
+			}
+			a.addBuilt(names)
+		}
+	}
 	if configured := Final(a.Configured); configured != "" && artifact.Exists(configured+"/result/changes.json") {
 		a.Options["configured"] = a.absolute(configured + "/result")
 		names, err := readNames(configured + "/built.json")

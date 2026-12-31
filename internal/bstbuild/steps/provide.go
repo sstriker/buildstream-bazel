@@ -3,6 +3,7 @@ package steps
 import (
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
@@ -12,6 +13,9 @@ import (
 // ProvideInputs are what attempts can ask for, and the outputs of those that did.
 type ProvideInputs struct {
 	Previous []string `json:"previous"`
+	// Earlier has the outputs of the first of two conversions, for attempts of the second.
+	// That runs the same commands, so needs the same.
+	Earlier []string `json:"earlier"`
 	// Complete is the output of narrow-sources with all code.
 	Complete string `json:"complete"`
 	// GitDescription and GitRepository are its outputs about Git, if there are repositories.
@@ -39,7 +43,7 @@ func Provide(in *ProvideInputs, output string) error {
 	}
 	needsCode := in.Everything
 	needed := map[string]bool{}
-	for _, previous := range in.Previous {
+	for _, previous := range slices.Concat(in.Earlier, in.Previous) {
 		needsCode = needsCode || artifact.Exists(previous+"/needs_code")
 		names, err := readNames(previous + "/built.json")
 		if err != nil {
@@ -68,7 +72,7 @@ func (in *ProvideInputs) copySources(needsCode bool, output string) error {
 	if needsCode {
 		return files.CopyTree(in.Complete, output+"/complete")
 	}
-	for _, previous := range in.Previous {
+	for _, previous := range slices.Concat(in.Earlier, in.Previous) {
 		names, err := readNames(previous + "/result/needed_sources.json")
 		if err != nil {
 			return err
