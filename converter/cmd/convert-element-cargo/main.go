@@ -48,6 +48,7 @@ func digest(s string) string {
 type args struct {
 	sourceRoot, directory, outRoot, outFailure, outReport string
 	cargo, packagePath, unitGraph, metadata               string
+	testUnitGraph                                         string
 	command                                               []string
 	outIdiom                                              string
 }
@@ -56,6 +57,10 @@ type args struct {
 type report struct {
 	// Targets has the labels of what the command would build.
 	Targets []string `json:"targets"`
+	// Tests has the ones of what `cargo test` would run.
+	Tests []string `json:"tests"`
+	// NoTests is why there are none, if Cargo can't tell.
+	NoTests string `json:"no_tests,omitempty"`
 }
 
 func main() {
@@ -75,6 +80,7 @@ func main() {
 	fs.StringVar(&a.packagePath, "bazel-package-path", "", "path of the Bazel package that the source root corresponds to, such as elements/foo")
 	fs.StringVar(&a.unitGraph, "unit-graph", "", "read the unit graph from this file instead of running cargo (testing)")
 	fs.StringVar(&a.metadata, "metadata", "", "likewise, for the output of cargo metadata")
+	fs.StringVar(&a.testUnitGraph, "test-unit-graph", "", "likewise, for the output of cargo test --unit-graph (optional)")
 	_ = fs.Parse(os.Args[1:])
 	if a.command = fs.Args(); len(a.command) == 0 {
 		a.command = []string{"build", "--release"}
@@ -107,9 +113,14 @@ func run(a args) error {
 	}
 	var graph *unitGraph
 	var meta *metadata
+	var result report
 	if a.unitGraph != "" {
+		tests := &unitGraph{}
 		graph, meta = &unitGraph{}, &metadata{}
-		for path, value := range map[string]any{a.unitGraph: graph, a.metadata: meta} {
+		for path, value := range map[string]any{a.unitGraph: graph, a.metadata: meta, a.testUnitGraph: tests} {
+			if path == "" {
+				continue
+			}
 			body, err := os.ReadFile(path)
 			if err != nil {
 				return err
@@ -118,8 +129,9 @@ func run(a args) error {
 				return fmt.Errorf("%s: %w", path, err)
 			}
 		}
+		graph.addTests(tests)
 	} else {
-		graph, meta, err = runCargo(context.Background(), cargoOptions{
+		graph, meta, result.NoTests, err = runCargo(context.Background(), cargoOptions{
 			Cargo: a.cargo, Directory: a.directory, Command: a.command, Stderr: os.Stderr})
 		if err != nil {
 			return failure.New(cargoFailed, "%v", err)
@@ -128,12 +140,12 @@ func run(a args) error {
 	if graph.Version != 1 {
 		return failure.New(cargoFailed, "cargo has version %d of the unit graph, instead of 1", graph.Version)
 	}
-	packages, targets, err := lower(graph, meta, lowerOptions{SourceRoot: root, PackagePath: a.packagePath})
+	packages, err := lower(graph, meta, lowerOptions{SourceRoot: root, PackagePath: a.packagePath}, &result)
 	if err != nil {
 		return err
 	}
 	if a.outReport != "" {
-		body, err := json.MarshalIndent(report{Targets: targets}, "", " ")
+		body, err := json.MarshalIndent(result, "", " ")
 		if err != nil {
 			return err
 		}

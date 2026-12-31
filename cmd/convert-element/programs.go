@@ -45,7 +45,7 @@ func (c *conversion) setAside(directory, text string) string {
 			c.notInstalled[label] = true
 			return rule
 		}
-		if !known || c.installs(label) {
+		if !c.notInstalled[label] && (!known || c.installs(label)) {
 			return rule
 		}
 		c.notInstalled[label] = true

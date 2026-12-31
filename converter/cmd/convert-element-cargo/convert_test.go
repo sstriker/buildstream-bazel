@@ -25,6 +25,11 @@ derive = { path = "vendor/derive" }
 unused = { path = "vendor/unused", optional = true }
 [build-dependencies]
 shared = { path = "vendor/shared", features = ["tool"] }
+[dev-dependencies]
+checks = { path = "vendor/checks" }
+[[test]]
+name = "plain"
+harness = false
 [profile.release]
 panic = "abort"
 [workspace]
@@ -34,6 +39,11 @@ resolver = "2"
 `,
 	"build.rs":                         "fn main() {}",
 	"src/main.rs":                      `fn main() {}`,
+	"tests/runs.rs":                    `#[test] fn runs() { env!("CARGO_BIN_EXE_hello"); }`,
+	"tests/plain.rs":                   `fn main() {}`,
+	"examples/unused.rs":               `fn main() {}`,
+	"vendor/checks/Cargo.toml":         "[package]\nname = \"checks\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+	"vendor/checks/src/lib.rs":         "",
 	"vendor/shared/Cargo.toml":         "[package]\nname = \"shared\"\nversion = \"0.1.0\"\nedition = \"2018\"\nlinks = \"shared\"\n[features]\ntool = []\n",
 	"vendor/shared/build.rs":           "fn main() {}",
 	"vendor/shared/src/lib.rs":         `const _: &str = env!("CARGO_PKG_RUST_VERSION");`,
@@ -76,7 +86,7 @@ func convert(t *testing.T, live bool, command ...string) (map[string]string, str
 	a := args{sourceRoot: root, cargo: "cargo", command: command, outReport: filepath.Join(t.TempDir(), "report.json")}
 	if !live {
 		recorded := t.TempDir()
-		for _, name := range []string{"unit-graph.json", "metadata.json"} {
+		for _, name := range []string{"unit-graph.json", "test-unit-graph.json", "metadata.json"} {
 			body, err := os.ReadFile("testdata/" + name)
 			if err != nil {
 				t.Fatal(err)
@@ -84,6 +94,7 @@ func convert(t *testing.T, live bool, command ...string) (map[string]string, str
 			writeFiles(t, recorded, map[string]string{name: strings.ReplaceAll(string(body), "@ROOT@", root)})
 		}
 		a.unitGraph, a.metadata = recorded+"/unit-graph.json", recorded+"/metadata.json"
+		a.testUnitGraph = recorded + "/test-unit-graph.json"
 	}
 	if err := run(a); err != nil {
 		t.Fatal(err)
@@ -120,6 +131,10 @@ func checkProject(t *testing.T, files map[string]string, report string) {
 			"filegroup(\n    name = \"data_list_files\"",
 			"\"CARGO_PKG_AUTHORS\": \"Somebody\"",
 			"\"vendor/**\"",
+			"rust_test(\n    name = \"hello_test\",\n    crate = \":hello\"",
+			"rust_test(\n    name = \"runs\"",
+			"\"CARGO_BIN_EXE_hello\": \"$(rootpath :hello)\"",
+			"use_libtest_harness = False",
 		},
 		"cli": {
 			"+ [\"//:data_list_files\"]",
@@ -143,6 +158,9 @@ func checkProject(t *testing.T, files map[string]string, report string) {
 	if files["vendor/unused"] != "" {
 		t.Errorf("a crate that is not used got converted")
 	}
+	if strings.Contains(files["."], "unused") {
+		t.Errorf("an example got converted")
+	}
 	if !strings.Contains(report, `"//:hello"`) || strings.Contains(report, "vendor") {
 		t.Errorf("unexpected report: %s", report)
 	}
@@ -160,6 +178,13 @@ func TestConvert_Cargo(t *testing.T) {
 	}
 	files, report := convert(t, true, "build", "--release", "--jobs", "4")
 	checkProject(t, files, report)
+}
+
+func TestTestArguments(t *testing.T) {
+	got := strings.Join(testArguments(strings.Fields("--release --bins --bin a -p b --lib --features x")), " ")
+	if want := "--release -p b --features x"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
 }
 
 func TestBuildArguments(t *testing.T) {

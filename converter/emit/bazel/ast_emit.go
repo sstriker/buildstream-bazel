@@ -571,6 +571,33 @@ func strDictExpr(m map[string]string) build.Expr {
 	return &build.DictExpr{List: entries}
 }
 
+// testDirectoryName is the variable that has what ir.TestDirectory stands for.
+const testDirectoryName = "TEST_DIRECTORY"
+
+// testValueExpr returns a string, with that variable in place of ir.TestDirectory.
+func testValueExpr(value string) build.Expr {
+	var result build.Expr
+	add := func(e build.Expr) {
+		if result == nil {
+			result = e
+		} else {
+			result = &build.BinaryExpr{X: result, Op: "+", Y: e}
+		}
+	}
+	for i, part := range strings.Split(value, ir.TestDirectory) {
+		if i > 0 {
+			add(&build.Ident{Name: testDirectoryName})
+		}
+		if part != "" {
+			add(strExpr(part))
+		}
+	}
+	if result == nil {
+		return strExpr("")
+	}
+	return result
+}
+
 // ccViewToCall renders a ccView (its attr-expr fields already AST) into the
 // cc-family rule CallExpr — the AST form of ccRuleTmpl. Attribute presence
 // mirrors the template's `{{- if}}` guards (nil expr / empty string / empty
@@ -598,10 +625,28 @@ func ccViewToCall(v ccView) *build.CallExpr {
 	setIfNonNil(r, "deps", v.DepsExpr)
 	setIfNonNil(r, "dynamic_deps", v.DynamicDepsExpr)
 	setIfNonNil(r, "implementation_deps", v.ImplementationDepsExpr)
-	setListIfNonEmpty(r, "data", v.Data)
-	setListIfNonEmpty(r, "args", v.Args)
+	if len(v.DataGlobs) > 0 {
+		data := nativeGlobExpr(&ir.NativeGlob{Include: v.DataGlobs, Exclude: ir.TestDataExcludes})
+		if len(v.Data) > 0 {
+			data = &build.BinaryExpr{X: data, Op: "+", Y: strListExpr(v.Data)}
+		}
+		r.SetAttr("data", data)
+	} else {
+		setListIfNonEmpty(r, "data", v.Data)
+	}
+	if len(v.Args) > 0 {
+		args := make([]build.Expr, len(v.Args))
+		for i, arg := range v.Args {
+			args[i] = testValueExpr(arg)
+		}
+		r.SetAttr("args", &build.ListExpr{List: args})
+	}
 	if len(v.Env) > 0 {
-		r.SetAttr("env", strDictExpr(v.Env))
+		env := &build.DictExpr{}
+		for _, name := range sliceutil.SortedKeys(v.Env) {
+			env.List = append(env.List, &build.KeyValueExpr{Key: strExpr(name), Value: testValueExpr(v.Env[name])})
+		}
+		r.SetAttr("env", env)
 	}
 	setStrIfNonEmpty(r, "timeout", v.Timeout)
 	if v.Linkstatic {

@@ -247,6 +247,9 @@ func run(a args) error {
 	}
 
 	intro, err := Load(infoDir)
+	if err == nil {
+		err = addExpectedFailures(intro.Tests, filepath.Join(buildDir, "meson-private", "meson_test_setup.dat"))
+	}
 	if err != nil {
 		return failure.New(mesonSetupFailed, "load introspect: %v", err)
 	}

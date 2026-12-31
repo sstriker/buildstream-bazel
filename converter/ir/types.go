@@ -1032,6 +1032,9 @@ type Target struct {
 	// attribute.
 	TestData []string
 
+	// TestDataGlobs are patterns for more of these. TestDataExcludes has the exceptions.
+	TestDataGlobs []string
+
 	// PerPlatform carries per-platform attribute deltas the
 	// per-element multi-platform fold produces. The outer key is
 	// the IR attribute name ("srcs", "hdrs", "includes", "copts",
@@ -1122,6 +1125,13 @@ type NativeRuleSpec struct {
 	// split partition prefers this when set. "" = the element root.
 	SubPackage string
 }
+
+// TestDirectory stands for the directory of a package in arguments and variables of tests. The
+// emitter writes an expression for it, as it depends on the name of the repository.
+const TestDirectory = "\x01"
+
+// TestDataExcludes are patterns for what TestDataGlobs don't match.
+var TestDataExcludes = []string{"**/* *", "**/*.c", "**/*.cc", "**/*.cpp", "**/*.h", "**/*.hpp", "**/BUILD.bazel", "**/meson.build"}
 
 // NativeGlob is a glob() call.
 type NativeGlob struct {

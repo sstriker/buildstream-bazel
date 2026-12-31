@@ -29,17 +29,19 @@ type lowerOptions struct {
 // lower returns a Bazel package for every package of Cargo, by the directory
 // of the latter. That is the layout which rules_rust expects: build scripts
 // run in the directory of their BUILD file, and macros look for files there.
-// The second result has the labels of what is not just a dependency.
-func lower(graph *unitGraph, meta *metadata, opts lowerOptions) (map[string]*ir.Package, []string, error) {
+// The report gets the labels of what is not just a dependency.
+func lower(graph *unitGraph, meta *metadata, opts lowerOptions, out *report) (map[string]*ir.Package, error) {
 	l := &lowerer{graph: graph, opts: opts, packages: map[string]*cargoPackage{}, shared: map[string]sharedFiles{}}
 	for i := range meta.Packages {
 		l.packages[meta.Packages[i].ID] = &meta.Packages[i]
 	}
 	if err := l.collect(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	l.findTested()
 	l.assignNames()
-	result, public := map[string]*ir.Package{}, []string{}
+	result := map[string]*ir.Package{}
+	out.Targets, out.Tests = []string{}, []string{}
 	at := func(dir string) *ir.Package {
 		if result[dir] == nil {
 			result[dir] = &ir.Package{}
@@ -48,8 +50,11 @@ func lower(graph *unitGraph, meta *metadata, opts lowerOptions) (map[string]*ir.
 	}
 	for _, r := range l.rules {
 		at(r.dir).Targets = append(at(r.dir).Targets, l.target(r))
-		if r.public {
-			public = append(public, l.absoluteLabel(r))
+		switch {
+		case r.kind == "rust_test":
+			out.Tests = append(out.Tests, l.absoluteLabel(r))
+		case r.public:
+			out.Targets = append(out.Targets, l.absoluteLabel(r))
 		}
 	}
 	for _, label := range slices.Sorted(maps.Keys(l.shared)) {
@@ -61,8 +66,9 @@ func lower(graph *unitGraph, meta *metadata, opts lowerOptions) (map[string]*ir.
 			},
 		}})
 	}
-	slices.Sort(public)
-	return result, public, nil
+	slices.Sort(out.Targets)
+	slices.Sort(out.Tests)
+	return result, nil
 }
 
 type lowerer struct {
@@ -99,6 +105,10 @@ type rule struct {
 	forTarget bool
 	// compiles is the unit of a build script's program.
 	compiles *unit
+	// programs are the units of those that a test runs.
+	programs []int
+	// tested is the library or program that has the code of a test, if that isn't separate.
+	tested *rule
 }
 
 // collect determines which rules there are to be.
@@ -109,7 +119,7 @@ func (l *lowerer) collect() error {
 	keys := make([]string, len(l.graph.Units))
 	for _, i := range l.topological() {
 		u := &l.graph.Units[i]
-		if u.Mode != modeBuild && u.Mode != modeRunBuildScript {
+		if u.Mode != modeBuild && u.Mode != modeRunBuildScript && u.Mode != modeTest {
 			return failure.New(unsupportedCargoTarget, "%s has mode %s", u.Target.Name, u.Mode)
 		}
 		if isBuildScript(u) && u.Mode == modeBuild {
@@ -185,6 +195,8 @@ func (l *lowerer) newRule(u *unit) (*rule, error) {
 		if r.compiles == nil {
 			return nil, failure.New(unsupportedCargoTarget, "nothing compiles the build script of %s", pkg.Name)
 		}
+	} else if u.Mode == modeTest {
+		r.kind = "rust_test"
 	} else {
 		// A crate that others can use is preferred.
 		for _, kind := range []string{"proc-macro", "lib", "rlib", "dylib", "bin", "cdylib", "staticlib"} {
@@ -201,6 +213,8 @@ func (l *lowerer) newRule(u *unit) (*rule, error) {
 		switch other := &l.graph.Units[d.Index]; {
 		case other.Mode == modeRunBuildScript:
 			r.scripts = append(r.scripts, d.Index)
+		case u.Mode == modeTest && slices.Contains(other.Target.Kind, "bin"):
+			r.programs = append(r.programs, d.Index)
 		case slices.Contains(other.Target.Kind, "proc-macro"):
 			r.macros = append(r.macros, d)
 		default:
@@ -244,7 +258,7 @@ func (l *lowerer) topological() []int {
 		}
 		order = append(order, i)
 	}
-	for _, i := range l.graph.Roots {
+	for _, i := range slices.Concat(l.graph.Roots, l.graph.tests) {
 		visit(i)
 	}
 	return order
@@ -264,7 +278,7 @@ func (l *lowerer) unitsForTarget() map[int]bool {
 			visit(d.Index)
 		}
 	}
-	for _, i := range l.graph.Roots {
+	for _, i := range slices.Concat(l.graph.Roots, l.graph.tests) {
 		visit(i)
 	}
 	return result
@@ -276,6 +290,8 @@ func (l *lowerer) assignNames() {
 	taken := map[string]bool{}
 	rank := func(r *rule) int {
 		switch {
+		case r.kind == "rust_test":
+			return 3
 		case r.kind == "rust_binary":
 			return 0
 		case r.forTarget:
@@ -283,7 +299,7 @@ func (l *lowerer) assignNames() {
 		}
 		return 2
 	}
-	for want := range 3 {
+	for want := range 4 {
 		for _, r := range l.rules {
 			if rank(r) != want {
 				continue
@@ -292,6 +308,8 @@ func (l *lowerer) assignNames() {
 			switch {
 			case r.kind == "rust_binary":
 				candidates = []string{r.unit.Target.Name}
+			case r.kind == "rust_test":
+				candidates = l.testNames(r)
 			case r.kind == "cargo_build_script":
 				candidates = []string{r.pkg.Name + "_build_script"}
 			case r.kind == "rust_shared_library":
@@ -333,6 +351,27 @@ func (l *lowerer) absoluteLabel(to *rule) string {
 	return "//" + dir + ":" + to.name
 }
 
+// attributes are those of a rule. Ones without a value get left out.
+type attributes struct{ spec *ir.NativeRuleSpec }
+
+func (a attributes) str(name, value string) {
+	if value != "" {
+		a.spec.Attrs = append(a.spec.Attrs, ir.NativeAttr{Name: name, Str: value})
+	}
+}
+
+func (a attributes) list(name string, values []string) {
+	if len(values) > 0 {
+		a.spec.Attrs = append(a.spec.Attrs, ir.NativeAttr{Name: name, List: sliceutil.SortedUnique(values)})
+	}
+}
+
+func (a attributes) dict(name string, values map[string]string) {
+	if len(values) > 0 {
+		a.spec.Attrs = append(a.spec.Attrs, ir.NativeAttr{Name: name, Dict: values})
+	}
+}
+
 func (l *lowerer) target(r *rule) ir.Target {
 	source := r.unit
 	if r.compiles != nil {
@@ -340,21 +379,8 @@ func (l *lowerer) target(r *rule) ir.Target {
 	}
 	root, _ := filepath.Rel(filepath.Dir(r.pkg.ManifestPath), source.Target.SrcPath)
 	spec := &ir.NativeRuleSpec{Kind: r.kind, LoadFrom: rustRules}
-	str := func(name, value string) {
-		if value != "" {
-			spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: name, Str: value})
-		}
-	}
-	list := func(name string, values []string) {
-		if len(values) > 0 {
-			spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: name, List: sliceutil.SortedUnique(values)})
-		}
-	}
-	dict := func(name string, values map[string]string) {
-		if len(values) > 0 {
-			spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: name, Dict: values})
-		}
-	}
+	attrs := attributes{spec}
+	str, list, dict := attrs.str, attrs.list, attrs.dict
 
 	aliases := map[string]string{}
 	labels := func(dependencies []dependency) []string {
@@ -377,20 +403,29 @@ func (l *lowerer) target(r *rule) ir.Target {
 		flags = append(flags, "--cap-lints=allow")
 	}
 
-	str("crate_root", filepath.ToSlash(root))
-	str("edition", source.Target.Edition)
-	str("version", r.pkg.Version)
+	if r.tested == nil {
+		str("crate_root", filepath.ToSlash(root))
+		str("edition", source.Target.Edition)
+		str("version", r.pkg.Version)
+	}
 	list("crate_features", r.unit.Features)
 	list("proc_macro_deps", macros)
 	dict("aliases", aliases)
-	spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "srcs", Glob: &ir.NativeGlob{
-		Include: []string{"**/*.rs"}, Exclude: append([]string{"target/**"}, nested...)}})
+	if r.tested == nil {
+		spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "srcs", Glob: &ir.NativeGlob{
+			Include: []string{"**/*.rs"}, Exclude: append([]string{"target/**"}, nested...)}})
+	}
 	files := &ir.NativeGlob{
 		Include:    []string{"**"},
 		Exclude:    append([]string{"**/* *", "**/*.rs", "BUILD.bazel", "target/**"}, nested...),
 		AllowEmpty: true,
 	}
-	if r.kind == "cargo_build_script" {
+	environment := l.environment(r)
+	if r.kind == "rust_test" {
+		l.addTestAttributes(r, attrs, files, environment)
+	}
+	switch {
+	case r.kind == "cargo_build_script":
 		spec.LoadFrom = cargoRules
 		// These may read any file of the package, including its code.
 		files.Exclude = append([]string{"**/* *", "BUILD.bazel", "target/**"}, nested...)
@@ -399,7 +434,10 @@ func (l *lowerer) target(r *rule) ir.Target {
 		str("pkg_name", r.pkg.Name)
 		list("deps", deps)
 		list("link_deps", l.linkDeps(r))
-	} else {
+	case r.tested != nil:
+		// This has the rest.
+		list("deps", deps)
+	default:
 		spec.Attrs = append(spec.Attrs, ir.NativeAttr{Name: "compile_data", Glob: files, List: l.filesElsewhere(r)})
 		for _, script := range r.scripts {
 			deps = append(deps, l.label(r, l.byUnit[script]))
@@ -413,17 +451,18 @@ func (l *lowerer) target(r *rule) ir.Target {
 		}
 	}
 	list("rustc_flags", flags)
-	environment := l.environment(r)
 	dict("rustc_env", environment)
 	if r.kind == "cargo_build_script" {
 		// These can read variables while they run as well.
 		dict("build_script_env", environment)
 	}
 	visibility := "//visibility:public"
-	if !r.public {
+	if !r.public && r.kind != "rust_test" {
 		visibility = "//" + l.opts.PackagePath + ":__subpackages__"
 	}
-	list("visibility", []string{visibility})
+	if r.kind != "rust_test" {
+		list("visibility", []string{visibility})
+	}
 	return ir.Target{Name: r.name, Kind: ir.KindNativeRule, NativeRule: spec}
 }
 

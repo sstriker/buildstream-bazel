@@ -144,6 +144,23 @@ type Introspect struct {
 	// installed. Files that targets create have their path in the build
 	// directory, and symbolic links just a name.
 	Installed map[string]string
+	Tests     []Test
+}
+
+// Test is one entry in intro-tests.json.
+type Test struct {
+	Name     string            `json:"name"`
+	Cmd      []string          `json:"cmd"`
+	Env      map[string]string `json:"env"`
+	Workdir  string            `json:"workdir"`
+	Timeout  int               `json:"timeout"`
+	Suite    []string          `json:"suite"`
+	Parallel bool              `json:"is_parallel"`
+	// Depends has the IDs of targets.
+	Depends []string `json:"depends"`
+
+	// shouldFail isn't part of that file.
+	shouldFail bool
 }
 
 // Load reads the meson-info directory and returns a parsed Introspect.
@@ -174,7 +191,8 @@ func Load(metaInfoDir string) (*Introspect, error) {
 			return nil, err
 		}
 	}
-	// intro-install_plan.json, intro-buildoptions.json, intro-installed.json — optional
+	// intro-install_plan.json, intro-buildoptions.json, intro-installed.json,
+	// intro-tests.json — optional
 	// for backward compat with offline --info-dir fixtures
 	// recorded before Phase B landed. Missing files leave the
 	// fields zero-valued; the fallback emitter treats an empty
@@ -183,6 +201,7 @@ func Load(metaInfoDir string) (*Introspect, error) {
 		"intro-install_plan.json": &out.InstallPlan,
 		"intro-buildoptions.json": &out.BuildOptions,
 		"intro-installed.json":    &out.Installed,
+		"intro-tests.json":        &out.Tests,
 	} {
 		if err := readJSON(filepath.Join(metaInfoDir, name), value); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err

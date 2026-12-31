@@ -26,6 +26,11 @@ func TestSetAside(t *testing.T) {
 	if got := c.setAside("sub", rule("cc_binary", "helper", "")); got != rule("cc_binary", "helper", "    tags = [\"manual\"],\n") {
 		t.Errorf("got %s", got)
 	}
+	// Meson tells which ones it doesn't install.
+	other := &conversion{artifact: &installation{}, notInstalled: map[string]bool{"//:check": true}}
+	if got := other.setAside(".", text); got != want {
+		t.Errorf("got %s", got)
+	}
 	if got := c.defaultTargets(); !slices.Equal(got, []string{":lib", ":prog", ":renamed", ":tool"}) {
 		t.Errorf("got %v", got)
 	}

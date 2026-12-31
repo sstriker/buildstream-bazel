@@ -13,7 +13,8 @@ import (
 // These checks are about how sources get compiled. They mostly apply to rules that a
 // converter derived from the commands of a build, instead of from a description of it.
 
-// languageRules are rules for other languages, which always have sources of their own.
+// languageRules are rules for other languages, which have sources of their own.
+// The exception is a rust_test() for the code of another target.
 var languageRules = map[string]bool{
 	"py_binary": true, "py_test": true, "rust_binary": true, "rust_library": true,
 	"rust_proc_macro": true, "rust_shared_library": true, "rust_static_library": true, "rust_test": true,
@@ -21,7 +22,7 @@ var languageRules = map[string]bool{
 
 // auditLanguageRule fires on a rule for another language without sources.
 func auditLanguageRule(rule, target string, call *build.CallExpr) []Finding {
-	if !languageRules[rule] || attr(call, "srcs") != nil {
+	if !languageRules[rule] || attr(call, "srcs") != nil || rule == "rust_test" && attr(call, "crate") != nil {
 		return nil
 	}
 	return []Finding{{rule, target, "empty-srcs", rule + " has no srcs, so it can't be built; the converter should leave it out, or find its sources"}}

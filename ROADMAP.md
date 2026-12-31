@@ -95,10 +95,11 @@ transition cleanly.
     at once, Bonanza only reports one failure, even with `--keep_going`, and doesn't
     compile anything if one of them can't be loaded. `@analyzed_sdk` finds the latter
     without compiling.
-  - Convert the tests of elements to `cc_test()` and the like. A dry run of `make check` would
-    tell how to run them. Only CMake projects have such targets now, and freedesktop-sdk
-    doesn't run any. Programs that Autotools and Make elements build but don't install are
-    tagged `manual`. CMake and Meson elements need that as well.
+  - Convert the tests of Autotools and Make elements to `cc_test()`. A dry run of `make check`
+    would tell how to run them. CMake, Meson and Cargo projects have such targets, except for
+    tests that are scripts, need to fail or need to run in some directory.
+  - Tag programs of CMake elements that don't get installed as `manual`, as is done for
+    other kinds.
   - Have converted targets be more like what a person would write. `not_idiomatic` in
     `conversion.json` lists what the audit finds. What is left:
     - Flags with the path of the repository. rules_cc has `local_includes` instead, and

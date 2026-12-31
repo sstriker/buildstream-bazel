@@ -69,8 +69,22 @@ Not green, or not included:
 | cutlass, cuda-samples | Not included. These need the CUDA toolkit, which `rootfs` lacks. |
 
 Targets that CMake does not build by default have the `manual` tag, so `//...`
-builds what `cmake --build` would. Among those are most tests of curl. Tests
-that do get built are not run: Bonanza has no equivalent of `bazel test` yet.
+builds what `cmake --build` would. Among those are most tests of curl.
+
+Tests have rules as well, which `bonanza_bazel test` runs:
+
+| Build system | What becomes a test | What doesn't |
+| --- | --- | --- |
+| CMake | `add_test()` of a program that it builds | Scripts |
+| Meson | `test()` of a program that it builds | Scripts, `should_fail`, `workdir` |
+| Cargo | What `cargo test` runs | Examples in documentation |
+
+A project with a program that needs to fail or start in some directory has no rule
+for that, as `cc_test()` can't express it. `refused_tests` in the report of a conversion
+lists these. Tests that look for files in the current directory fail, since
+that is not where Bazel puts those of an external repository. The same goes for Rust code
+that uses `CARGO_MANIFEST_DIR` while it runs, and tests that exit with status 77 to tell that
+they got skipped.
 
 ## Elements of freedesktop-sdk
 

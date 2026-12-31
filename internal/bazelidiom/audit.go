@@ -581,8 +581,9 @@ func depsContainLanguageSplitLib(target string, call *build.CallExpr) bool {
 }
 
 // objectsLabel matches those of the libraries that convert-element-trace has for
-// each set of flags. Programs may share these, so any prefix will do.
-var objectsLabel = regexp.MustCompile(`\A:.+_objects_\d+\z`)
+// each set of flags, and the ones that several tests share the code of a program
+// with. Programs may share the former, so any prefix will do.
+var objectsLabel = regexp.MustCompile(`\A:.+(_objects_\d+|_code(_\d+)?)\z`)
 
 func depsContainObjects(call *build.CallExpr) bool {
 	return len(flatListContains(call, "deps", objectsLabel.MatchString)) > 0

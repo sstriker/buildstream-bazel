@@ -507,6 +507,7 @@ func EmitWithOptions(pkg *ir.Package, opts Options) ([]byte, error) {
 	emitFortranLoad(&buf, pkg)
 	emitCommonCoptsLoad(&buf, pkg)
 	emitPackageDefaultVisibility(&buf)
+	emitTestDirectory(&buf, pkg)
 
 	var trailing map[string]string
 	if opts.EmitSourceComments {
@@ -1343,6 +1344,8 @@ type ccView struct {
 	Env     map[string]string
 	Timeout string // Bazel test-rule timeout enum (short/moderate/long/eternal), empty = unset
 	Data    []string
+	// DataGlobs are patterns for more data.
+	DataGlobs []string
 }
 
 type genruleView struct {
@@ -2185,6 +2188,7 @@ func ccTargetCall(t ir.Target, opts Options) (*build.CallExpr, error) {
 		merged := append([]string(nil), v.Data...)
 		merged = append(merged, t.TestData...)
 		v.Data = sortedDedup(merged)
+		v.DataGlobs = t.TestDataGlobs
 		if t.TestTimeout > 0 {
 			v.Timeout = formatBazelTimeout(t.TestTimeout)
 		}
@@ -2230,6 +2234,19 @@ func ccTargetCall(t ir.Target, opts Options) (*build.CallExpr, error) {
 		v.LinkoptsExpr = prependCommonConst("COMMON_LINKOPTS", v.LinkoptsExpr)
 	}
 	return ccViewToCall(v), nil
+}
+
+// emitTestDirectory defines what ir.TestDirectory stands for, if anything has it.
+func emitTestDirectory(buf *bytes.Buffer, pkg *ir.Package) {
+	for _, t := range pkg.Targets {
+		for _, value := range slices.Concat(t.TestArgs, t.TestEnv) {
+			if strings.Contains(value, ir.TestDirectory) {
+				buf.WriteString("# The directory of this package, relative to the one that tests run in.\n" +
+					testDirectoryName + " = \"../%s/%s\" % (repo_name() or \"_main\", package_name())\n\n")
+				return
+			}
+		}
+	}
 }
 
 // prependCommonConst returns `<name> + expr` (or just the `<name>` Ident when

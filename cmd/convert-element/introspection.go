@@ -46,6 +46,9 @@ func (c *conversion) useIntrospection() error {
 		Refused    []any    `json:"refused"`
 		Idiom      []any    `json:"not_idiomatic"`
 		Unresolved []any    `json:"unresolved"`
+		// Tests are the ones that there is no rule for.
+		Tests        []any    `json:"refused_tests"`
+		NotInstalled []string `json:"not_installed"`
 	}
 	if err := pyjson.ReadFile(c.Introspection+"/report.json", &report); err != nil {
 		return err
@@ -72,6 +75,12 @@ func (c *conversion) useIntrospection() error {
 	}
 	c.report["status"], c.report["converter"] = "converted", c.Converter
 	c.report["refused"], c.report["unresolved"] = append([]any{}, report.Refused...), append([]any{}, report.Unresolved...)
+	if len(report.Tests) > 0 {
+		c.report["refused_tests"] = report.Tests
+	}
+	for _, name := range report.NotInstalled {
+		c.notInstalled["//:"+name] = true
+	}
 	if report.Idiom != nil {
 		c.report["not_idiomatic"] = report.Idiom
 	}

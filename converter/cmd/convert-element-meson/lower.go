@@ -120,6 +120,12 @@ type Report struct {
 	// Refused are the targets that got left out.
 	Refused []Refusal `json:"refused"`
 
+	// Tests are the ones that got left out.
+	Tests []Refusal `json:"refused_tests"`
+	// NotInstalled has the rules for programs that Meson doesn't install, if it installs
+	// anything.
+	NotInstalled []string `json:"not_installed"`
+
 	// Bundle describes the bundle, if one was asked for.
 	Bundle *Bundle `json:"bundle,omitempty"`
 
@@ -207,7 +213,9 @@ func LowerWithReport(intro *Introspect, opts LowerOptions) (*ir.Package, *Report
 			})
 		}
 	}
-	return pkg, &Report{Refused: refused.list, libraries: installedLibraries(targets)}, nil
+	report := &Report{Refused: refused.list, libraries: installedLibraries(targets)}
+	l.addTests(pkg, targets, report)
+	return pkg, report, nil
 }
 
 func installedLibraries(targets []namedTarget) map[string]string {

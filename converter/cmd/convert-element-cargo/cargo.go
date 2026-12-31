@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -22,6 +23,34 @@ type unitGraph struct {
 	Version int    `json:"version"`
 	Units   []unit `json:"units"`
 	Roots   []int  `json:"roots"`
+
+	// tests are the roots that addTests added.
+	tests []int
+}
+
+// addTests adds the units that `cargo test` runs, and what these need. The graph for that has
+// more, such as examples.
+func (g *unitGraph) addTests(other *unitGraph) {
+	added := map[int]int{}
+	var add func(i int) int
+	add = func(i int) int {
+		if at, ok := added[i]; ok {
+			return at
+		}
+		u := other.Units[i]
+		u.Dependencies = slices.Clone(u.Dependencies)
+		for j := range u.Dependencies {
+			u.Dependencies[j].Index = add(u.Dependencies[j].Index)
+		}
+		g.Units = append(g.Units, u)
+		added[i] = len(g.Units) - 1
+		return added[i]
+	}
+	for _, i := range other.Roots {
+		if other.Units[i].Mode == modeTest {
+			g.tests = append(g.tests, add(i))
+		}
+	}
 }
 
 type unit struct {
@@ -54,6 +83,7 @@ type dependency struct {
 const (
 	modeBuild          = "build"
 	modeRunBuildScript = "run-custom-build"
+	modeTest           = "test"
 )
 
 // metadata is what `cargo metadata` prints. It has what the unit graph lacks:
@@ -169,16 +199,33 @@ func buildArguments(command []string) (build, metadata []string, err error) {
 	return build, metadata, nil
 }
 
-// runCargo asks Cargo what it would build.
-func runCargo(ctx context.Context, opts cargoOptions) (*unitGraph, *metadata, error) {
+// testArguments returns the arguments of the `cargo test` that is for the same packages as a
+// `cargo build`. Those have tests besides the ones of the programs that a command selects.
+func testArguments(build []string) []string {
+	var result []string
+	for i := 0; i < len(build); i++ {
+		switch build[i] {
+		case "--bin", "--example":
+			i++
+		case "--bins", "--examples", "--lib":
+		default:
+			result = append(result, build[i])
+		}
+	}
+	return result
+}
+
+// runCargo asks Cargo what it would build. Not all projects provide what their tests need. In
+// that case, the last result is why there are none.
+func runCargo(ctx context.Context, opts cargoOptions) (*unitGraph, *metadata, string, error) {
 	scratch, err := os.MkdirTemp("", "convert-element-cargo-*")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	defer os.RemoveAll(scratch)
 	build, meta, err := buildArguments(opts.Command)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	run := func(result any, args ...string) error {
 		cmd := exec.CommandContext(ctx, opts.Cargo, args...)
@@ -192,9 +239,17 @@ func runCargo(ctx context.Context, opts cargoOptions) (*unitGraph, *metadata, er
 	}
 	graph, packages := &unitGraph{}, &metadata{}
 	if err := run(graph, append([]string{"build", "--unit-graph", "-Zunstable-options"}, build...)...); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return graph, packages, run(packages, append([]string{"metadata", "--format-version=1", "--all-features"}, meta...)...)
+	if err := run(packages, append([]string{"metadata", "--format-version=1", "--all-features"}, meta...)...); err != nil {
+		return nil, nil, "", err
+	}
+	tests := &unitGraph{}
+	if err := run(tests, append([]string{"test", "--unit-graph", "-Zunstable-options"}, testArguments(build)...)...); err != nil {
+		return graph, packages, err.Error(), nil
+	}
+	graph.addTests(tests)
+	return graph, packages, "", nil
 }
 
 // cargoEnv is controlled, like that of the other converters. Cargo only gets
