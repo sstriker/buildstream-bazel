@@ -449,6 +449,15 @@ libraries with that. The key `runs_programs` lists such elements. These have two
 2. The second one runs these programs. What it finds to compile and link refers to them, so
    nothing gets compiled twice.
 
+**Elements that inspect what they build.** The GNU C library asks the linker which of its
+objects the loader of programs needs, and compiles those once more with other options. It also
+asks `objdump` which functions are there but do nothing, and lists these in a header. GCC does
+something like that with `nm`. Placeholders can't tell any of this, so the first conversion
+asks for the actual objects, or for what the linker writes, and goes on as if there is nothing
+in them. The second conversion gets these. So such elements are in `runs_programs` as well.
+The stand-in takes the place of these tools only there. It doesn't ask about programs and
+libraries, as builds just check these.
+
 The key `groups` has the number of compile actions of an element, if that isn't 8.
 
 **No fallback.** If an element can't be converted, the build fails and tells why. It doesn't

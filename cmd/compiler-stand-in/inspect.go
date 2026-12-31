@@ -1,0 +1,129 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
+)
+
+// inspectors matches programs that tell what is in objects. Names of those for another
+// machine start with that. The one of GCC runs the actual one.
+var inspectors = regexp.MustCompile(`^(.+-)?(nm|objdump|readelf)$`)
+
+func isInspector(name string) bool {
+	return inspectors.MatchString(name) && !strings.HasSuffix(name, "gcc-nm")
+}
+
+// inspect takes the place of a program that tells what is in objects, for a build that does
+// something with that. Other than placeholders these have symbols, for example. If something
+// else can compile them, this asks for that, and until then tells what is in placeholders.
+//
+// That's not for what consists of several, like programs. Builds check these, but
+// hardly do anything else with it.
+func (s *standIn) inspect(args []string) error {
+	path, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		return err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	// These are by the index of the argument.
+	inspected := map[int]*units.Input{}
+	var recipes []string
+	for i, a := range args {
+		used, err := s.inspectable(cwd, a)
+		if err != nil {
+			return err
+		}
+		if used != nil {
+			inspected[i] = used
+			recipes = append(recipes, used.AllRecipes()...)
+		}
+	}
+	runActual := func() error {
+		return syscall.Exec(path+actualSuffix, append([]string{os.Args[0]}, args...), os.Environ())
+	}
+	if len(recipes) == 0 {
+		return runActual()
+	}
+	if _, err := os.Stat(filepath.Join(s.directory, "ask")); err == nil {
+		return errors.Join(appendLines(s.state("needed_programs"), recipes...), runActual())
+	}
+	if err := s.compileFor(recipes...); err != nil {
+		return errors.Join(err, appendLines(s.state("log"), err.Error()))
+	}
+	first, err := s.load(recipes[0])
+	if err != nil {
+		return err
+	}
+	// It tells which archiver to use.
+	s.driver = first.Driver
+	directory, err := os.MkdirTemp(s.state(), "inspected-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	var actual, originals []string
+	for i, a := range args {
+		if inspected[i] == nil {
+			actual = append(actual, a)
+			continue
+		}
+		paths, err := s.inputFiles(inspected[i], filepath.Join(directory, fmt.Sprint(i)))
+		if err != nil {
+			return err
+		}
+		actual = append(actual, paths...)
+		for _, p := range paths {
+			originals = append(originals, p, a)
+		}
+	}
+	command := exec.Command(path+actualSuffix, actual...)
+	command.Args[0] = os.Args[0]
+	command.Stdin, command.Stderr = os.Stdin, os.Stderr
+	output, err := command.Output()
+	_, writeErr := strings.NewReplacer(originals...).WriteString(os.Stdout, string(output))
+	return errors.Join(err, writeErr)
+}
+
+// inspectable returns what an argument consists of, or nil if it isn't the name of a file with
+// placeholders of objects.
+func (s *standIn) inspectable(cwd, argument string) (*units.Input, error) {
+	path := absolute(cwd, argument)
+	if strings.HasPrefix(argument, "-") || !s.isBuilt(path) {
+		return nil, nil
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !units.IsArchive(data) && !units.Markers.Match(data) {
+		return nil, nil
+	}
+	described, err := units.Describe(path, data, s.storeContents)
+	if err != nil {
+		// The actual one has a message for this.
+		return nil, nil
+	}
+	recipes := described.AllRecipes()
+	if len(recipes) == 0 || slices.ContainsFunc(recipes, func(name string) bool {
+		r, err := s.load(name)
+		return err != nil || r.Compiler == "" && !r.Partial
+	}) {
+		return nil, nil
+	}
+	return described, nil
+}

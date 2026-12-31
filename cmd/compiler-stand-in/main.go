@@ -104,6 +104,9 @@ func main() {
 	if name == rustcWrapper {
 		exitWith(s.rustc(os.Args[1:]))
 	}
+	if isInspector(name) {
+		exitWith(s.inspect(os.Args[1:]))
+	}
 	if _, ok := recognize.StandInTools()[name]; ok {
 		exitWith(s.tool(os.Args[1:]))
 	}

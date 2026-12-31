@@ -28,6 +28,7 @@ func fillTemplate(template []byte, recipe string) []byte {
 
 // createLibrary writes the actual library that a placeholder is for. Programs that load the
 // placeholder thereby find what they look for, as they do with any library that uses others.
+// It does the same for what the linker describes its output in, see placeMap.
 func (s *standIn) createLibrary(path string) error {
 	name := filepath.Base(path)
 	err := s.askFor(name, maximumCompilations)
@@ -40,6 +41,11 @@ func (s *standIn) createLibrary(path string) error {
 	}
 	if err != nil {
 		return errors.Join(err, appendLines(s.state("log"), err.Error()))
+	}
+	if info, err := os.Stat(path); err == nil {
+		// It is a map, that Make may compare the time of with others.
+		data, err := os.ReadFile(actual)
+		return errors.Join(err, os.WriteFile(path, data, 0o644), os.Chtimes(path, info.ModTime(), info.ModTime()))
 	}
 	temporary := fmt.Sprintf("%s.%d", path, os.Getpid())
 	return errors.Join(copyProgram(actual, temporary), os.Rename(temporary, path))

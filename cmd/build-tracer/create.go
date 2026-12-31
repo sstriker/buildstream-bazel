@@ -9,7 +9,8 @@ import (
 )
 
 // creator runs a program to have it write a file that a process is about to open, if there
-// isn't one yet. That's for files that take a while to create, and that aren't always needed.
+// isn't one yet or it is empty. That's for files that take a while to create, and that aren't
+// always needed. What it opens can be a link to one.
 type creator struct {
 	directory, program string
 }
@@ -17,10 +18,16 @@ type creator struct {
 // open gets called before that happens, while the process is suspended. If it isn't possible
 // to write the file, the process finds out itself.
 func (c *creator) open(path string) {
-	if c == nil || filepath.Dir(path) != c.directory {
+	if c == nil {
 		return
 	}
-	if _, err := os.Stat(path); err == nil {
+	if target, err := os.Readlink(path); err == nil {
+		path = target
+	}
+	if filepath.Dir(path) != c.directory {
+		return
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 		return
 	}
 	if err := c.create(path); err != nil {

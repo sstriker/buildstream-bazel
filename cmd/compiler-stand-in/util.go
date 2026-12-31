@@ -121,3 +121,12 @@ func splitArguments(text string) []string {
 	}
 	return result
 }
+
+// replaceInFile replaces each text by the one that follows it in the list.
+func replaceInFile(path string, texts []string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strings.NewReplacer(texts...).Replace(string(data))), 0o644)
+}

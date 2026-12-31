@@ -59,9 +59,9 @@ func (s *standIn) runPlaceholder(path string) error {
 	return syscall.Exec(path, os.Args, variables)
 }
 
-// compilations returns the recipes of all objects that a program consists of,
-// including those of the libraries that it uses.
-func (s *standIn) compilations(name string) (map[string]*units.Recipe, error) {
+// compilations returns the recipes of all objects that some programs consist of,
+// including those of the libraries that these use.
+func (s *standIn) compilations(names ...string) (map[string]*units.Recipe, error) {
 	result, seen := map[string]*units.Recipe{}, map[string]bool{}
 	var visit func(name string) error
 	var visitInput func(i *units.Input) error
@@ -100,13 +100,18 @@ func (s *standIn) compilations(name string) (map[string]*units.Recipe, error) {
 		}
 		return nil
 	}
-	return result, visit(name)
+	for _, name := range names {
+		if err := visit(name); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
-// compileFor compiles all that a program consists of. It reports all sources that
+// compileFor compiles all that some programs consist of. It reports all sources that
 // lack their contents at once, as the build has to start again if there are any.
-func (s *standIn) compileFor(name string) error {
-	recipes, err := s.compilations(name)
+func (s *standIn) compileFor(names ...string) error {
+	recipes, err := s.compilations(names...)
 	if err != nil {
 		return err
 	}
@@ -176,7 +181,7 @@ func (s *standIn) replaceFile(path, name string, libraries map[string]string) er
 		if err != nil {
 			return err
 		}
-		if used.Linker == "" || libraries[i.Path] != "" {
+		if used.Linker == "" || used.Partial || libraries[i.Path] != "" {
 			continue
 		}
 		if libraries[i.Path], err = s.create(i.Recipes[0]); err != nil {
@@ -231,6 +236,13 @@ func (s *standIn) create(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if r.Part == units.PartMap {
+		if s.isProvided(name) {
+			return s.provided(name), nil
+		}
+		created, err := s.create(r.Inputs[0].Recipes[0])
+		return filepath.Join(filepath.Dir(created), units.PartMap), err
+	}
 	if r.Part != "" {
 		created, err := s.create(r.Inputs[0].Recipes[0])
 		return filepath.Join(created, r.Part), err
@@ -238,7 +250,7 @@ func (s *standIn) create(name string) (string, error) {
 	output := filepath.Join(directory, "object.o")
 	if r.Crate != nil {
 		output = filepath.Join(directory, "crate")
-	} else if r.Linker != "" {
+	} else if r.Linker != "" && !r.Partial {
 		output = filepath.Join(directory, outputName(r))
 	}
 	if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -315,11 +327,20 @@ func (s *standIn) compileActual(r *units.Recipe, directory, output string) error
 func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) error {
 	args := slices.Clone(r.Args)
 	args[r.Output] = output
-	marker, err := s.markerObject(r, name, directory)
-	if err != nil {
-		return err
+	var objects []string
+	if !r.Partial {
+		marker, err := s.markerObject(r, name, directory)
+		if err != nil {
+			return err
+		}
+		objects = append(objects, marker)
 	}
-	objects := []string{marker}
+	described := filepath.Join(directory, units.PartMap)
+	if r.Map > 0 {
+		args[r.Map] += described
+	}
+	// The map should have the original paths.
+	var originals []string
 	for _, i := range slices.Sorted(maps.Keys(r.Inputs)) {
 		paths, err := s.inputFiles(r.Inputs[i], filepath.Join(directory, fmt.Sprintf("input-%d", i)))
 		if err != nil {
@@ -333,6 +354,7 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 		}
 		// Unlike for others, the name matters for a library that has no soname.
 		args[i] = paths[0]
+		originals = append(originals, paths[0], r.Inputs[i].Path)
 	}
 	linker, err := s.createProgram(r, r.Linker)
 	if err != nil {
@@ -341,6 +363,9 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 	if messages, err := runTool(r.Directory, r.Environment, append([]string{linker}, append(args, objects...)...)...); err != nil {
 		_ = appendLines(s.state("failed_links"), args...)
 		return fmt.Errorf("linking: %w\n%s", err, messages)
+	}
+	if r.Map > 0 {
+		return replaceInFile(described, originals)
 	}
 	return nil
 }
@@ -402,10 +427,18 @@ func (s *standIn) createArchive(i *units.Input, path string) (string, error) {
 		return "", err
 	}
 	var members []string
-	for _, m := range i.Members {
+	for number, m := range i.Members {
 		files, err := s.inputFiles(m, "")
 		if err != nil {
 			return "", err
+		}
+		if len(files) == 1 {
+			// Whatever lists the members should get their names.
+			link := filepath.Join(path, fmt.Sprint(number), filepath.Base(m.Path))
+			if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), removeFile(link), os.Symlink(files[0], link)); err != nil {
+				return "", err
+			}
+			files[0] = link
 		}
 		members = append(members, files...)
 	}

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
@@ -23,8 +24,12 @@ type invocation struct {
 	soname  string
 	// files has the paths of inputs, by index.
 	files map[int]string
-	// maps are files that the linker describes the output in.
-	maps []string
+	// mapped is the index of the path that the linker describes the output at, or zero, and
+	// mapPrefix what precedes it in that argument.
+	mapped    int
+	mapPrefix string
+	// selects has the indexes of inputs of which it only uses the members it needs, if any.
+	selects map[int]bool
 	// missing has the libraries that don't exist.
 	missing []string
 	// search has the options for where the output looks for libraries.
@@ -51,9 +56,9 @@ var namesNoFile = map[string]bool{
 }
 
 func parseInvocation(args []string, cwd string) *invocation {
-	l := &invocation{args: args, output: -1, files: map[int]string{}}
+	l := &invocation{args: args, output: -1, files: map[int]string{}, selects: map[int]bool{}}
 	var directories []string
-	static := false
+	static, whole := false, false
 	library := func(i int, name string) {
 		if path := findLibrary(name, directories, static, cwd); path != "" {
 			l.files[i] = path
@@ -103,7 +108,11 @@ func parseInvocation(args []string, cwd string) *invocation {
 		case "-enable-new-dtags", "-disable-new-dtags":
 			l.search = append(l.search, a)
 		case "-Map":
-			l.maps = append(l.maps, value)
+			l.mapped, l.mapPrefix = i, strings.TrimSuffix(args[i], value)
+		case "-whole-archive":
+			whole = true
+		case "-no-whole-archive":
+			whole = false
 		case "-l", "-library":
 			library(i, value)
 		default:
@@ -113,6 +122,7 @@ func parseInvocation(args []string, cwd string) *invocation {
 				l.files[i] = absolute(cwd, original)
 			}
 		}
+		l.selects[i] = !whole
 	}
 	return l
 }
@@ -147,7 +157,7 @@ func (s *standIn) link(args []string) error {
 	}
 	l := parseInvocation(args, cwd)
 	missing := slices.DeleteFunc(slices.Clone(l.missing), func(name string) bool { return !s.isMissing(name) })
-	if l.output < 0 || l.partial || len(missing) > 0 || !s.isSource(absolute(cwd, args[l.output])) {
+	if l.output < 0 || len(missing) > 0 || !s.isSource(absolute(cwd, args[l.output])) {
 		return s.runActual(args)
 	}
 	driver, err := s.driverPath()
@@ -157,7 +167,7 @@ func (s *standIn) link(args []string) error {
 	// The linker compiles with these, for link-time optimization.
 	variables := append(environment(os.Environ()), "COLLECT_GCC="+s.driver, "COLLECT_GCC_OPTIONS="+os.Getenv("COLLECT_GCC_OPTIONS"))
 	r := &units.Recipe{Driver: driver, Args: slices.Clone(args), Output: l.output, Directory: cwd, Environment: variables, Inputs: map[int]*units.Input{}}
-	compiled := false
+	compiled, selected := false, false
 	for i, path := range l.files {
 		if !s.isBuilt(path) {
 			r.Inputs[i] = &units.Input{Path: path}
@@ -168,12 +178,17 @@ func (s *standIn) link(args []string) error {
 			return errors.Join(appendLines(s.state("log"), err.Error()), s.runActual(args))
 		}
 		compiled = compiled || len(r.Inputs[i].Recipes) > 0 || r.Inputs[i].Archive
+		selected = selected || l.selects[i] && len(r.Inputs[i].AllRecipes()) > 0 && r.Inputs[i].Archive
 	}
-	if !compiled {
-		// Part of a test, or written in another language.
+	if !compiled || l.partial && !selected && l.mapped == 0 {
+		// Part of a test, or written in another language. Merging placeholders has the output
+		// refer to the recipes of all of them.
 		return s.runActual(args)
 	}
-	r.Args[l.output], r.Searched = "", l.missing
+	r.Args[l.output], r.Searched, r.Partial, r.Map = "", l.missing, l.partial, l.mapped
+	if l.mapped > 0 {
+		r.Args[l.mapped] = l.mapPrefix
+	}
 	if r.Files, err = s.storeOthers(l.others); err != nil {
 		return err
 	}
@@ -182,6 +197,9 @@ func (s *standIn) link(args []string) error {
 	}
 	if err := s.addOwnPrograms(r, nil); err != nil {
 		return err
+	}
+	if l.partial {
+		return s.linkPartially(r, l, cwd)
 	}
 	template, err := s.template(l)
 	if err != nil {
@@ -194,23 +212,74 @@ func (s *standIn) link(args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, path := range l.maps {
-		if err := os.WriteFile(absolute(cwd, path), nil, 0o644); err != nil {
-			return err
-		}
+	name := strings.TrimPrefix(content, units.Marker)
+	if err := s.placeMap(l, name, cwd); err != nil {
+		return err
 	}
 	output := absolute(cwd, args[l.output])
 	// A link to another file, or that is in use.
-	if err := os.Remove(output); err != nil && !os.IsNotExist(err) {
+	if err := removeFile(output); err != nil {
 		return err
 	}
-	name := strings.TrimPrefix(content, units.Marker)
 	if isTest(output) {
 		if err := s.tryLink(name); err != nil {
 			return err
 		}
 	}
 	return os.WriteFile(output, fillTemplate(template, name), 0o777)
+}
+
+// linkPartially writes the placeholder for an object that consists of others.
+func (s *standIn) linkPartially(r *units.Recipe, l *invocation, cwd string) error {
+	content, err := s.store(r)
+	if err != nil {
+		return err
+	}
+	name := strings.TrimPrefix(content, units.Marker)
+	if err := s.placeMap(l, name, cwd); err != nil {
+		return err
+	}
+	output := absolute(cwd, l.args[l.output])
+	directory, err := os.MkdirTemp(s.state(), "partial-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	object, err := s.markerObject(r, name, directory)
+	if err != nil {
+		return err
+	}
+	return errors.Join(removeFile(output), copyProgram(object, output))
+}
+
+// placeMap has the path that the linker would describe its output at refer to a file that
+// gets its contents once something reads it, see createLibrary. That rarely happens, and
+// takes compiling everything.
+func (s *standIn) placeMap(l *invocation, name, cwd string) error {
+	if l.mapped == 0 {
+		return nil
+	}
+	recipe, err := s.store(&units.Recipe{Part: units.PartMap, Inputs: map[int]*units.Input{0: {Recipes: []string{name}}}})
+	if err != nil {
+		return err
+	}
+	created := s.state("libraries", strings.TrimPrefix(recipe, units.Marker))
+	// It exists before that, and is as recent as the output.
+	f, err := os.OpenFile(created, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	path := absolute(cwd, strings.TrimPrefix(l.args[l.mapped], l.mapPrefix))
+	return errors.Join(f.Close(), os.Chtimes(created, now, now), removeFile(path), os.Symlink(created, path))
+}
+
+// removeFile does so if it exists.
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // tryLink links for a check of whether something is in a library that the project builds

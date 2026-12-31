@@ -3,17 +3,20 @@ package dryrun
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
+	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
 
 // A project like GCC builds its libraries with the compiler that it just built. The stand-in
@@ -21,6 +24,10 @@ import (
 // one action would compile nearly everything. So there are two dry runs instead. The first
 // one goes on without the program for as far as it can. Its result is an artifact that has
 // all that the project linked by then. The second one gets that.
+//
+// The same goes for programs that tell what is in objects, like nm, and for what the linker
+// describes its output in, if the build does something with that. That's the case for the C
+// library. The first dry run then goes on as if these had nothing in them.
 
 // ownPrograms is where that artifact has them.
 const ownPrograms = "programs"
@@ -46,15 +53,93 @@ func (d *dryRun) stagePrograms() error {
 	return nil
 }
 
+// inspectors is where programs are that the stand-in takes the place of for this. These may
+// be there for several machines.
+var inspectors = []string{"/usr/bin", "/usr/*/bin"}
+
+// inspector matches their names.
+var inspector = regexp.MustCompile(`^(.+-)?(nm|objdump|readelf)$`)
+
+func (d *dryRun) stageInspectors() error {
+	directories := map[string]bool{}
+	for _, pattern := range inspectors {
+		found, err := filepath.Glob(d.Stage.Root + pattern)
+		if err != nil {
+			return err
+		}
+		for _, full := range found {
+			directories[artifact.Follow(d.Stage.Root, strings.TrimPrefix(full, d.Stage.Root))] = true
+		}
+	}
+	for _, directory := range artifact.SortedKeys(directories) {
+		entries, err := os.ReadDir(d.Stage.Root + "/" + directory)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, e := range entries {
+			if inspector.MatchString(e.Name()) && !strings.HasSuffix(e.Name(), "gcc-nm") {
+				names = append(names, e.Name())
+			}
+		}
+		if _, err := d.replaceTools("/"+directory, names); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// needsPrograms returns whether the first dry run lacks a program that it would run.
+func (d *dryRun) needsPrograms(needed []string) (bool, error) {
+	for _, name := range needed {
+		r, err := d.stored(name)
+		if err != nil {
+			return false, err
+		}
+		if r.Linker != "" && !r.Partial {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// goesOn returns whether to run other commands after one fails. That's the case if something
+// has to tell what is in objects first, as the others may want that for more of them.
+func (d *dryRun) goesOn() (bool, error) {
+	needed, err := lines(d.Directory + "/state/needed_programs")
+	if err != nil || len(needed) == 0 {
+		return false, err
+	}
+	needsPrograms, err := d.needsPrograms(needed)
+	return !needsPrograms, err
+}
+
+func (d *dryRun) stored(recipe string) (*units.Recipe, error) {
+	var r units.Recipe
+	data, err := os.ReadFile(d.Directory + "/state/recipes/" + recipe)
+	if err != nil {
+		return nil, err
+	}
+	return &r, json.Unmarshal(data, &r)
+}
+
 // convertPrograms writes the units of all that the element linked, if it needs any of that.
 func (d *dryRun) convertPrograms() (bool, error) {
 	needed, err := lines(d.Directory + "/state/needed_programs")
 	if err != nil || len(needed) == 0 {
 		return false, err
 	}
-	linked, err := d.linkedPrograms()
+	needsPrograms, err := d.needsPrograms(needed)
 	if err != nil {
 		return false, err
+	}
+	wanted := needed
+	if needsPrograms {
+		linked, err := d.linkedPrograms()
+		if err != nil {
+			return false, err
+		}
+		wanted = sliceutil.SortedUnique(append(linked, needed...))
 	}
 	writer, err := d.newWriter()
 	if err != nil {
@@ -65,7 +150,7 @@ func (d *dryRun) convertPrograms() (bool, error) {
 		return false, err
 	}
 	result := &introspect.Interface{Directory: d.Output + "/interface", Placeholders: map[string]string{}}
-	for _, recipe := range linked {
+	for _, recipe := range wanted {
 		id, err := writer.AddProgram(ownPrograms, recipe)
 		if err != nil {
 			if slices.Contains(needed, recipe) {
@@ -80,11 +165,6 @@ func (d *dryRun) convertPrograms() (bool, error) {
 		result.Placeholders[name] = "file"
 		if err := files.WriteProgram(result.Directory+"/files/"+name, ""); err != nil {
 			return false, err
-		}
-	}
-	for _, recipe := range needed {
-		if identifiers[recipe] == "" {
-			return false, fmt.Errorf("the build runs the output of %s, which isn't a program", recipe)
 		}
 	}
 	return true, errors.Join(
@@ -102,15 +182,11 @@ func (d *dryRun) linkedPrograms() ([]string, error) {
 	result := map[string]bool{}
 	directory := d.Directory + "/state/recipes"
 	err := files.Visit(directory, func(name string, _ fs.DirEntry) error {
-		data, err := os.ReadFile(directory + "/" + name)
+		r, err := d.stored(name)
 		if err != nil {
 			return err
 		}
-		var r units.Recipe
-		if err := json.Unmarshal(data, &r); err != nil {
-			return err
-		}
-		if r.Linker != "" && !artifact.Exists(d.Directory+"/state/actual/"+name+"/marker.o") {
+		if r.Linker != "" && !r.Partial && !artifact.Exists(d.Directory+"/state/actual/"+name+"/marker.o") {
 			result[name] = true
 		}
 		return nil

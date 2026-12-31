@@ -43,6 +43,8 @@ type linker struct {
 	index    *units.Index
 	// created has the paths outside of the sandbox of what recipes yield.
 	created map[string]string
+	// maps has those of what the linker describes these in, by the same identifiers.
+	maps map[string]string
 	// placed tells what is at a path in the sandbox, for as far as this put it there.
 	placed map[string]string
 	count  int
@@ -50,7 +52,7 @@ type linker struct {
 
 // Link links everything that the element installs, and creates its artifact.
 func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output string) error {
-	l := &linker{units: in.Units, programs: in.Programs, created: map[string]string{}, placed: map[string]string{}}
+	l := &linker{units: in.Units, programs: in.Programs, created: map[string]string{}, maps: map[string]string{}, placed: map[string]string{}}
 	var err error
 	if l.index, err = units.LoadIndex(in.Units); err != nil {
 		return err
@@ -104,7 +106,7 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 func (l *linker) addCrates(outputs [][]string) error {
 	var s *schedule
 	for id, r := range l.recipes {
-		if r.Part == "" {
+		if r.Part == "" || r.Part == units.PartMap {
 			continue
 		}
 		if len(outputs) == 0 {
@@ -227,16 +229,32 @@ func (l *linker) create(i *units.Input) ([]string, error) {
 	}
 	var result []string
 	for _, id := range i.Recipes {
-		if l.created[id] == "" {
-			name, err := l.link(l.recipes[id])
-			if err != nil {
-				return nil, err
-			}
-			l.created[id] = name
+		if err := l.createOne(id); err != nil {
+			return nil, err
 		}
 		result = append(result, l.created[id])
 	}
 	return result, nil
+}
+
+func (l *linker) createOne(id string) error {
+	if l.created[id] != "" {
+		return nil
+	}
+	r := l.recipes[id]
+	if r == nil || r.Part != units.PartMap {
+		name, err := l.link(id, r)
+		l.created[id] = name
+		return err
+	}
+	described := r.Inputs[0].Recipes[0]
+	if err := l.createOne(described); err != nil {
+		return err
+	}
+	if l.created[id] = l.maps[described]; l.created[id] == "" {
+		return errors.New("the linker didn't describe this")
+	}
+	return nil
 }
 
 // archive creates one with the names that members have. There can be several of the same.
@@ -306,7 +324,7 @@ func key(i *units.Input) (string, error) {
 }
 
 // link creates what a recipe is for, with its inputs at their original paths.
-func (l *linker) link(r *units.Recipe) (string, error) {
+func (l *linker) link(id string, r *units.Recipe) (string, error) {
 	if r == nil || r.Linker == "" {
 		return "", errors.New("there is no recipe")
 	}
@@ -367,6 +385,11 @@ func (l *linker) link(r *units.Recipe) (string, error) {
 	}
 	output := l.new("")
 	args[r.Output] = outputs + "/" + output
+	if r.Map > 0 {
+		name := l.new(".map")
+		args[r.Map] += outputs + "/" + name
+		l.maps[id] = l.output(name)
+	}
 	_, err := l.run(r.Directory, r.Environment, slices.Concat([]string{r.Linker}, args, others)...)
 	return l.output(output), err
 }

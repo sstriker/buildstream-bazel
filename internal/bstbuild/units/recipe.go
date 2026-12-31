@@ -52,15 +52,24 @@ type Recipe struct {
 	Programs map[string]*Input `json:"programs,omitempty"`
 	// Runpath has the directories that the output has to search for libraries.
 	Runpath string `json:"runpath,omitempty"`
+	// Partial is whether the linker creates an object out of others. Merging some doesn't need a
+	// recipe of its own, unlike selecting members of an archive.
+	Partial bool `json:"partial,omitempty"`
+	// Map is the index of the path to describe the output at, or zero. It has a prefix if it is
+	// part of the option.
+	Map int `json:"map,omitempty"`
 	// Searched has the names of libraries that only the linker itself finds.
 	Searched []string `json:"searched,omitempty"`
 	// Crate is there if it is a crate, in the language Rust. The driver then is that of the
 	// linker, and Output the index of the directory of the outputs. Headers are the files of
 	// the package, and the keys of Inputs just numbers.
 	Crate *Crate `json:"crate,omitempty"`
-	// Part is the name of an output of the only one in Inputs, which is a crate.
+	// Part is the name of an output of the only one in Inputs, which is a crate, or PartMap.
 	Part string `json:"part,omitempty"`
 }
+
+// PartMap is for what the linker describes its output in.
+const PartMap = "map"
 
 // Crate is what recipes of these have in addition.
 type Crate struct {
@@ -107,6 +116,15 @@ type Input struct {
 // IsExternal returns whether it is a file that the element didn't create.
 func (i *Input) IsExternal() bool {
 	return len(i.Recipes) == 0 && !i.Archive && i.Contents == ""
+}
+
+// AllRecipes returns the digests for this and all members.
+func (i *Input) AllRecipes() []string {
+	result := slices.Clone(i.Recipes)
+	for _, m := range i.Members {
+		result = append(result, m.AllRecipes()...)
+	}
+	return result
 }
 
 // Marker is what placeholders contain, followed by the digest of a recipe.

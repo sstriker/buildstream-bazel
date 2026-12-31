@@ -4402,8 +4402,10 @@
  "runs_programs": [
   "bootstrap/build/gcc-stage1.bst",
   "bootstrap/build/gcc-stage2.bst",
+  "bootstrap/glibc.bst",
   "components/_private/gcc-base.bst",
-  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst"
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst",
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/glibc.bst"
  ],
  "rust_compilers": {
   "components/rust.bst": [

@@ -271,44 +271,50 @@ func (d *dryRun) stageStandIns() error {
 	if err := d.WrapLinkers(); err != nil {
 		return err
 	}
+	if d.Options.Programs != nil {
+		if err := d.stageInspectors(); err != nil {
+			return err
+		}
+	}
 	if d.Options.Units {
 		// What these write is part of the result.
 		return nil
 	}
-	return d.stageTools()
-}
-
-// stageTools has the stand-in take the place of tools that generate code.
-func (d *dryRun) stageTools() error {
 	output, err := exec.Command(d.Directory+"/stand-in", "--stand-in-tools").Output()
 	if err != nil {
 		return err
 	}
-	tools := strings.Fields(string(output))
+	d.tools, err = d.replaceTools("/usr/bin", strings.Fields(string(output)))
+	return err
+}
+
+// replaceTools has the stand-in take the place of programs, and returns which of these exist.
+func (d *dryRun) replaceTools(directory string, tools []string) ([]string, error) {
+	var result []string
 	for _, name := range tools {
-		full, err := d.Stage.Locate("/usr/bin/" + name)
+		full, err := d.Stage.Locate(directory + "/" + name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !artifact.Exists(full) {
 			continue
 		}
 		actual := full + ".actual"
 		if err := os.Rename(full, actual); err != nil {
-			return err
+			return nil, err
 		}
 		// That could be a link to one of the others.
 		if target, err := os.Readlink(actual); err == nil && slices.Contains(tools, path.Base(target)) {
 			if err := errors.Join(os.Remove(actual), os.Symlink(target+".actual", actual)); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if err := os.Symlink(bstbuild.Tracked+"/stand-in", full); err != nil {
-			return err
+			return nil, err
 		}
-		d.tools = append(d.tools, name)
+		result = append(result, name)
 	}
-	return nil
+	return result, nil
 }
 
 // runTraced records what processes do as well. It is a [bstbuild.RunTraced].
@@ -320,6 +326,14 @@ func (d *dryRun) runTraced(_ *bstbuild.Build, command string, environment map[st
 		return err
 	}
 	err := d.Run(command, environment, directory, wrapper)
+	if err != nil && d.Options.Programs != nil {
+		goesOn, otherErr := d.goesOn()
+		if goesOn {
+			d.Log("Going on after: %v", err)
+			err = nil
+		}
+		err = errors.Join(err, otherErr)
+	}
 	read, readErr := d.ReadIntegrated(d.Temporary() + "/reads.json")
 	maps.Copy(d.Needed, read)
 	if err := errors.Join(err, readErr); err != nil {
