@@ -20,6 +20,10 @@ BstElementInfo = provider(
 _CONFIGURE_ATTEMPTS = 3
 _CONVERT_ATTEMPTS = 4
 
+# These programs create a sandbox of their own. That of Bazel has symlinks instead of the
+# inputs, which don't work in there. Bonanza has no use for this.
+_EXECUTION_REQUIREMENTS = {"no-sandbox": "1"}
+
 def _prebuilt_element_impl(ctx):
     return [
         DefaultInfo(files = depset([ctx.file.artifact])),
@@ -58,6 +62,7 @@ def _converted_element_impl(ctx):
             arguments = arguments,
             env = environment,
             executable = program,
+            execution_requirements = _EXECUTION_REQUIREMENTS,
             inputs = inputs,
             outputs = outputs,
             progress_message = "{} {}".format(mnemonic, ctx.attr.element_name),
@@ -300,6 +305,7 @@ def _combined_element_impl(ctx):
             arguments = ["combine", file.path, output.path],
             env = ctx.attr.environment,
             executable = ctx.file._convert_in_steps,
+            execution_requirements = _EXECUTION_REQUIREMENTS,
             inputs = [file] + inputs,
             outputs = [output],
             progress_message = "Combine {} of {}".format(kind, ctx.attr.element_name),
