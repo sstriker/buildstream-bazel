@@ -6,6 +6,18 @@ exports_files([
     "stand-in",
 ])
 
+# These differ in run_bonanza.sh.
+filegroup(
+    name = "script",
+    srcs = ["element.py"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "runtime",
+    visibility = ["//visibility:public"],
+)
+
 groups_flag(
     name = "groups",
     build_setting_default = 0,

@@ -2,9 +2,9 @@
 
 Status: proposal. An [experiment](#experiment) with plain Bazel 9 works. It can do without
 `map_directory()`, which Bonanza lacks: [groups](#without-map_directory) take its place, at
-the cost of compiling somewhat more after an edit. Bonanza hasn't run it yet. This builds on
-[artifacts from converted targets](artifacts-from-targets.md), which has the terms and
-estimates that this uses.
+the cost of compiling somewhat more after an edit. [It works on Bonanza](#on-bonanza) as
+well. This builds on [artifacts from converted targets](artifacts-from-targets.md), which
+has the terms and estimates that this uses.
 
 The goal is that programs which conversions run, such as m4, Perl and Python, come from
 converted targets too. An edit of one of their files then compiles that file and links the
@@ -213,7 +213,25 @@ The same elements get configured, converted, compiled and linked after each edit
 program flex is identical. The 23 files of flex are in groups of 1 to 5. Each action compiles
 its files one after the other.
 
-What it showed about `map_directory()`:
+### On Bonanza
+
+`run_bonanza.sh` creates a workspace with the same three elements, of which the actions run
+in the rootfs. On a cluster, with 8 groups:
+
+| Edit | Time |
+| --- | --- |
+| None, first build | 40 s, not counting the rootfs. An attempt before that failed after it had configured flex |
+| None, again | 6 s |
+| A comment in `gen.c` of flex | 15 s |
+| A message in flex | 16 s |
+
+Bonanza needed no changes, and the rules only one: labels can't start with `@//`. The other
+difference is that workers have no namespaces and don't run actions as root. So actions get a
+`/mnt` from proot, and need to make copies of their inputs writable.
+
+### What it showed
+
+About `map_directory()`:
 
 - It does what this needs: actions can use single files of a directory, objects can be
   the inputs of further actions in the same call, and only actions with changed inputs run.
@@ -313,12 +331,11 @@ all of them.
 
 ## What Bonanza needs
 
-For groups, nothing that is known to be missing: it has `declare_directory()`, and actions
-can have directories as inputs. That it works still has to be tried.
+For groups, nothing: [the experiment](#on-bonanza) works.
 
-`map_directory()` would make edits cheaper, as each compiles one file. `ctx.actions` in Bonanza has no `map_directory()`. As it follows Bazel, that is a missing
-feature and not a decision, as far as known. Two parts of it exist: `declare_directory()`, and
-taking a single file from the output directory of an action (`fileAndDependenciesCopier`).
+`map_directory()` would make edits cheaper, as each compiles one file. `ctx.actions` in
+Bonanza doesn't have it. As it follows Bazel, that is a missing feature and not a decision,
+as far as known. Two parts of it exist: `declare_directory()`, and taking a single file from the output directory of an action (`fileAndDependenciesCopier`).
 What is missing:
 
 1. A way to declare it. `ConfiguredTarget` has the actions of a target. This is one that
@@ -354,7 +371,7 @@ this should first be discussed with those who develop Bonanza.
 
 ## Order
 
-1. Run the experiment with groups on Bonanza.
+1. Run the experiment with groups on Bonanza. Done.
 2. With plain Bazel: have the dry run write `units` as well as BUILD files, and
    the elements of the local test use these in their own sandbox. Includes the retries for
    contents of sources.

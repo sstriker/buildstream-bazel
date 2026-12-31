@@ -1,0 +1,57 @@
+diff --git cc/common/semantics.bzl cc/common/semantics.bzl
+--- cc/common/semantics.bzl
++++ cc/common/semantics.bzl
+@@ -123,7 +123,7 @@
+     return {}
+ 
+ def _get_experimental_link_static_libraries_once(ctx):
+-    return ctx.fragments.cpp.experimental_link_static_libraries_once()
++    return True
+ 
+ def _check_cc_shared_library_tags(_ctx):
+     pass
+diff --git cc/private/cc_common.bzl cc/private/cc_common.bzl
+--- cc/private/cc_common.bzl
++++ cc/private/cc_common.bzl
+@@ -395,7 +395,7 @@
+ 
+ def _check_experimental_cc_shared_library():
+     _cc_internal.check_private_api(allowlist = _PRIVATE_STARLARKIFICATION_ALLOWLIST)
+-    return _cc_common_internal.check_experimental_cc_shared_library()
++    return True
+ 
+ def _incompatible_disable_objc_library_transition():
+     _cc_internal.check_private_api(allowlist = _PRIVATE_STARLARKIFICATION_ALLOWLIST)
+diff --git cc/private/rules_impl/cc_binary_impl.bzl cc/private/rules_impl/cc_binary_impl.bzl
+--- cc/private/rules_impl/cc_binary_impl.bzl
++++ cc/private/rules_impl/cc_binary_impl.bzl
+@@ -217,7 +217,7 @@
+     transitive_exports = build_exports_map_from_only_dynamic_deps(merged_cc_shared_library_infos_list)
+     linker_inputs = cc_linking_context.linker_inputs.to_list()
+ 
+-    all_deps = ctx.attr._deps_analyzed_by_graph_structure_aspect
++    all_deps = ctx.attr.deps_analyzed_by_graph_structure_aspect
+     graph_structure_aspect_nodes = [dep[GraphNodeInfo] for dep in all_deps if GraphNodeInfo in dep]
+ 
+     can_be_linked_dynamically = {}
+diff --git cc/private/rules_impl/cc_shared_library.bzl cc/private/rules_impl/cc_shared_library.bzl
+--- cc/private/rules_impl/cc_shared_library.bzl
++++ cc/private/rules_impl/cc_shared_library.bzl
+@@ -369,7 +369,7 @@
+             if "malloc" in kwargs:
+                 all_deps += [kwargs["malloc"]]  # buildifier: disable=list-append
+ 
+-        return kwargs | {"_deps_analyzed_by_graph_structure_aspect": all_deps}
++        return kwargs | {"deps_analyzed_by_graph_structure_aspect": all_deps}
+     return kwargs
+ 
+ dynamic_deps_attrs = {
+@@ -387,7 +387,7 @@
+ by a different <code>cc_shared_library</code>.
+         """ + semantics.dynamic_deps_extra_docs,
+     ),
+-    "_deps_analyzed_by_graph_structure_aspect": attr.label_list(
++    "deps_analyzed_by_graph_structure_aspect": attr.label_list(
+         providers = [CcInfo],
+         aspects = [graph_structure_aspect],
+     ),

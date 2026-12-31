@@ -107,7 +107,10 @@ def _element_impl(ctx):
             mnemonic = mnemonic,
             executable = ctx.file._script,
             arguments = [command] + [o.path for o in outputs] + arguments,
-            inputs = inputs,
+            inputs = depset(
+                ctx.files._runtime + (inputs if type(inputs) == "list" else []),
+                transitive = [] if type(inputs) == "list" else [inputs],
+            ),
             outputs = outputs,
             progress_message = "{} of {}".format(mnemonic, name),
         )
@@ -177,8 +180,9 @@ element = rule(
         "kept": attr.string_list(doc = "C sources that the build needs the contents of."),
         "srcs": attr.label_list(allow_files = True),
         "tools": attr.label_list(providers = [ElementInfo], doc = "Elements with programs that the build runs."),
-        "_groups": attr.label(default = "@//:groups"),
-        "_script": attr.label(allow_single_file = True, default = "//:element.py"),
+        "_groups": attr.label(default = "//:groups"),
+        "_runtime": attr.label(default = "//:runtime", doc = "What the script needs."),
+        "_script": attr.label(allow_single_file = True, default = "//:script"),
         "_stand_in": attr.label(allow_single_file = True, default = "//:stand-in"),
     },
     toolchains = use_cc_toolchain(),

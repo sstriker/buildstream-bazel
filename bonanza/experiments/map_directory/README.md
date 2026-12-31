@@ -17,4 +17,8 @@ each element in 8 groups instead of using `map_directory()`.
 - `element.py`: the commands of all actions.
 - `gen`, `prog`: the small projects. `ordinary.c` is for a `cc_binary()` that uses flex's library.
 
+`run_bonanza.sh` creates a workspace to build the same with Bonanza, and `in_rootfs.sh` is what
+its actions run in. Actions of Bonanza that fail are not stored, so an edit of `element.py` is
+all it takes to try again.
+
 Nothing else uses this.

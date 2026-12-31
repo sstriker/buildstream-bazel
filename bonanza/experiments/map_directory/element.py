@@ -15,6 +15,7 @@ import sys
 SRC, DEPS, STAND_IN = "/mnt/src", "/mnt/deps", "/mnt/stand-in"
 MARKER = re.compile(rb"compiler-stand-in recipe ([0-9a-f]{32})")
 INCLUDE = re.compile(rb"^[ \t]*#[ \t]*include\b.*$", re.M)
+IN_ROOTFS = "IN_ROOTFS" in os.environ
 ENVIRONMENT = {"LC_ALL": "C", "HOME": "/mnt", "TMPDIR": "/mnt/tmp"}
 
 
@@ -31,7 +32,9 @@ def read(path):
 
 def copy(source, target):
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    shutil.copy(source, target)
+    # Inputs can be read-only.
+    shutil.copyfile(source, target)
+    os.chmod(target, 0o755 if os.stat(source).st_mode & 0o111 else 0o644)
 
 
 def files(directory):
@@ -63,10 +66,22 @@ def narrow(sources, narrowed, for_configure, options, prefix, *paths):
             write(f"{for_configure}/{name}")
 
 
+def clear_mnt():
+    """Makes /mnt empty. Without namespaces, in_rootfs.sh has one that is just for this action."""
+    if not IN_ROOTFS:
+        subprocess.run(["mount", "-t", "tmpfs", "none", "/mnt"], check=True)
+        return
+    for entry in os.scandir("/mnt"):
+        if entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(entry.path)
+        else:
+            os.unlink(entry.path)
+
+
 def enter(options, *directories):
     """Creates /mnt, and returns the environment of commands."""
     root = os.getcwd()
-    subprocess.run(["mount", "-t", "tmpfs", "none", "/mnt"], check=True)
+    clear_mnt()
     for path in (SRC, DEPS, STAND_IN + "/bin", STAND_IN + "/state", "/mnt/tmp"):
         os.makedirs(path)
     for directory in directories:
@@ -180,7 +195,7 @@ def convert(units, generated, interface, options, narrowed, configured):
 def place(pairs):
     """Creates /mnt with only what an action uses."""
     root = os.getcwd()
-    subprocess.run(["mount", "-t", "tmpfs", "none", "/mnt"], check=True)
+    clear_mnt()
     os.makedirs("/mnt/tmp")
     objects = {}
     for name, path in zip(pairs[::2], pairs[1::2]):
@@ -279,6 +294,8 @@ if sys.argv[1] in ("compile_group", "distribute", "link_all"):
     globals()[sys.argv[1]](*sys.argv[2:])
     sys.exit()
 COMMANDS = {"compile": compile_unit, "configure": configure, "convert": convert, "link": link_unit, "narrow": narrow}
-if sys.argv[1] in COMMANDS:
+if sys.argv[1] in COMMANDS and IN_ROOTFS:
+    sys.argv.insert(1, "in")
+elif sys.argv[1] in COMMANDS:
     os.execv("/usr/bin/unshare", ["unshare", "-rm", sys.executable, os.path.abspath(__file__), "in", *sys.argv[1:]])
 COMMANDS[sys.argv[2]](*sys.argv[3:])

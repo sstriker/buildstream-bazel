@@ -68,6 +68,9 @@ single_version_override(
         # Bonanza does not provide cc_internal.rule_class(), which is only
         # called for libraries that have alwayslink set.
         "//:patches/rules_cc/rule_class.diff",
+        # Bonanza lacks two functions that return values of flags, and
+        # initializers of rules can't set private attributes.
+        "//:patches/rules_cc/shared_library.diff",
         # Rules that link without the "cpp_link" exec group, such as
         # fortran_library(), test for a toolchain by a label that has no
         # canonical form in Bonanza.
