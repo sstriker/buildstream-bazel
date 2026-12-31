@@ -213,19 +213,20 @@ def _converted_element_impl(ctx):
             **integration
         )
 
-    # The compiler is that of the element, and only actions that use it have it in their sandbox.
-    sandbox = options("sandbox", {
-        "artifacts": {n: dependencies[n].artifact.path for n in ctx.attr.compiler},
-        "environment": {},
-        "layout": [[location, [n for n in names if n in ctx.attr.compiler]] for location, names in element["layout"]],
-    })
-    compiler = [dependencies[n].artifact for n in ctx.attr.compiler] + [sandbox] + ctx.files._rootfs
+    def compiler_of(kind, names):
+        """Returns the sandbox of actions that use a compiler, which consists of the elements with the given names."""
+        file = options(kind, {
+            "artifacts": {n: dependencies[n].artifact.path for n in names},
+            "environment": {},
+            "layout": [[location, [n for n in staged if n in names]] for location, staged in element["layout"]],
+        })
+        return struct(inputs = [dependencies[n].artifact for n in names] + [file] + ctx.files._rootfs, names = names, sandbox = file)
 
     # Headers are in interfaces, unless conversions needed more of an element.
     def has_artifact(name):
         return ctx.attr.discover or name in ctx.attr.needed or not dependencies[name].interface
 
-    def compile_crates(prefix, common, libraries, objects, inputs):
+    def compile_crates(prefix, compiler, common, libraries, objects, inputs):
         """Compiles crates, and returns what each group of each round wrote."""
         rounds = []
         for number in range(ctx.attr.crate_rounds):
@@ -240,21 +241,21 @@ def _converted_element_impl(ctx):
             earlier = [r for results in rounds for r in results]
             run("Collect", ctx.file._build_units, ["collect", file.path] + [g.path for g in groups], [file, libraries] + inputs + objects + earlier, groups)
             results = []
-            file = options(kind + "compile_options", {"sandbox": sandbox.path})
+            file = options(kind + "compile_options", {"sandbox": compiler.sandbox.path})
             for i, group in enumerate(groups):
                 results.append(directory("{}{}".format(kind, i)))
                 run(
                     "Crates",
                     ctx.file._build_units,
                     ["crates", file.path, rootfs, group.path, results[-1].path],
-                    [file, group] + compiler,
+                    [file, group] + compiler.inputs,
                     [results[-1]],
                     environment = ctx.attr.environment,
                 )
             rounds.append(results)
         return rounds
 
-    def compile(prefix, converted, programs):
+    def compile(prefix, compiler, converted, programs):
         """Compiles and links what a conversion found, and returns the artifact with that."""
         installed, libraries = directory(prefix + "installed"), directory(prefix + "libraries")
         groups = [directory("{}group_{}".format(prefix, i)) for i in range(ctx.attr.groups)]
@@ -264,7 +265,7 @@ def _converted_element_impl(ctx):
             "layout": element["layout"],
             "programs": own[0].path if own else "",
             "sources": complete.path + "/tree",
-            "staged": ctx.attr.compiler,
+            "staged": compiler.names,
         }
         used = common | {
             "artifacts": {n: (d.artifact if has_artifact(n) else d.interface).path for n, d in dependencies.items()},
@@ -279,14 +280,14 @@ def _converted_element_impl(ctx):
             [installed] + groups,
         )
         objects = []
-        compile_options = options(prefix + "compile_options", {"sandbox": sandbox.path})
+        compile_options = options(prefix + "compile_options", {"sandbox": compiler.sandbox.path})
         for i, group in enumerate(groups):
             objects.append(directory("{}objects_{}".format(prefix, i)))
             run(
                 "Compile",
                 ctx.file._build_units,
                 ["compile", compile_options.path, rootfs, group.path, objects[-1].path],
-                [compile_options, group] + compiler,
+                [compile_options, group] + compiler.inputs,
                 [objects[-1]],
                 environment = ctx.attr.environment,
             )
@@ -294,7 +295,7 @@ def _converted_element_impl(ctx):
         # This has all artifacts as input. Linking only repeats if what it uses of these changes.
         file = options(prefix + "libraries_options", common | {"artifacts": {n: d.artifact.path for n, d in dependencies.items()}})
         run("Libraries", ctx.file._build_units, ["libraries", file.path, libraries.path], [file] + converted + artifacts, [libraries])
-        crates = compile_crates(prefix, used, libraries, objects, inputs)
+        crates = compile_crates(prefix, compiler, used, libraries, objects, inputs)
         file = options(prefix + "link_options", {
             "attempts": common["attempts"],
             "crates": [[r.path for r in results] for results in crates],
@@ -302,29 +303,33 @@ def _converted_element_impl(ctx):
             "libraries": libraries.path,
             "objects": [o.path for o in objects],
             "programs": common["programs"],
-            "sandbox": sandbox.path,
+            "sandbox": compiler.sandbox.path,
         })
         artifact = directory(prefix + "artifact")
         run(
             "Link",
             ctx.file._build_units,
             ["link", file.path, rootfs, artifact.path],
-            [file, installed, libraries] + own + converted + objects + [r for results in crates for r in results] + compiler,
+            [file, installed, libraries] + own + converted + objects + [r for results in crates for r in results] + compiler.inputs,
             [artifact],
             environment = ctx.attr.environment,
         )
         return artifact
 
+    compiler = compiler_of("sandbox", ctx.attr.compiler)
     programs = None
     if ctx.attr.runs_programs:
         # It builds a compiler and uses that. So there is a conversion to get to know what the
         # compiler consists of, and one that can run it.
         first = convert("programs", struct(artifact = None, attempts = []))
-        programs = struct(artifact = compile("programs_", first, None), attempts = first)
+        programs = struct(artifact = compile("programs_", compiler, first, None), attempts = first)
+
+        # The one that it builds can use others, such as the assembler.
+        compiler = compiler_of("own_sandbox", ctx.attr.compiler + ctx.attr.used_by_own_compiler)
     converted = convert("convert", programs)
     interface = directory("interface")
     run("Interface", ctx.file._convert_in_steps, ["interface", interface.path] + [c.path for c in converted], converted, [interface])
-    artifact = compile("", converted, programs)
+    artifact = compile("", compiler, converted, programs)
     return [
         DefaultInfo(files = depset([artifact])),
         BstElementInfo(artifact = artifact, attempts = [narrowed] + (programs.attempts if programs else converted), interface = interface),
@@ -417,6 +422,7 @@ converted_element = rule(
         "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
         "needed_sources": attr.string_list(doc = "Sources that conversions need the contents of, as names or patterns like src/*.c. It takes them another attempt to ask for one that this lacks."),
         "staging": attr.string(mandatory = True, doc = "The parts of the element about its sources."),
+        "used_by_own_compiler": attr.string_list(doc = "Names of other elements in deps that what it compiles with a compiler that it builds has in its sandbox."),
         "_build_units": _tool("@converter_tools//:bin/build-units", allow_single_file = True),
         "_configure_tools": _tool("//:configure_tools"),
         "_convert_tools": _tool("//:convert_tools"),
@@ -533,7 +539,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_sources, prebuilt, runs_programs, sources):
+def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_sources, own_compiler, prebuilt, runs_programs, sources):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -548,6 +554,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
       modules: Names of repositories with programs that stage these.
       needed: Which elements it needs the artifact of, or None if that isn't known.
       needed_sources: Which sources its conversion needs the contents of, as far as that is known.
+      own_compiler: Names of the elements that a compiler that it provides consists of, if any.
       prebuilt: The names of elements that have a prebuilt_element().
       runs_programs: Whether it runs large programs that it builds itself.
       sources: Name of the repository with its sources.
@@ -569,8 +576,9 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
         }
         if element["type"] == "build":
             rule = "converted_element"
+            compiler = dependencies.keys() if compiler == None else [d for d in dependencies if d in compiler]
             attributes |= {
-                "compiler": dependencies.keys() if compiler == None else [d for d in dependencies if d in compiler],
+                "compiler": compiler,
                 "crate_rounds": _CRATE_ROUNDS if _uses_cargo(element) else 0,
                 "discover": needed == None,
                 "has_git": bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]]),
@@ -579,6 +587,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
                 "needed": needed or [],
                 "needed_sources": needed_sources,
                 "runs_programs": runs_programs,
+                "used_by_own_compiler": [d for d in dependencies if d in own_compiler and d not in compiler] if runs_programs else [],
                 "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
             }
     return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))

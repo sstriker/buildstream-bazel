@@ -465,6 +465,10 @@ libraries with that. The key `runs_programs` lists such elements. These have two
    nothing gets compiled twice. It runs the same commands, so starts with all that the first
    one asked for.
 
+Compiling what the second one found takes more than that compiler: GCC runs an assembler that
+another element provides. The key `compilers` tells what each compiler consists of, so those
+actions have the ones of these that the element depends on in their sandbox as well.
+
 **Elements that inspect what they build.** The GNU C library asks the linker which of its
 objects the loader of programs needs, and compiles those once more with other options. It also
 asks `objdump` which functions are there but do nothing, and lists these in a header. GCC does

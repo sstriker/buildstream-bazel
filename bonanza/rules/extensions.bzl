@@ -478,6 +478,7 @@ def _elements_impl(module_ctx):
                 modules = source_programs(element),
                 needed = needed.get(name),
                 needed_sources = known.get("sources", {}).get(name, []),
+                own_compiler = compilers.get(name, []),
                 prebuilt = prebuilt,
                 runs_programs = name in known.get("runs_programs", []),
                 sources = sources_name(name),
