@@ -32,6 +32,7 @@
 //	programs/  outputs of recipes that something else created already, if any
 //	ask        exists if this should ask for these, instead of compiling a lot itself
 //	narrowed   a list of sources, relative to that, that lack their contents
+//	kept       those that would, had an earlier conversion not needed these
 //	state/     what this program stores
 //
 // If it needs one that is listed, it writes that to state/needed_sources and
@@ -147,6 +148,8 @@ type standIn struct {
 	// narrowed has the files that lack their contents, relative to root. It is
 	// only set once it is needed.
 	narrowed map[string]bool
+	// kept has the ones of which it isn't clear yet whether anything needs the contents.
+	kept map[string]bool
 	// driver is the compiler driver that runs this.
 	driver string
 	// own is the path of the program if the project builds that itself.

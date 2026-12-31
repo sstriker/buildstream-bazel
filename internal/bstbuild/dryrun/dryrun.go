@@ -272,6 +272,7 @@ func (d *dryRun) stageStandIns() error {
 		os.WriteFile(d.Directory+"/root", []byte(d.Element.BuildRoot), 0o644),
 		os.WriteFile(d.Directory+"/install_root", []byte(d.Element.InstallRoot), 0o644),
 		os.WriteFile(d.Directory+"/narrowed", []byte(strings.Join(artifact.SortedKeys(d.narrowed), "\n")), 0o644),
+		os.WriteFile(d.Directory+"/kept", []byte(strings.Join(artifact.SortedKeys(d.kept), "\n")), 0o644),
 		os.WriteFile(d.Directory+"/libtool.sh", libtool, 0o644),
 	); err != nil {
 		return err

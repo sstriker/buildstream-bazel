@@ -486,3 +486,18 @@ func TestExpandScripts(t *testing.T) {
 		}
 	}
 }
+
+func TestReadKept(t *testing.T) {
+	p := newProject(t, map[string]string{"a.c": "#include <a.h>\n", "b.c": ""})
+	p.write("../kept", "a.c")
+	s := newStandIn(p.directory)
+	for _, name := range []string{"a.c", "b.c"} {
+		if got, err := s.readCode(filepath.Join(s.root, name)); err != nil || string(got) != p.read(name) {
+			t.Errorf("%s has %q: %v", name, got, err)
+		}
+	}
+	// Looking for headers doesn't count as using it, unlike what else reads files.
+	if got := p.read("../state/opened"); got != "a.c\n" {
+		t.Errorf("opened = %q", got)
+	}
+}

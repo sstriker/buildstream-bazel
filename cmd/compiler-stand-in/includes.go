@@ -284,11 +284,11 @@ func parents(directory, name string) []string {
 	return result
 }
 
-// readCode returns the contents of a file. Those that lack them get listed in
-// state/opened, and opened in a way that build-tracer ignores. That way, a trace
+// readCode returns the contents of a file. Those that lack them, or would, get listed
+// in state/opened, and opened in a way that build-tracer ignores. That way, a trace
 // only has the ones that something else reads, which needs the contents.
 func (s *standIn) readCode(path string) ([]byte, error) {
-	if !s.isNarrowed(path) {
+	if !s.isNarrowed(path) && !s.isListed(s.keptSources(), path) {
 		return os.ReadFile(path)
 	}
 	if err := appendLines(s.state("opened"), strings.TrimPrefix(path, s.root+"/")); err != nil {

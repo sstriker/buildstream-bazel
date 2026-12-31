@@ -79,6 +79,15 @@ func TestDistributePrograms(t *testing.T) {
 	if err := Distribute(in, "installed2", []string{"group"}); err != nil {
 		t.Fatal(err)
 	}
+	// Another group shares the compiler, rather than having a copy.
+	if err := in.add("programs/two", "other/root/build/cc1"); err != nil {
+		t.Fatal(err)
+	}
+	one, _ := os.Stat("group/root/build/cc1")
+	other, _ := os.Stat("other/root/build/cc1")
+	if !os.SameFile(one, other) {
+		t.Error("groups have a copy each")
+	}
 	for name, contents := range map[string]string{"cc1": "compiler", "as": "#!/bin/sh"} {
 		if data, err := os.ReadFile("group/root/build/" + name); err != nil || string(data) != contents {
 			t.Errorf("%s has %q: %v", name, data, err)

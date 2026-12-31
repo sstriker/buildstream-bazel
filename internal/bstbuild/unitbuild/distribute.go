@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
@@ -33,6 +34,8 @@ type Inputs struct {
 	// Programs has those that the element itself built before, by their identifier.
 	Programs string
 	index    *units.Index
+	// added has where files first got copied to.
+	added map[string]string
 }
 
 func (in *Inputs) load() error {
@@ -143,11 +146,10 @@ func (in *Inputs) addTo(group, id string, r *units.Recipe, directories map[strin
 		if err != nil {
 			return err
 		}
-		target := group + "/root" + name
-		if source == "" || artifact.Exists(target) {
+		if source == "" {
 			continue
 		}
-		if err := files.CopyContents(source, target); err != nil {
+		if err := in.add(source, group+"/root"+name); err != nil {
 			return err
 		}
 	}
@@ -156,11 +158,32 @@ func (in *Inputs) addTo(group, id string, r *units.Recipe, directories map[strin
 		if err != nil {
 			return err
 		}
-		if err := files.CopyContents(source, group+"/root"+name); err != nil {
+		if err := in.add(source, group+"/root"+name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// add has a group have a file. Groups share those that several have, such as a compiler, which
+// takes hundreds of megabytes.
+func (in *Inputs) add(source, target string) error {
+	if artifact.Exists(target) {
+		return nil
+	}
+	if first := in.added[source]; first != "" {
+		if err := os.MkdirAll(path.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if os.Link(first, target) == nil {
+			return nil
+		}
+	}
+	if in.added == nil {
+		in.added = map[string]string{}
+	}
+	in.added[source] = target
+	return files.CopyContents(source, target)
 }
 
 // programFile returns the path of a program or script of the element that a recipe runs.
