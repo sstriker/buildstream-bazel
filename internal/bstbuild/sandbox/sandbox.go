@@ -26,6 +26,21 @@ type Command struct {
 	Arguments   []string
 	Environment map[string]string
 	Output      io.Writer
+	// Errors is where the standard error goes, if that isn't Output.
+	Errors io.Writer
+	// Input is empty by default.
+	Input io.Reader
+}
+
+// ExitError is for a command that failed.
+type ExitError struct {
+	// Code is negative if that is the number of a signal.
+	Code    int
+	command string
+}
+
+func (e *ExitError) Error() string {
+	return fmt.Sprintf("command failed with exit code %d:\n%s", e.Code, e.command)
 }
 
 // maximumCommand is how much of a command an error has.
@@ -40,8 +55,12 @@ func environment(variables map[string]string) []string {
 }
 
 // run runs a command. Errors have the last argument, which is what a shell runs.
-func run(cmd *exec.Cmd, arguments []string, output io.Writer) error {
-	cmd.Stdout, cmd.Stderr = output, output
+func run(cmd *exec.Cmd, c Command) error {
+	arguments := c.Arguments
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Input, c.Output, c.Output
+	if c.Errors != nil {
+		cmd.Stderr = c.Errors
+	}
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
@@ -55,7 +74,7 @@ func run(cmd *exec.Cmd, arguments []string, output io.Writer) error {
 	if len(arguments) > 0 {
 		command = arguments[len(arguments)-1]
 	}
-	return fmt.Errorf("command failed with exit code %d:\n%s", code, command[:min(len(command), maximumCommand)])
+	return &ExitError{code, command[:min(len(command), maximumCommand)]}
 }
 
 // Proot runs commands without namespaces.
@@ -77,7 +96,10 @@ func (p *Proot) Run(c Command) error {
 	arguments = append(arguments, "-w", c.Directory)
 	cmd := exec.Command(p.Rootfs+"/proot", append(arguments, c.Arguments...)...)
 	cmd.Env = append(environment(c.Environment), "PROOT_TMP_DIR="+p.Temporary)
-	return run(cmd, c.Arguments, p.Output)
+	if c.Output == nil {
+		c.Output = p.Output
+	}
+	return run(cmd, c)
 }
 
 // Tool runs one of our own tools, that can access the given directories.
@@ -85,7 +107,7 @@ func (p *Proot) Tool(directory string, accessible []string, command ...string) e
 	if p.Rootfs == "" {
 		cmd := exec.Command(command[0], command[1:]...)
 		cmd.Dir = directory
-		return run(cmd, command, p.Output)
+		return run(cmd, Command{Arguments: command, Output: p.Output})
 	}
 	binds := map[string]string{}
 	for _, path := range accessible {

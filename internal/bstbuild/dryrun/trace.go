@@ -1,0 +1,326 @@
+package dryrun
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/patterns"
+	"github.com/sstriker/buildstream-bazel/internal/pyjson"
+)
+
+var (
+	opened   = regexp.MustCompile(`\Aopenat\(AT_FDCWD, "([^"]+)"`)
+	executed = regexp.MustCompile(`\A(?:cwd:"([^"]*)" +)?execve\("[^"]*", \[(.*)\]`)
+	argument = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
+
+	// Programs that tell what is in compiled code, unless they just remove parts of it.
+	inspects = patterns.Full(`(?:.*-)?(objcopy|objdump|readelf|nm|size|strings)`)
+	harmless = patterns.Full(`-S|-g|-d|--strip-\w+|--only-keep-debug|--add-gnu-debuglink=.*|--remove-section=.*`)
+	compiled = patterns.Full(`.*\.(?:o|os|lo|a|ko|so(?:\.[\d.]+)?)`)
+	header   = patterns.Full(`.*\.(?:h|hh|hpp|hxx|inc)`)
+
+	// copies are programs that do the same for any contents.
+	copies = map[string]bool{"cp": true, "gzip": true, "install": true}
+)
+
+// lines returns those of a file, if there is one.
+func lines(name string) ([]string, error) {
+	data, err := os.ReadFile(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	found := map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		found[line] = true
+	}
+	delete(found, "")
+	return artifact.SortedKeys(found), nil
+}
+
+// eachTrace calls a function for all traces, including that of a command that failed.
+func (d *dryRun) eachTrace(visit func(trace []byte) error) error {
+	for _, directory := range []string{d.recording(), d.Temporary()} {
+		traces, err := filepath.Glob(directory + "/*.trace")
+		if err != nil {
+			return err
+		}
+		index := func(name string) int {
+			i, _ := strconv.Atoi(strings.TrimSuffix(path.Base(name), ".trace"))
+			return i
+		}
+		slices.SortFunc(traces, func(a, b string) int { return index(a) - index(b) })
+		for _, name := range traces {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			if err := visit(data); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (d *dryRun) eachLine(visit func(line []byte) error) error {
+	return d.eachTrace(func(trace []byte) error {
+		for line := range bytes.Lines(trace) {
+			if err := visit(bytes.TrimSuffix(line, []byte("\n"))); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// reportNeededSources writes the names of sources that something else than the stand-in uses.
+func (d *dryRun) reportNeededSources() (bool, error) {
+	needed := maps.Clone(d.copied)
+	if needed == nil {
+		needed = map[string]bool{}
+	}
+	names, err := lines(d.Directory + "/state/needed_sources")
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		needed[name] = true
+	}
+	// This is what convert-element-trace writes.
+	if file := d.Directory + "/needed_sources.json"; artifact.Exists(file) {
+		names, err := readNames(file)
+		if err != nil {
+			return false, err
+		}
+		maps.Copy(needed, names)
+	}
+	if needed["*"] {
+		maps.Copy(needed, d.narrowed)
+	}
+	read, err := d.read(needed)
+	if err != nil {
+		return false, err
+	}
+	installed, err := d.onlyInstalled(read)
+	if err != nil {
+		return false, err
+	}
+	for name := range read {
+		if !installed[name] {
+			needed[name] = true
+		}
+	}
+	if err := d.addChanged(needed); err != nil {
+		return false, err
+	}
+	maps.DeleteFunc(needed, func(name string, _ bool) bool { return !d.narrowed[name] })
+	if len(needed) == 0 {
+		return false, nil
+	}
+	return true, pyjson.WriteFile(d.Output+"/needed_sources.json", artifact.SortedKeys(needed))
+}
+
+// read returns the sources without contents that commands read, apart from some.
+func (d *dryRun) read(except map[string]bool) (map[string]bool, error) {
+	seen, result := map[string]bool{}, map[string]bool{}
+	return result, d.eachLine(func(line []byte) error {
+		match := opened.FindSubmatch(line)
+		if match == nil || seen[string(match[1])] {
+			return nil
+		}
+		name := string(match[1])
+		seen[name] = true
+		if !path.IsAbs(name) {
+			name = d.Element.BuildRoot + "/" + name
+		}
+		name, ok := strings.CutPrefix("/"+artifact.Follow(d.Stage.Root, name), d.Element.BuildRoot+"/")
+		if ok && d.narrowed[name] && !except[name] {
+			result[name] = true
+		}
+		return nil
+	})
+}
+
+// addChanged adds those that commands change, as they are likely to retain the rest of
+// the code.
+func (d *dryRun) addChanged(needed map[string]bool) error {
+	for name := range d.narrowed {
+		if needed[name] || !artifact.IsFile(d.root+"/"+name) {
+			continue
+		}
+		same, err := files.Equal(d.root+"/"+name, d.original(name))
+		if err != nil {
+			return err
+		}
+		if !same {
+			needed[name] = true
+		}
+	}
+	return nil
+}
+
+// process is part of what build-tracer tells about each one.
+type process struct {
+	Program string `json:"program"`
+	Files   []struct {
+		Path string `json:"path"`
+		Kind string `json:"kind"`
+	} `json:"files"`
+}
+
+func (p *process) onlyCopies() bool {
+	if !copies[path.Base(p.Program)] {
+		return false
+	}
+	for _, access := range p.Files {
+		if access.Kind == "write" || access.Kind == "update" {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyInstalled returns those files that commands just copy to where these get installed.
+func (d *dryRun) onlyInstalled(names map[string]bool) (map[string]bool, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	result := maps.Clone(names)
+	lists, err := filepath.Glob(d.Temporary() + "/*.processes")
+	if err != nil {
+		return nil, err
+	}
+	for _, list := range lists {
+		processes, err := bstbuild.ReadLines[process](list)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range processes {
+			if p.onlyCopies() {
+				continue
+			}
+			for _, access := range p.Files {
+				// The stand-in inspects files, instead of reading these.
+				if access.Kind == "read" {
+					delete(result, access.Path)
+				}
+			}
+		}
+	}
+	headers, err := d.installedHeaders()
+	if err != nil {
+		return nil, err
+	}
+	// Elements that use this one need these.
+	maps.DeleteFunc(result, func(name string, _ bool) bool { return headers[path.Base(name)] })
+	return result, nil
+}
+
+func (d *dryRun) installedHeaders() (map[string]bool, error) {
+	root, err := d.InstallRoot()
+	if err != nil {
+		return nil, err
+	}
+	headers := map[string]bool{}
+	return headers, errors.Join(
+		files.Visit(root+"/usr/include", func(_ string, entry fs.DirEntry) error {
+			headers[entry.Name()] = true
+			return nil
+		}),
+		files.Visit(root+"/usr/lib", func(_ string, entry fs.DirEntry) error {
+			if header.MatchString(entry.Name()) {
+				headers[entry.Name()] = true
+			}
+			return nil
+		}))
+}
+
+// checkCommands refuses if these use compiled code.
+func (d *dryRun) checkCommands() error {
+	logs, err := filepath.Glob(d.Directory + "/loaded.*")
+	if err != nil {
+		return err
+	}
+	for _, name := range logs {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(bstbuild.Tracked+"/state/loaded")) {
+			return refusal("A command loads a library that the element builds")
+		}
+	}
+	return d.eachLine(d.checkCommand)
+}
+
+func (d *dryRun) checkCommand(line []byte) error {
+	match := executed.FindSubmatch(line)
+	if match == nil {
+		return nil
+	}
+	var arguments, options []string
+	for _, a := range argument.FindAllSubmatch(match[2], -1) {
+		arguments = append(arguments, string(a[1]))
+	}
+	if len(arguments) == 0 {
+		return nil
+	}
+	tool := inspects.FindStringSubmatch(path.Base(arguments[0]))
+	arguments = arguments[1:]
+	// Libtool uses nm to tell the linker which symbols to export.
+	if tool == nil || tool[1] == "nm" && slices.Contains(arguments, "-B") {
+		return nil
+	}
+	for _, a := range arguments {
+		if strings.HasPrefix(a, "-") {
+			options = append(options, a)
+		}
+	}
+	isHarmful := func(option string) bool { return !harmless.MatchString(option) }
+	if tool[1] == "objcopy" && len(options) > 0 && !slices.ContainsFunc(options, isHarmful) {
+		return nil
+	}
+	for _, a := range arguments {
+		if !path.IsAbs(a) {
+			a = "/" + string(match[1]) + "/" + a
+		}
+		full := path.Clean(a)
+		name, ok := strings.CutPrefix(full, d.Element.BuildRoot+"/")
+		if !ok || strings.HasPrefix(path.Base(name), "conftest") {
+			continue
+		}
+		isCompiled := compiled.MatchString(path.Base(name))
+		if !isCompiled {
+			var err error
+			if isCompiled, err = d.isCompiled(full); err != nil {
+				return err
+			}
+		}
+		if isCompiled {
+			return refusal(fmt.Sprintf("%s uses %s", tool[1], name))
+		}
+	}
+	return nil
+}
+
+func (d *dryRun) isCompiled(name string) (bool, error) {
+	full := d.Stage.Root + "/" + artifact.Follow(d.Stage.Root, name)
+	if !artifact.IsFile(full) {
+		return false, nil
+	}
+	return binaries.IsCompiled(full)
+}

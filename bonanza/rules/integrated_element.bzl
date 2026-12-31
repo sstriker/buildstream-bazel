@@ -1,17 +1,7 @@
 """Converts the integration commands of images."""
 
-load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load(":introspected_element.bzl", "interface_paths")
-
-_RUN = """\
-#!/bin/sh
-# Runs a script on the files of an action.
-rootfs="$PWD/{rootfs}"
-libraries="$rootfs/root/usr/lib/x86_64-linux-gnu"
-PYTHONHOME="$rootfs/root/usr" exec \\
-    "$libraries/ld-linux-x86-64.so.2" --library-path "$libraries" "$rootfs/root/usr/bin/python3.12" -B "$PWD/{script}" "$@"
-"""
 
 def integrated_name(repository):
     """Returns the name of the integrated_element(), given that of the bst_element()."""
@@ -29,8 +19,6 @@ def _call(rule, **attributes):
 def _integrated_element_impl(rctx):
     prefix = rctx.name.removesuffix(integrated_name(rctx.attr.repository))
     rootfs = rctx.path(rctx.attr._enter)
-    python = rootfs_python(rootfs)
-    script = rctx.path(rctx.attr.script)
     interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
 
     # Programs that commands run other than to create an index need to be built.
@@ -44,11 +32,10 @@ def _integrated_element_impl(rctx):
             },
         }))
         result = rctx.execute(
-            python.command + [script, "options.json", str(rootfs.dirname), "image"] + [
+            [rctx.path(rctx.attr.program), "options.json", str(rootfs.dirname), "image"] + [
                 "{}={}".format(name, (None if name in built else interfaces.get(name)) or artifact_path(rctx, Label(label)))
                 for name, label in rctx.attr.dependencies.items()
             ],
-            environment = python.environment | {"PYTHONPATH": str(script.dirname)},
             timeout = 3600,
         )
         if result.return_code != 0:
@@ -73,17 +60,6 @@ def _integrated_element_impl(rctx):
         ) for name in ["integrated", "compared"]]))
         return
 
-    common = {
-        "run": "run.sh",
-        "scripts": [str(rctx.attr._rootfs)] + [
-            str(rctx.attr.index.same_package_label(name))
-            for name in ["build_element.py", "index.py", "interfaces.py", "namespaces.py", "narrow.py"]
-        ],
-    }
-    rctx.file("run.sh", _RUN.format(
-        rootfs = "external/" + rctx.attr._enter.repo_name,
-        script = _path(rctx.attr.index),
-    ), executable = True)
     artifacts = {name: Label(label).same_package_label("artifact") for name, label in rctx.attr.dependencies.items()}
     targets, names = [], []
     for number, spec in enumerate(json.decode(rctx.read("image/indexes.json"))):
@@ -102,8 +78,9 @@ def _integrated_element_impl(rctx):
             name = names[-1],
             elements = [str(label) for label in elements.values()],
             inputs = sorted({"image/inputs/" + file["input"]: None for file in spec["files"].values() if "input" in file}),
+            program = str(rctx.attr.index),
+            rootfs = str(rctx.attr._rootfs),
             spec = names[-1] + ".json",
-            **common
         ))
     created = json.decode(rctx.read("image/image.json"))["files"].values()
     rctx.file("BUILD.bazel", """\
@@ -120,7 +97,7 @@ package(default_visibility = ["//visibility:public"])
             created = ["image/created/" + file["created"] for file in created if "created" in file],
             image = "image/image.json",
             indexes = names,
-            **common
+            program = str(rctx.attr.comparison),
         ),
     ]))
 
@@ -133,13 +110,14 @@ for those with a program that one of these actions runs, or a library that it lo
 image/image.json has what the image consists of.""",
     attrs = {
         "artifact": attr.label(mandatory = True, doc = "BUILD file of the artifact() of the image, to compare to."),
+        "comparison": attr.label(mandatory = True, doc = "The program compare-image."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the image."),
         "element": attr.string(mandatory = True, doc = "The image, in the format of resolve.py."),
-        "index": attr.label(mandatory = True, doc = "The path of index.py."),
+        "index": attr.label(mandatory = True, doc = "The program create-index."),
         "integration": attr.label(mandatory = True, doc = "BUILD file of the repository with integration-stand-in."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
-        "script": attr.label(mandatory = True, doc = "The path of integration.py."),
+        "program": attr.label(mandatory = True, doc = "The program convert-integration."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
         "_rootfs": attr.label(default = "@ubuntu_rootfs//:rootfs"),
     },

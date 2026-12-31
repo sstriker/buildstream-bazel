@@ -9,15 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
-
-// maximumOutput is how much of the output to provide. Bonanza fails if it
-// exceeds a megabyte.
-const maximumOutput = 512 << 10
 
 const usage = `usage: %s [options] <element.json> <sources> <rootfs> <output> [<name>=<path>...]
 
@@ -165,61 +161,14 @@ func writeList(name string, list []string) error {
 	return os.WriteFile(name, data, 0o644)
 }
 
-// writeEnd copies the last part of a file.
-func writeEnd(output io.Writer, file *os.File) error {
-	size, err := file.Seek(0, io.SeekEnd)
-	if err != nil {
-		return err
-	}
-	omitted := max(0, size-maximumOutput)
-	if omitted > 0 {
-		fmt.Fprintf(output, "Omitted the first %d bytes of the output\n", omitted)
-	}
-	if _, err := file.Seek(omitted, io.SeekStart); err != nil {
-		return err
-	}
-	_, err = io.Copy(output, file)
-	return err
-}
-
-// findTemporary has temporary files be in the current directory if there is no
-// other place for these.
-func findTemporary() error {
-	if file, err := os.CreateTemp("", "test-"); err == nil {
-		return errors.Join(file.Close(), os.Remove(file.Name()))
-	}
-	here, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	return os.Setenv("TMPDIR", here)
-}
-
 // Main is the main function of programs that build elements. They only have the
 // types of elements that they need, as changing a program repeats what it built.
 func Main(extra map[string]Kind) {
-	syscall.Umask(0o022)
-	err := func() error {
-		if err := findTemporary(); err != nil {
-			return err
-		}
+	program.Main(func(log *os.File) error {
 		o, err := parse(os.Args)
 		if err != nil {
 			return err
 		}
-		log, err := os.CreateTemp("", "log-")
-		if err != nil {
-			return err
-		}
-		defer log.Close()
-		if err := os.Remove(log.Name()); err != nil {
-			return err
-		}
-		err = o.run(extra, log)
-		return errors.Join(writeEnd(os.Stderr, log), err)
-	}()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+		return o.run(extra, log)
+	})
 }

@@ -57,7 +57,7 @@ func (b *Build) TrackNarrowed(owners map[string]string) error {
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || !bytes.HasPrefix(firstBytes(full, int64(len(marker))), []byte(marker)) {
+		if !info.Mode().IsRegular() || !bytes.HasPrefix(firstBytes(full, int64(len(artifact.Marker))), []byte(artifact.Marker)) {
 			continue
 		}
 		if err := errors.Join(
@@ -81,7 +81,7 @@ func (b *Build) Owners() (map[string]string, error) {
 			return nil, err
 		}
 		for _, file := range files {
-			if id, ok := identify(a.Path + "/files/" + file); ok && origins[id] == "" {
+			if id, ok := Identify(a.Path + "/files/" + file); ok && origins[id] == "" {
 				origins[id] = name
 			}
 		}
@@ -116,4 +116,9 @@ func (b *Build) Owners() (map[string]string, error) {
 		}
 		return nil
 	})
+}
+
+// Filter is the [Kind] of filter elements.
+func Filter(b *Build, result string) (string, error) {
+	return b.buildFilter(result)
 }

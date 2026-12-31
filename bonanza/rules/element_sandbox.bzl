@@ -10,11 +10,7 @@ case "$0" in
 /*) root="${{0%/external/*}}" ;;
 *) root="$PWD" ;;
 esac
-rootfs="$root/{rootfs}"
-libraries="$rootfs/root/usr/lib/x86_64-linux-gnu"
-PYTHONHOME="$rootfs/root/usr" PYTHONPATH="$root/{scripts}" exec \\
-    "$libraries/ld-linux-x86-64.so.2" --library-path "$libraries" "$rootfs/root/usr/bin/python3.12" -B \\
-    "$root/{scripts}/in_sandbox.py" "$root/{here}/sandbox.json" "$root" "$PWD" "$rootfs" "$@"
+exec "$root/{program}" "$root/{here}/sandbox.json" "$root" "$PWD" "$root/{rootfs}" "$@"
 """
 
 _BUILD = """\
@@ -61,18 +57,16 @@ def _element_sandbox_impl(rctx):
     rctx.file("enter.sh", _ENTER.format(
         here = "external/" + rctx.name,
         name = rctx.attr.element_name,
+        program = "{}/{}".format(_directory(rctx.attr.program), rctx.attr.program.name),
         rootfs = _directory(rctx.attr._enter),
-        scripts = _directory(rctx.attr.script),
     ), executable = True)
     rctx.file("BUILD.bazel", _BUILD.format(
         files = json.encode_indent(
             [
                 "sandbox.json",
+                str(rctx.attr.program),
                 str(rctx.attr._enter),
                 str(rctx.attr._rootfs),
-            ] + [
-                str(rctx.attr.script.same_package_label(name))
-                for name in ["build_element.py", "in_sandbox.py", "namespaces.py"]
             ] + [
                 str(label)
                 for label in artifacts.values()
@@ -96,7 +90,7 @@ are the artifacts as a whole: workers only load what programs read.""",
         "element_name": attr.string(mandatory = True),
         "environment": attr.string(mandatory = True, doc = "Variables to set, as a JSON object."),
         "layout": attr.string(mandatory = True, doc = "Where to stage these, in the format of resolve.py."),
-        "script": attr.label(mandatory = True, doc = "The path of in_sandbox.py."),
+        "program": attr.label(mandatory = True, doc = "The program run-in-sandbox."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
         "_rootfs": attr.label(default = "@ubuntu_rootfs//:rootfs"),
     },

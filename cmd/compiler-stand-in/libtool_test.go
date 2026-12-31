@@ -141,7 +141,7 @@ func generateLibtool(t *testing.T) string {
 // TestLibtool checks that libtool.sh does the same as Libtool.
 func TestLibtool(t *testing.T) {
 	script := generateLibtool(t)
-	quickly, err := filepath.Abs("../../bonanza/freedesktop_sdk/libtool.sh")
+	quickly, err := filepath.Abs("../../internal/bstbuild/dryrun/libtool.sh")
 	if err != nil {
 		t.Fatal(err)
 	}

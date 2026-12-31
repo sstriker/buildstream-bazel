@@ -1,6 +1,5 @@
 """Asks the build system of an element what it would build."""
 
-load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "load_together")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "is_built_whole", "is_toolchain")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
@@ -8,10 +7,10 @@ load(":compilers.bzl", "read_compiler")
 load(":names.bzl", "repository_name")
 load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "git_name", "narrowed_name")
 
-# The same for configure.py, which can also ask for headers of other elements.
+# The same for configure-element, which can also ask for headers of other elements.
 _CONFIGURE_ATTEMPTS = 4
 
-# How often dry_run.py can ask for more of the code of an element. After that it gets all.
+# How often dry-run-element can ask for more of the code of an element. After that it gets all.
 _ATTEMPTS = 3
 
 def source_converter(name, element):
@@ -60,7 +59,7 @@ def kept_name(repository, attempt, configures = False):
     return "{}kept{}_{}".format("configure_" if configures else "", attempt, repository.removeprefix("bst_"))
 
 def is_configured_separately(element):
-    """Whether an element that dry_run.py converts has a configured_element()."""
+    """Whether an element that dry-run-element converts has a configured_element()."""
     return bool(element.get("configure"))
 
 def introspection_path(rctx, prefix, repository, count):
@@ -133,13 +132,11 @@ one don't depend on anything else that its introspected_element() has.""",
 def _filtered_interface_impl(rctx):
     name = rctx.attr.filtered
     prefix = rctx.name.removesuffix(interface_name(rctx.attr.repository))
-    python = rootfs_python(rctx.path(rctx.attr._enter))
     interfaces = interface_paths(rctx, prefix, [name])
     if interfaces:
         rctx.file("element.json", rctx.attr.element)
         result = rctx.execute(
-            python.command + [rctx.path(rctx.attr.script), "element.json", repository_name(name), interfaces[name], "interface"],
-            environment = python.environment | {"PYTHONPATH": str(rctx.path(rctx.attr.script).dirname)},
+            [rctx.path(rctx.attr.program), "element.json", repository_name(name), interfaces[name], "interface"],
         )
         if result.return_code != 0:
             fail("Failed to filter the interface of {}:\n{}".format(name, result.stderr[-4000:]))
@@ -151,21 +148,18 @@ filtered_interface = repository_rule(
     implementation = _filtered_interface_impl,
     doc = """The element_interface() of a filter element: a selection of the files of another interface.
 
-It is empty if the other one is. See filter_interface.py.""",
+It is empty if the other one is. See cmd/filter-interface.""",
     attrs = {
         "element": attr.string(mandatory = True, doc = "The filter element, in the format of resolve.py."),
         "filtered": attr.string(mandatory = True, doc = "Name of the element that it filters, such as components/libpng.bst."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element() of the filter element."),
-        "script": attr.label(mandatory = True, doc = "The script filter_interface.py, in a repository with what it uses."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+        "program": attr.label(mandatory = True, doc = "The program filter-interface."),
     },
 )
 
 def _run_headers(rctx, *arguments):
-    python = rootfs_python(rctx.path(rctx.attr._enter))
     result = rctx.execute(
-        python.command + [rctx.path(rctx.attr.script)] + list(arguments),
-        environment = python.environment | {"PYTHONPATH": str(rctx.path(rctx.attr.script).dirname)},
+        [rctx.path(rctx.attr.program)] + list(arguments),
     )
     if result.return_code != 0:
         fail("Failed to copy headers for {}:\n{}".format(rctx.name, result.stderr[-4000:]))
@@ -180,11 +174,10 @@ configure_interface = repository_rule(
     implementation = _configure_interface_impl,
     doc = """The part of an element_interface() that configured_element() uses.
 
-It tells which headers there are, but not what is in them. See headers.py.""",
+It tells which headers there are, but not what is in them. See cmd/configure-headers.""",
     attrs = {
         "element_name": attr.string(mandatory = True, doc = "The name of the element."),
-        "script": attr.label(mandatory = True, doc = "The script headers.py, in a repository with what it uses."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+        "program": attr.label(mandatory = True, doc = "The program configure-headers."),
     },
 )
 
@@ -221,22 +214,9 @@ configured_element() only if one of these changes.""",
         "attempt": attr.int(doc = "The attempt that uses it."),
         "interfaces": attr.string_list(doc = "Names of the elements that may have an element_interface()."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
-        "script": attr.label(mandatory = True, doc = "The script headers.py, in a repository with what it uses."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+        "program": attr.label(mandatory = True, doc = "The program configure-headers."),
     },
 )
-
-# Copies the listed files of one directory to another.
-_COPY = """\
-import json, os, shutil, sys
-source, destination, *lists = sys.argv[1:]
-for path in lists:
-    with open(path, encoding="utf-8") as f:
-        for name in json.load(f):
-            target = os.path.join(destination, name)
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copyfile(os.path.join(source, name), target)
-"""
 
 def _kept_sources_impl(rctx):
     def directory(name):
@@ -245,11 +225,9 @@ def _kept_sources_impl(rctx):
     prefix = rctx.name.removesuffix(kept_name(rctx.attr.repository, rctx.attr.attempt, rctx.attr.configures))
     previous_name, output = (configured_name, "configuration") if rctx.attr.configures else (introspected_name, "introspection")
     previous = directory(lambda repository: previous_name(repository, rctx.attr.attempt - 1)).get_child(output)
-    python = rootfs_python(rctx.path(rctx.attr._enter))
     result = rctx.execute(
-        python.command + [
-            "-c",
-            _COPY,
+        [
+            rctx.path(rctx.attr.program),
             str(directory(complete_name)) + "/narrowed/tree",
             str(rctx.path(".")) + "/kept",
         ] + [
@@ -257,7 +235,6 @@ def _kept_sources_impl(rctx):
             for name in ["kept.json", "needed_sources.json"]
             if previous.get_child(name).exists
         ],
-        environment = python.environment,
     )
     if result.return_code != 0:
         fail("Failed to copy sources of {}:\n{}".format(rctx.name, result.stderr[-4000:]))
@@ -272,8 +249,8 @@ each edit of the element, but attempts that use it only if one of these files ch
     attrs = {
         "attempt": attr.int(mandatory = True, doc = "The attempt that uses it."),
         "configures": attr.bool(doc = "Whether that is a configured_element(), instead of an introspected_element()."),
+        "program": attr.label(mandatory = True, doc = "The program copy-listed."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 
@@ -289,7 +266,7 @@ def _artifact_paths(rctx, element, interfaces, built):
     }
 
 def _integration(rctx, built):
-    """Returns the option of the same name of introspect.py, given what doesn't suffice."""
+    """Returns the option of the same name of internal/bstbuild/introspect, given what doesn't suffice."""
     if not rctx.attr.integration:
         return None
     return {
@@ -299,7 +276,7 @@ def _integration(rctx, built):
     }
 
 def _git(rctx, directory, needed):
-    """Returns the option of the same name of introspect.py, given what doesn't suffice."""
+    """Returns the option of the same name of internal/bstbuild/introspect, given what doesn't suffice."""
 
     def path(kind, name):
         # The repository only gets evaluated if something needs it.
@@ -317,7 +294,6 @@ def _git(rctx, directory, needed):
 def _configured_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     rootfs = rctx.path(rctx.attr._enter)
-    python = rootfs_python(rootfs)
     attempt = rctx.attr.attempt
     prefix = rctx.name.removesuffix(configured_name(rctx.attr.repository, attempt))
     compiler = read_compiler(rctx, prefix, rctx.attr.repository)
@@ -342,7 +318,7 @@ def _configured_element_impl(rctx):
     sources = directory(configure_sources_name(rctx.attr.repository))
     for _ in range(len(interfaces) + 4):
         rctx.file("options.json", json.encode(options | {"git": _git(rctx, directory, built), "integration": _integration(rctx, built)}))
-        _run_script(rctx, python, sources, rootfs, "configuration", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
+        _run_program(rctx, sources, rootfs, "configuration", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("configuration/needed.json")
         if needed.exists:
             built |= {name: None for name in json.decode(rctx.read(needed))}
@@ -357,7 +333,7 @@ configured_element = repository_rule(
     implementation = _configured_element_impl,
     doc = """What the commands that configure an element write, in the directory configuration.
 
-The format is that of configure.py. This is apart from introspected_element(), as it
+The format is that of internal/bstbuild/configure. This is apart from introspected_element(), as it
 takes most of the time, while it only uses few of the sources. If it turns out to need
 more of these, the next attempt gets them as kept_sources(). The same goes for headers
 of other elements, by way of configure_headers().""",
@@ -371,14 +347,14 @@ of other elements, by way of configure_headers().""",
         "integration": attr.label(doc = "BUILD file of the repository with integration-replay, if there are integration commands."),
         "integration_plan": attr.label(doc = "The plan of the integration_plan() for the element, for that."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
+        "program": attr.label(mandatory = True, doc = "The program configure-element."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
-        "script": attr.label(mandatory = True, doc = "The script configure.py, in a repository with what it uses."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 
 def _needs_contents(configuration):
-    """Whether configure.py turned out to need files that lacked their contents."""
+    """Whether configure-element turned out to need files that lacked their contents."""
     return configuration.get_child("needed_sources.json").exists or configuration.get_child("needed_headers.json").exists
 
 def _configured(directory, repository):
@@ -398,7 +374,6 @@ def _configured(directory, repository):
 def _introspected_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     rootfs = rctx.path(rctx.attr._enter)
-    python = rootfs_python(rootfs)
     attempt = rctx.attr.attempt
     name = profiled_name(rctx.attr.repository) if rctx.attr.profile else introspected_name(rctx.attr.repository, attempt)
     prefix = rctx.name.removesuffix(name)
@@ -446,7 +421,7 @@ def _introspected_element_impl(rctx):
     for _ in range(len(interfaces) + 5):
         rctx.file("options.json", json.encode(options | {"git": _git(rctx, directory, built), "integration": _integration(rctx, built)}))
         sources = directory((complete_name if has_code else narrowed_name)(rctx.attr.repository))
-        _run_script(rctx, python, sources, rootfs, "introspection", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
+        _run_program(rctx, sources, rootfs, "introspection", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("introspection/needed.json")
         if needed.exists:
             built |= {name: None for name in json.decode(rctx.read(needed))}
@@ -479,10 +454,10 @@ def _may_need_code(rctx):
     failure = rctx.path("introspection/failure.json")
     return failure.exists and json.decode(rctx.read(failure))["code"] != "compiled-code-used"
 
-def _run_script(rctx, python, sources, rootfs, output, environment, artifacts):
+def _run_program(rctx, sources, rootfs, output, environment, artifacts):
     result = rctx.execute(
-        python.command + [
-            rctx.path(rctx.attr.script),
+        [
+            rctx.path(rctx.attr.program),
             rctx.path(rctx.attr.converter),
             "options.json",
             str(sources) + "/narrowed",
@@ -492,9 +467,7 @@ def _run_script(rctx, python, sources, rootfs, output, environment, artifacts):
             "{}={}".format(name, path)
             for name, path in artifacts.items()
         ],
-        environment = python.environment | environment | {
-            "PYTHONPATH": str(rctx.path(rctx.attr.script).dirname),
-        },
+        environment = environment,
         timeout = 3600,
     )
     if result.return_code != 0:
@@ -505,12 +478,12 @@ introspected_element = repository_rule(
     implementation = _introspected_element_impl,
     doc = """What the converter for the build system of an element writes, in the directory introspection.
 
-The format is that of introspect.py. This only uses the narrowed_sources() of the
+The format is that of internal/bstbuild/introspect. This only uses the narrowed_sources() of the
 element, unless the converter fails with these, and the interfaces of its
 dependencies, or artifacts of those for which these don't suffice. The same goes
 for what integration commands of these create.
 
-If the converter is dry_run.py, it can tell which code it needs in addition. The
+If the program is dry-run-element, it can tell which code it needs in addition. The
 next attempt gets that as kept_sources(). See introspection_path(). It continues with
 what configured_element() wrote, if there is one that succeeded.""",
     attrs = {
@@ -525,8 +498,8 @@ what configured_element() wrote, if there is one that succeeded.""",
         "integration_plan": attr.label(doc = "The plan of the integration_plan() for the element, for that."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "profile": attr.bool(doc = "Whether to only write what commands spend their time on. This is with all code, so all tools run."),
+        "program": attr.label(mandatory = True, doc = "Either introspect-element or dry-run-element."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
-        "script": attr.label(mandatory = True, doc = "Either introspect.py or dry_run.py, in a repository with what it uses."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

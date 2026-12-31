@@ -1,6 +1,5 @@
 """Which files integration commands create in the sandbox of an element."""
 
-load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load(":introspected_element.bzl", "interface_paths")
 
@@ -32,8 +31,6 @@ def runs_integration(element, elements):
 def _integration_plan_impl(rctx):
     prefix = rctx.name.removesuffix(integration_plan_name(rctx.attr.repository))
     rootfs = rctx.path(rctx.attr._enter)
-    python = rootfs_python(rootfs)
-    script = rctx.path(rctx.attr.script)
     interfaces = interface_paths(rctx, prefix, rctx.attr.interfaces)
 
     # Like for the elements that use it, programs that commands run may have to be built.
@@ -48,11 +45,10 @@ def _integration_plan_impl(rctx):
             },
         }))
         result = rctx.execute(
-            python.command + [script, "options.json", str(rootfs.dirname), "output"] + [
+            [rctx.path(rctx.attr.program), "options.json", str(rootfs.dirname), "output"] + [
                 "{}={}".format(name, (None if name in built else interfaces.get(name)) or artifact_path(rctx, Label(label)))
                 for name, label in rctx.attr.dependencies.items()
             ],
-            environment = python.environment | {"PYTHONPATH": str(script.dirname)},
             timeout = 3600,
         )
         rctx.delete("stage")
@@ -81,13 +77,13 @@ integration_plan = repository_rule(
     doc = """Which files integration commands create in the sandbox of an element, in plan.json.
 
 This is apart from what uses it, so that an edit of integration-stand-in or one of its
-definitions only repeats this, as long as it finds the same. See integration_plan.py.""",
+definitions only repeats this, as long as it finds the same. See cmd/plan-integration.""",
     attrs = {
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
         "layout": attr.string(mandatory = True, doc = "Which elements are in the sandbox, in the format of resolve.py."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
-        "script": attr.label(mandatory = True, doc = "The script integration_plan.py, in a repository with what it uses."),
+        "program": attr.label(mandatory = True, doc = "The program plan-integration."),
         "tools": attr.label(mandatory = True, doc = "BUILD file of the repository with integration-stand-in."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },

@@ -107,6 +107,9 @@ type Build struct {
 	Artifacts map[string]*artifact.Artifact
 	// Stage is the root directory of the sandbox.
 	Stage *artifact.Tree
+	// Staged and Integrated are for programs that find out more about the sandbox, once it
+	// has the dependencies, and once their integration commands have run.
+	Staged, Integrated func() error
 
 	paths       Paths
 	log         io.Writer
@@ -193,7 +196,10 @@ func (b *Build) StageDependencies() error {
 		return err
 	}
 	b.Log("Staged dependencies")
-	return b.interfaces.stage(b)
+	if err := b.interfaces.stage(b); err != nil || b.Staged == nil {
+		return err
+	}
+	return b.Staged()
 }
 
 // Integrate runs the integration commands of dependencies.
@@ -216,7 +222,10 @@ func (b *Build) Integrate() error {
 	err = errors.Join(err, restore())
 	// They may have replaced directories.
 	b.Stage.Forget()
-	return b.interfaces.integrated(b, err)
+	if err := b.interfaces.integrated(b, err); err != nil || b.Integrated == nil {
+		return err
+	}
+	return b.Integrated()
 }
 
 func (b *Build) stageSources(directory string) error {
@@ -397,8 +406,13 @@ func (b *Build) buildFiles(result string) (string, error) {
 // Execute builds the element. If the result is a list of names, it isn't there:
 // that needs more than an interface of these.
 func (b *Build) Execute(kind Kind) ([]string, error) {
+	return b.Attempt(func() error { return b.build(kind) })
+}
+
+// Attempt is like Execute, for a function that does something else than to build.
+func (b *Build) Attempt(run func() error) ([]string, error) {
 	defer os.RemoveAll(b.temporary)
-	needed, err := b.interfaces.split(b.build(kind))
+	needed, err := b.interfaces.split(run())
 	if err != nil {
 		return nil, err
 	}

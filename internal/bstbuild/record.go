@@ -179,14 +179,22 @@ func readList(name string) ([]string, error) {
 
 // record runs all commands of an element that builds something from sources.
 func (b *Build) record() error {
-	e, output := b.Element, b.paths.Recording
+	return b.Record(b.Element.commandsToExecute, b.Element.environment, b.paths.Tracer, b.paths.Recording, b.interfaces.runTraced)
+}
+
+// RunTraced runs a command with a wrapper that writes a trace.
+type RunTraced func(b *Build, command string, environment map[string]string, directory string, wrapper []string, trace string) error
+
+// Record writes a recording of commands, given the path of build-tracer.
+func (b *Build) Record(commands []string, environment map[string]string, tracer, output string, run RunTraced) error {
+	e := b.Element
 	directory, err := b.Stage.Directory(e.BuildRoot)
 	if err != nil {
 		return err
 	}
 	root := b.Stage.Root + "/" + directory
 	// In the sandbox, this is /tmp.
-	if err := copyProgram(b.paths.Tracer, b.temporary+"/build-tracer"); err != nil {
+	if err := copyProgram(tracer, b.temporary+"/build-tracer"); err != nil {
 		return err
 	}
 	before, err := snapshot(root)
@@ -194,9 +202,9 @@ func (b *Build) record() error {
 		return err
 	}
 	reads := map[string]bool{}
-	for i, command := range e.commandsToExecute {
+	for i, command := range commands {
 		trace := fmt.Sprintf("%d.trace", i)
-		if err := b.interfaces.runTraced(b, command, e.environment, e.Directory, []string{
+		if err := run(b, command, environment, e.Directory, []string{
 			"/tmp/build-tracer", "--out", "/tmp/" + trace, "--out-reads", "/tmp/reads.json",
 			"--out-generated", "/tmp/generated", "--source-root", e.BuildRoot, "--",
 		}, trace); err != nil {

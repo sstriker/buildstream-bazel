@@ -46,3 +46,35 @@ func TestRun(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestRunNested(t *testing.T) {
+	if !Available() {
+		t.Skip("Namespaces are not available")
+	}
+	root := t.TempDir()
+	binds, target := map[string]string{}, "/mnt"
+	for _, name := range []string{"/usr", "/bin", "/lib", "/lib64"} {
+		if _, err := os.Stat(name); err == nil {
+			binds[name] = name
+		}
+	}
+	if err := os.MkdirAll(root+"/mnt/x/x/x/x", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		source := t.TempDir()
+		if err := os.Mkdir(source+"/x", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(source+"/file", nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		binds[source] = target
+		target += "/x"
+	}
+	command := Command{Root: root, Binds: binds, Directory: "/mnt/x/x/x/x", Environment: map[string]string{"PATH": "/usr/bin:/bin"}, Output: os.Stderr}
+	command.Arguments = []string{"/bin/sh", "-e", "-c", "for d in . .. ../.. ../../.. ../../../..; do test -e $d/file; done"}
+	if err := Run(command); err != nil {
+		t.Fatal(err)
+	}
+}

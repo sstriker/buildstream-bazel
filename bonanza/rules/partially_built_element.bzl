@@ -1,6 +1,5 @@
 """Builds elements with their own commands, without all that is in their sandbox."""
 
-load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact_path", "build_command", "built_name", "load_together", "sources_name")
 load(":introspected_element.bzl", "interface_paths")
 load(":names.bzl", "repository_name")
@@ -151,17 +150,15 @@ def compared_name(name):
 
 def _compared_element_impl(rctx):
     name = rctx.attr.element_name
-    python = rootfs_python(rctx.path(rctx.attr._enter))
     differences = "[]"
     for path in interface_paths(rctx, rctx.name.removesuffix(compared_name(name)), [name]).values():
         result = rctx.execute(
-            python.command + [
-                rctx.path(rctx.attr.script),
+            [
+                rctx.path(rctx.attr.program),
                 path,
                 artifact_path(rctx, rctx.attr.artifact),
                 str(rctx.path("output.json")),
             ],
-            environment = python.environment | {"PYTHONPATH": str(rctx.path(rctx.attr.script).dirname)},
         )
         if result.return_code != 0:
             fail("Failed to compare {}:\n{}".format(name, result.stderr[-4000:]))
@@ -175,12 +172,11 @@ compared_element = repository_rule(
     doc = """Which files of an element_interface() aren't as the element installs them, in differences.json.
 
 This builds the element, so partially_built_element() only uses it for those that it lets
-be built anyway. See compare.py.""",
+be built anyway. See cmd/compare-interface.""",
     attrs = {
         "artifact": attr.label(mandatory = True, doc = "BUILD file of the artifact()."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
-        "script": attr.label(mandatory = True, doc = "The script compare.py, in a repository with what it uses."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+        "program": attr.label(mandatory = True, doc = "The program compare-interface."),
     },
 )
 

@@ -207,7 +207,7 @@ def _elements_impl(module_ctx):
                 interfaces = interfaces,
                 layout = json.encode(element["layout"]),
                 repository = repository_name(name),
-                script = base + "integration_plan//:integration_plan.py",
+                program = base + "integration_plan//:plan-integration",
                 tools = base + "integration_tools//:BUILD.bazel",
             )
             plan = "{}{}//:plan.json".format(own, integration_plan_name(repository_name(name)))
@@ -241,11 +241,12 @@ def _elements_impl(module_ctx):
                 artifact = artifacts[name],
                 dependencies = dependencies,
                 element = json.encode(element),
-                index = base + "index//:index.py",
+                comparison = base + "index//:compare-image",
+                index = base + "index//:create-index",
                 integration = base + "integration_tools//:BUILD.bazel",
                 interfaces = interfaces,
                 repository = repository_name(name),
-                script = base + "integration//:integration.py",
+                program = base + "integration//:convert-integration",
             )
         attributes = {}
         if element["type"] == "build":
@@ -290,7 +291,7 @@ def _elements_impl(module_ctx):
                     for_configure = sources_repository == configure_sources_name,
                     keep_code = sources_repository == complete_name,
                     list_code = converter == "make" and sources_repository != configure_sources_name,
-                    script = base + "narrowing//:narrow.py",
+                    program = base + "narrowing//:narrow-sources",
                     **staging
                 )
             has_git = bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]])
@@ -298,7 +299,7 @@ def _elements_impl(module_ctx):
                 narrowed_sources(
                     name = git_name(repository_name(name), kind),
                     git = kind,
-                    script = base + "git_description//:narrow.py",
+                    program = base + "git_description//:narrow-sources",
                     **staging
                 )
             count = attempts(converter)
@@ -315,7 +316,7 @@ def _elements_impl(module_ctx):
                 integration_plan = plan,
                 interfaces = interfaces,
                 repository = repository_name(name),
-                script = base + ("dry_run//:dry_run.py" if converter == "make" else "introspection//:introspect.py"),
+                program = base + ("dry_run//:dry-run-element" if converter == "make" else "introspection//:introspect-element"),
             )
             if converter == "make":
                 introspected_element(
@@ -330,7 +331,7 @@ def _elements_impl(module_ctx):
                     attempt = attempt,
                     interfaces = introspection["interfaces"],
                     repository = repository_name(name),
-                    script = base + "configure_headers//:headers.py",
+                    program = base + "configure_headers//:configure-headers",
                 )
                 configured_element(
                     name = configured_name(repository_name(name), attempt),
@@ -347,13 +348,14 @@ def _elements_impl(module_ctx):
                     integration_plan = plan,
                     interfaces = introspection["interfaces"],
                     repository = repository_name(name),
-                    script = base + "configure//:configure.py",
+                    program = base + "configure//:configure-element",
                 )
                 if attempt:
                     kept_sources(
                         name = kept_name(repository_name(name), attempt, configures = True),
                         attempt = attempt,
                         configures = True,
+                        program = base + "copying//:copy-listed",
                         repository = repository_name(name),
                     )
             for attempt in range(count):
@@ -366,6 +368,7 @@ def _elements_impl(module_ctx):
                     kept_sources(
                         name = kept_name(repository_name(name), attempt),
                         attempt = attempt,
+                        program = base + "copying//:copy-listed",
                         repository = repository_name(name),
                     )
             if has_interface(name, element):
@@ -382,7 +385,7 @@ def _elements_impl(module_ctx):
                 element_name = name,
                 environment = json.encode(element["public"]["environment"]),
                 layout = json.encode(element["layout"]),
-                script = base + "sandbox//:in_sandbox.py",
+                program = base + "sandbox//:run-in-sandbox",
             )
         source = filtered_name(name, elements)
         if has_interface(source, elements[source]):
@@ -392,20 +395,20 @@ def _elements_impl(module_ctx):
                     element = json.encode(element),
                     filtered = element["layout"][0][1][0],
                     repository = repository_name(name),
-                    script = base + "interface_filter//:filter_interface.py",
+                    program = base + "interface_filter//:filter-interface",
                 )
                 conversion["filters_interface"] = True
             configure_interface(
                 name = configure_interface_name(repository_name(name)),
                 element_name = name,
-                script = base + "configure_headers//:headers.py",
+                program = base + "configure_headers//:configure-headers",
             )
         if name in used_interfaces:
             compared_element(
                 name = compared_name(name),
                 artifact = artifacts[name],
                 element_name = name,
-                script = base + "comparison//:compare.py",
+                program = base + "comparison//:compare-interface",
             )
         bst_element(
             name = repository_name(name),

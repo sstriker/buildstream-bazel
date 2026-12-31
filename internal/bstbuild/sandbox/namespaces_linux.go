@@ -1,11 +1,14 @@
 package sandbox
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -55,7 +58,10 @@ func enter() error {
 	if err := syscall.Mount("none", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("mount /: %w", err)
 	}
-	for source, target := range c.Binds {
+	// One can be below another, so mount that first.
+	sources := slices.SortedFunc(maps.Keys(c.Binds), func(a, b string) int { return cmp.Compare(c.Binds[a], c.Binds[b]) })
+	for _, source := range sources {
+		target := c.Binds[source]
 		if err := syscall.Mount(source, c.Root+target, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 			return fmt.Errorf("mount %s: %w", target, err)
 		}
@@ -147,7 +153,7 @@ func start(c Command) error {
 			GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getegid(), Size: 1}},
 		},
 	}
-	err = run(cmd, c.Arguments, c.Output)
+	err = run(cmd, c)
 	// Unblocks the goroutine if the process didn't get to read it.
 	reader.Close()
 	if writeErr := <-written; err == nil {

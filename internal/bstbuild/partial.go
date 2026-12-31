@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -48,8 +48,14 @@ import (
 type Integration struct {
 	// Replay is the path of integration-replay.
 	Replay string
-	// Plan is the output of integration_plan.py, which has these files.
+	// Plan is the output of plan-integration, which has these files.
 	Plan string
+	// StandIn is the path of integration-stand-in, to use instead of the former two. It
+	// finds out which files these are.
+	StandIn string
+	// WithoutLibraryCache has it take the place of ldconfig as well. Programs then read
+	// libraries that ldconfig would open.
+	WithoutLibraryCache bool
 	// Actual has the names of programs that have to run nevertheless.
 	Actual []string
 }
@@ -59,7 +65,6 @@ const tracked = "/tmp/interfaces"
 
 const (
 	integrationPrefix = "integration:"
-	marker            = "narrow.py left out the contents of "
 
 	// In place of programs that need to be built.
 	placeholderProgram = "#!/bin/sh\necho %[1]s >> " + tracked + "/used_programs\necho \"%[1]s is a placeholder\" >&2\nexit 127\n"
@@ -87,29 +92,30 @@ var (
 	executed = regexp.MustCompile(`(?m)^(?:cwd:"([^"]*)" +)?execve\("([^"]*)"`)
 )
 
-// identity is what hard links to the same file have in common.
-type identity struct {
-	device, inode uint64
+// Identity is what hard links to the same file have in common.
+type Identity struct {
+	Device, Inode uint64
 }
 
 // fileNames has the names of elements by the identity of their placeholders, or
 // of programs in case of those that integration commands would write.
-type fileNames map[identity]string
+type fileNames map[Identity]string
 
-func identify(full string) (identity, bool) {
+// Identify returns false for directories, and if there is no such file.
+func Identify(full string) (Identity, bool) {
 	info, err := os.Lstat(full)
 	if err != nil || info.IsDir() {
-		return identity{}, false
+		return Identity{}, false
 	}
 	status, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return identity{}, false
+		return Identity{}, false
 	}
-	return identity{uint64(status.Dev), status.Ino}, true
+	return Identity{uint64(status.Dev), status.Ino}, true
 }
 
 func (f fileNames) add(full, name string) error {
-	id, ok := identify(full)
+	id, ok := Identify(full)
 	if !ok {
 		return fmt.Errorf("%s is not a file", full)
 	}
@@ -119,7 +125,7 @@ func (f fileNames) add(full, name string) error {
 
 // get returns an empty string for any other file.
 func (f fileNames) get(full string) string {
-	if id, ok := identify(full); ok {
+	if id, ok := Identify(full); ok {
 		return f[id]
 	}
 	return ""
@@ -249,12 +255,47 @@ func (t *tracker) isPlaceholder(b *Build, name string) bool {
 	return element != "" && (a == nil || !a.Built)
 }
 
-// replaceTools has integration-replay take the place of the programs that the
+// stageIntegration adds what takes the place of programs that integration commands run.
+// It returns the path of that, and the names of these programs.
+func (t *tracker) stageIntegration(i *Integration) (string, names, error) {
+	tools, program := names{}, i.Replay
+	if i.StandIn != "" {
+		program = i.StandIn
+		output, err := exec.Command(program, "--tools").Output()
+		if err != nil {
+			return "", nil, err
+		}
+		for _, tool := range strings.Fields(string(output)) {
+			tools[tool] = true
+		}
+	} else {
+		data, err := os.ReadFile(i.Plan)
+		if err != nil {
+			return "", nil, err
+		}
+		var plan []struct {
+			Tool string `json:"tool"`
+		}
+		if err := json.Unmarshal(data, &plan); err != nil {
+			return "", nil, err
+		}
+		for _, step := range plan {
+			tools[step.Tool] = true
+		}
+		if err := os.WriteFile(t.directory+"/plan.json", data, 0o644); err != nil {
+			return "", nil, err
+		}
+	}
+	return tracked + "/" + path.Base(program), tools, errors.Join(
+		os.WriteFile(t.directory+"/marker", []byte(artifact.Marker), 0o644),
+		copyProgram(program, t.directory+"/"+path.Base(program)))
+}
+
+// replaceTools has either integration-replay or integration-stand-in take the place of the programs that the
 // plan has. The function that it returns undoes this, as the build itself may
 // use these as well.
 func (t *tracker) replaceTools(b *Build) (func() error, error) {
-	replaced := []string{}
-	standIn := tracked + "/integration-replay"
+	replaced, standIn := []string{}, ""
 	restore := func() error {
 		for _, full := range replaced {
 			if target, err := os.Readlink(full); err != nil || target != standIn {
@@ -269,31 +310,14 @@ func (t *tracker) replaceTools(b *Build) (func() error, error) {
 	if b.integration == nil {
 		return restore, nil
 	}
-	data, err := os.ReadFile(b.integration.Plan)
+	standIn, tools, err := t.stageIntegration(b.integration)
 	if err != nil {
 		return restore, err
-	}
-	var plan []struct {
-		Tool string `json:"tool"`
-	}
-	if err := json.Unmarshal(data, &plan); err != nil {
-		return restore, err
-	}
-	if err := errors.Join(
-		os.WriteFile(t.directory+"/plan.json", data, 0o644),
-		os.WriteFile(t.directory+"/marker", []byte(marker), 0o644),
-		copyProgram(b.integration.Replay, t.directory+"/integration-replay"),
-	); err != nil {
-		return restore, err
-	}
-	tools := names{}
-	for _, step := range plan {
-		tools[step.Tool] = true
 	}
 	for _, tool := range artifact.SortedKeys(tools) {
 		// Without the cache of the dynamic loader, programs may not find
 		// libraries that aren't placeholders.
-		if tool == "ldconfig" || slices.Contains(b.integration.Actual, integrationPrefix+tool) {
+		if tool == "ldconfig" && !b.integration.WithoutLibraryCache || slices.Contains(b.integration.Actual, integrationPrefix+tool) {
 			continue
 		}
 		for _, directory := range toolDirectories {
@@ -325,10 +349,10 @@ func integrationPlaceholder(full string) string {
 		return ""
 	}
 	line, _, _ := bytes.Cut(firstBytes(full, 200), []byte("\n"))
-	if !bytes.HasPrefix(line, []byte(marker+integrationPrefix)) {
+	if !bytes.HasPrefix(line, []byte(artifact.Marker+integrationPrefix)) {
 		return ""
 	}
-	return strings.TrimSpace(string(line[len(marker):]))
+	return strings.TrimSpace(string(line[len(artifact.Marker):]))
 }
 
 // integrated is for when integration commands have run, successfully or not.
@@ -340,22 +364,18 @@ func (t *tracker) integrated(b *Build, err error) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.Open(t.directory + "/integration")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	return t.addIntegrated(b)
+}
+
+// addIntegrated has what integration commands would create count as placeholders.
+func (t *tracker) addIntegrated(b *Build) error {
+	invocations, err := ReadLines[struct {
+		Files []string `json:"files"`
+	}](t.directory + "/integration")
+	if err != nil {
 		return err
 	}
-	defer file.Close()
-	for decoder := json.NewDecoder(file); ; {
-		var invocation struct {
-			Files []string `json:"files"`
-		}
-		if err := decoder.Decode(&invocation); errors.Is(err, io.EOF) {
-			return nil
-		} else if err != nil {
-			return err
-		}
+	for _, invocation := range invocations {
 		for _, name := range invocation.Files {
 			full := b.Stage.Root + "/" + artifact.Follow(b.Stage.Root, name)
 			// Others may have deleted or replaced it.
@@ -366,6 +386,7 @@ func (t *tracker) integrated(b *Build, err error) error {
 			}
 		}
 	}
+	return nil
 }
 
 // run runs integration commands, and others that don't get recorded. ldconfig
@@ -440,7 +461,12 @@ func (t *tracker) readFrom(b *Build, file string, integrates bool) (names, error
 	} else if err != nil {
 		return nil, err
 	}
-	return t.read(b, paths, integrates), nil
+	result := t.read(b, paths, integrates)
+	if integrates && b.integration != nil && b.integration.WithoutLibraryCache {
+		result.add(t.read(b, paths, false))
+		delete(result, integrationPrefix+"ldconfig")
+	}
+	return result, nil
 }
 
 // read returns the elements of which a command read placeholders.

@@ -179,14 +179,14 @@ func TestPlaceholders(t *testing.T) {
 	}
 }
 
-// The interface has a marker instead of the contents of a header, without saying so.
+// The interface has a artifact.Marker instead of the contents of a header, without saying so.
 func TestTrackNarrowed(t *testing.T) {
 	base := createSandbox(t)
 	for _, test := range []struct {
 		content string
 		tracked bool
 	}{
-		{marker + "library.h\n", true},
+		{artifact.Marker + "library.h\n", true},
 		{"#define LIBRARY\n", false},
 	} {
 		library := createLibrary(t, test.content)

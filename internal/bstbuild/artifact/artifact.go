@@ -1,6 +1,7 @@
 package artifact
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +26,10 @@ type Artifact struct {
 	// Built tells whether the files are there regardless.
 	Built bool
 }
+
+// Marker is what files start with that some programs get instead of their contents.
+// What follows tells which file it is, so that build-tracer can tell which are used.
+const Marker = "narrow.py left out the contents of "
 
 // Interface describes the placeholders in the interface of an element.
 type Interface struct {
@@ -64,6 +69,23 @@ func Load(directory string) (*Artifact, error) {
 		result.Interface, err = LoadInterface(directory)
 	}
 	return result, err
+}
+
+// LoadAll reads those that arguments of the form <name>=<path> refer to.
+func LoadAll(arguments []string) (map[string]*Artifact, error) {
+	result := map[string]*Artifact{}
+	for _, argument := range arguments {
+		name, directory, ok := strings.Cut(argument, "=")
+		if !ok {
+			return nil, fmt.Errorf("%s has no path", argument)
+		}
+		a, err := Load(directory)
+		if err != nil {
+			return nil, err
+		}
+		result[name] = a
+	}
+	return result, nil
 }
 
 // LoadInterface reads what only interfaces have.

@@ -1,7 +1,7 @@
 # Does what "libtool --mode=compile" does, but without starting other programs than
 # the compiler. Libtool itself starts about 30 processes to compile a file.
 #
-# dry_run.py has the libtool script of a project read this file, between its settings
+# dry-run-element has the libtool script of a project read this file, between its settings
 # and its code. If this doesn't know what to do, it returns, after which Libtool
 # continues as usual. It works with any POSIX shell.
 
