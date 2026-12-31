@@ -36,6 +36,8 @@ type Interface struct {
 	Generated map[string]string
 	// Needed has the libraries of the same element that others need.
 	Needed map[string][]string
+	// Targets has the labels of what builds files, or has their contents.
+	Targets map[string]string
 }
 
 var (
@@ -111,7 +113,7 @@ func (c *Conversion) reportCopied() (bool, error) {
 func (c *Conversion) CollectInstalled() (*Interface, error) {
 	result := &Interface{
 		Directory: c.Output + "/interface", Placeholders: map[string]string{},
-		Generated: map[string]string{}, Needed: map[string][]string{},
+		Generated: map[string]string{}, Needed: map[string][]string{}, Targets: map[string]string{},
 	}
 	if err := os.Mkdir(result.Directory, 0o755); err != nil {
 		return nil, err
@@ -213,7 +215,7 @@ func (c *Conversion) FinishInterface(result *Interface, buildFiles map[string]st
 		}
 	}
 	for name, value := range map[string]any{
-		"placeholders": result.Placeholders, "generated": result.Generated, "needed": result.Needed, "uses": uses,
+		"placeholders": result.Placeholders, "generated": result.Generated, "needed": result.Needed, "targets": result.Targets, "uses": uses,
 	} {
 		if err := pyjson.WriteFile(result.Directory+"/"+name+".json", value); err != nil {
 			return err

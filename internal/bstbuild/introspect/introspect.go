@@ -368,7 +368,7 @@ func (c *Conversion) convert() error {
 // WriteManifest finds the dependencies, and writes the imports manifest for converters.
 func (c *Conversion) WriteManifest() error {
 	var err error
-	if c.Dependencies, err = FindDependencies(c.Build, c.Options.Repositories); err != nil {
+	if c.Dependencies, err = FindDependencies(c.Build, c.Options); err != nil {
 		return err
 	}
 	return pyjson.WriteFile(c.Directory+"/imports.json", c.Dependencies.Manifest())

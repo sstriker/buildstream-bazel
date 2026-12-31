@@ -14,6 +14,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/patterns"
+	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
 var (
@@ -34,6 +35,7 @@ type Dependencies struct {
 	repositories map[string]string
 	// These are by element, except for headers, which has the element of each path.
 	libraries     map[string]map[string][]string
+	shared        map[string]set
 	headers       map[string]string
 	roots         map[string]set
 	modules       map[string]set
@@ -41,17 +43,26 @@ type Dependencies struct {
 }
 
 // FindDependencies returns those that targets can refer to.
-func FindDependencies(b *bstbuild.Build, repositories map[string]string) (*Dependencies, error) {
+func FindDependencies(b *bstbuild.Build, options *Options) (*Dependencies, error) {
 	d := &Dependencies{
-		stage: b.Stage, repositories: repositories, headers: map[string]string{},
-		libraries: map[string]map[string][]string{}, roots: map[string]set{}, modules: map[string]set{}, distributions: map[string]set{},
+		stage: b.Stage, repositories: options.Repositories, headers: map[string]string{},
+		libraries: map[string]map[string][]string{}, shared: map[string]set{}, roots: map[string]set{}, modules: map[string]set{}, distributions: map[string]set{},
 	}
 	for _, location := range b.Element.Layout {
 		for _, name := range location.Elements {
-			if repositories[name] == "" {
+			if d.repositories[name] == "" {
 				continue
 			}
-			if err := d.add(name, strings.TrimRight(location.Directory, "/")+"/", b.Artifacts[name]); err != nil {
+			a := b.Artifacts[name]
+			targets := map[string]string{}
+			if a.Interface != nil {
+				targets = a.Interface.Targets
+			} else if file := options.Targets[name]; file != "" {
+				if err := pyjson.ReadFile(file, &targets); err != nil {
+					return nil, err
+				}
+			}
+			if err := d.add(name, strings.TrimRight(location.Directory, "/")+"/", a, targets); err != nil {
 				return nil, err
 			}
 		}
@@ -66,7 +77,7 @@ func addTo(sets map[string]set, name, value string) {
 	sets[name][value] = true
 }
 
-func (d *Dependencies) add(name, prefix string, a *artifact.Artifact) error {
+func (d *Dependencies) add(name, prefix string, a *artifact.Artifact, targets map[string]string) error {
 	paths, err := a.Files()
 	if err != nil {
 		return err
@@ -78,6 +89,9 @@ func (d *Dependencies) add(name, prefix string, a *artifact.Artifact) error {
 				d.libraries[name] = map[string][]string{}
 			}
 			d.libraries[name][library] = append(d.libraries[name][library], prefix+file)
+			if strings.HasSuffix(targets[a.Resolve(file)], artifact.SharedSuffix) {
+				addTo(d.shared, name, library)
+			}
 		} else if Headers.MatchString("/" + file) {
 			d.headers[prefix+file] = name
 		}
@@ -132,12 +146,17 @@ func (d *Dependencies) Manifest() map[string]any {
 		label := func(target string) string { return "@" + repository + "//:" + target }
 		exports := []any{}
 		for _, library := range artifact.SortedKeys(d.libraries[name]) {
-			exports = append(exports, map[string]any{
+			export := map[string]any{
 				"bazel_label":    label("library_" + library),
+				"shared_label":   label("shared_" + library),
 				"cmake_target":   repository + "::" + library,
 				"link_libraries": []string{library},
 				"link_paths":     slices.Sorted(slices.Values(d.libraries[name][library])),
-			})
+			}
+			if !d.shared[name][library] {
+				export["linked_statically"] = true
+			}
+			exports = append(exports, export)
 		}
 		for _, distribution := range artifact.SortedKeys(d.distributions[name]) {
 			exports = append(exports, map[string]any{

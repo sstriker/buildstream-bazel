@@ -21,6 +21,7 @@ The things you actually run.
 | `cmd/configure-headers`, `cmd/filter-interface`, `cmd/compare-interface` | Interfaces of elements: which headers a configure step uses, those of filter elements, and whether one matches what the element installs. |
 | `cmd/convert-integration`, `cmd/plan-integration`, `cmd/create-index`, `cmd/compare-image` | Integration commands as actions, see [`design/artifacts-from-targets.md`](design/artifacts-from-targets.md). |
 | `cmd/run-in-sandbox`, `cmd/copy-listed` | Used by these actions. |
+| `cmd/assemble-artifact` | Puts together what an element installs, from what its converted targets build. |
 | `cmd/create-toolchain`, `cmd/create-rust-toolchain` | Make a compiler that elements consist of usable without a sandbox. |
 | `cmd/convert-cmake-project`, `cmd/install-cmake-project` | Convert or install a CMake project of the corpus, for `bonanza/`. |
 | `cmd/stage-cargo2`, `cmd/stage-go-mod-vendor` | Put sources of kinds in place that `build-element` doesn't know, which looks for `stage-<kind>`. |

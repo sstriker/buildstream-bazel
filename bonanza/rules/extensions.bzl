@@ -412,6 +412,7 @@ def _elements_impl(module_ctx):
         bst_element(
             name = repository_name(name),
             artifact_label = artifact_label,
+            assembling_program = base + "assembly//:assemble-artifact",
             base = base,
             built = "{}{}//:BUILD.bazel".format(prefixes[name], built_name(name)),
             element = json.encode(element),

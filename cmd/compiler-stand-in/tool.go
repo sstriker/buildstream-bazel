@@ -88,14 +88,19 @@ func (s *standIn) tool(args []string) error {
 	for _, name := range w.Includes {
 		lines = append(lines, fmt.Sprintf("#include %q", name))
 	}
-	body := fmt.Sprintf("#error %s %s\n%s\n", generatedMarker, strings.Join(record.Inputs, " "), strings.Join(lines, "\n"))
+	// That each output is different makes it possible to tell which one got installed.
+	body := func(name string) string {
+		origin := strings.ReplaceAll(strings.Join(append(slices.Clone(record.Arguments), name), " "), "*/", "* /")
+		return fmt.Sprintf("#error %s %s\n/* %s */\n%s\n", generatedMarker, strings.Join(record.Inputs, " "),
+			strings.ReplaceAll(origin, "\n", " "), strings.Join(lines, "\n"))
+	}
 	for _, name := range w.Files {
-		if err := os.WriteFile(name, []byte(body), 0o666); err != nil {
+		if err := os.WriteFile(name, []byte(body(name)), 0o666); err != nil {
 			return err
 		}
 	}
 	if w.Stdout {
-		if _, err := os.Stdout.WriteString(body); err != nil {
+		if _, err := os.Stdout.WriteString(body("")); err != nil {
 			return err
 		}
 	}

@@ -37,6 +37,8 @@ type Interface struct {
 	Placeholders map[string]string
 	// Uses has the elements with libraries that those of this one need.
 	Uses []string
+	// Targets has the labels of what builds these files, as far as that is known.
+	Targets map[string]string
 }
 
 type treeFile struct {
@@ -98,7 +100,30 @@ func LoadInterface(directory string) (*Interface, error) {
 	for name, kind := range placeholders {
 		result.Placeholders[pyjson.Decode(name)] = kind
 	}
+	if Exists(directory + "/targets.json") {
+		if err := pyjson.ReadFile(directory+"/targets.json", &result.Targets); err != nil {
+			return nil, err
+		}
+	}
 	return result, pyjson.ReadFile(directory+"/uses.json", &result.Uses)
+}
+
+// SharedSuffix is what labels of targets for shared libraries end with.
+const SharedSuffix = "_shared"
+
+// Resolve follows links to other files of the artifact.
+func (a *Artifact) Resolve(name string) string {
+	for range maximumLinks {
+		target, ok := a.Links[name]
+		if !ok {
+			break
+		}
+		if !strings.HasPrefix(target, "/") {
+			target = "/" + filepath.Dir(name) + "/" + target
+		}
+		name = strings.TrimLeft(filepath.Clean(target), "/")
+	}
+	return name
 }
 
 // Files returns the paths of the regular files.

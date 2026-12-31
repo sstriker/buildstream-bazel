@@ -66,7 +66,7 @@ func TestNarrow(t *testing.T) {
 		names := []string{"a.c", "cython.c"}
 		if forStandIn {
 			expected["parse.y"] = "#include <a.h>\n%output \"x.c\"\n"
-			expected["tests/data/one.txt"] = ""
+			expected["tests/data/one.txt"] = artifact.Marker + "tests/data/one.txt\n"
 			names = append(names, "parse.y", "tests/data/one.txt")
 		} else {
 			expected["start.S"] = "#include \"a.h\"\n"

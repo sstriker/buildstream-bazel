@@ -133,6 +133,15 @@ type Export struct {
 	// emitted bzlmod project rooted at <out>/.
 	BazelLabel string `json:"bazel_label"`
 
+	// SharedLabel is the label of a cc_shared_library with the same code, if any.
+	// Consumers that link to it dynamically have it in dynamic_deps, in
+	// addition to BazelLabel in deps.
+	SharedLabel string `json:"shared_label,omitempty"`
+
+	// LinkedStatically is whether there may be no such library, even if there was one
+	// when the project got built, so that what links to it differs from the original.
+	LinkedStatically bool `json:"linked_statically,omitempty"`
+
 	// Kind distinguishes non-library exports. Empty means a linkable
 	// library (the default). KindExecutable ("executable") marks an
 	// installed program — a cmake `add_executable(... IMPORTED)` bundle

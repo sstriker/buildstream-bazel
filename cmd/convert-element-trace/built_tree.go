@@ -44,6 +44,12 @@ type builtTree struct {
 	refused []refusal
 	// targets has the names of the targets of libraries, by absolute path.
 	targets map[string]string
+	// shared has what makes these shared libraries, by the name of the target, and
+	// sharedLinks the commands.
+	shared      map[string]*sharedLibrary
+	sharedLinks map[string]*command
+	// converted has all libraries and programs that have a target.
+	converted []*module
 	// processes is what --processes has, or nil.
 	processes *processes
 	// needed has the sources that aren't there, but that have to be.
@@ -77,6 +83,11 @@ type buildEnvironment struct {
 	// LocalIncludes is whether the attribute local_includes works. In rules_cc
 	// 0.2.22, it has no effect on targets that have implementation_deps.
 	LocalIncludes bool `json:"local_includes"`
+	// SharedLibraries is whether to have targets for those.
+	SharedLibraries bool `json:"shared_libraries"`
+	// Wanted are files to have a rule for if --stand-ins matter to them, even if no
+	// target uses these.
+	Wanted []string `json:"wanted"`
 }
 
 // headerGroup is headers of another element.
@@ -118,6 +129,8 @@ type command struct {
 	archive     bool
 	forcedHdrs  []string // -include, -imacros and -specs=, as pairs of the flag and file
 	forcedNames []string // the files of forcedHdrs, as they were specified
+	// linkerFlags are the arguments that the driver passes on to the linker.
+	linkerFlags []string
 	// precompiles is the header that this command precompiles, if any.
 	precompiles string
 }
@@ -143,6 +156,14 @@ type module struct {
 	// shared has the names of targets of other modules with objects that this
 	// one consists of as well.
 	shared []string
+	// installed is what makes it a shared library as well, if it is.
+	installed *sharedLibrary
+	// dynamic has the names of targets of shared libraries that it uses.
+	dynamic []string
+	// staticOptions are the options of static libraries that this consists of.
+	staticOptions []string
+	// differs is whether these may have been linked to another library than there is.
+	differs bool
 	// lent has the units that other modules use as well, by their identity.
 	lent map[string]*loan
 }
@@ -439,6 +460,10 @@ func (p *driverParser) modeOrIgnored(a string) bool {
 		p.compile = true
 	case a == "-shared":
 		p.shared = true
+	case a == "-Xlinker":
+		p.linkerFlags = append(p.linkerFlags, p.next())
+	case a == "-z":
+		p.linkerFlags = append(p.linkerFlags, a, p.next())
 	case flagsWithArgument[a]:
 		p.next()
 	case strings.HasPrefix(a, "-M"), strings.HasPrefix(a, "-Wp,-M"):
@@ -527,6 +552,7 @@ func (p *driverParser) other(a string) {
 		// Mostly properties of shared libraries, which are up to
 		// Bazel.
 		p.copts = append(p.copts, symbolFlags(a)...)
+		p.linkerFlags = append(p.linkerFlags, strings.Split(a, ",")[1:]...)
 	case strings.HasPrefix(a, "-"):
 		p.copts = append(p.copts, a)
 	case isSourceFile(a):
@@ -856,14 +882,14 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 	// What is shared has to be known before the first that uses it.
 	objects := map[*module][]ir.Target{}
 	for _, m := range libraries {
-		objects[m] = m.objects(deps, false)
+		objects[m] = t.objects(m, deps, false)
 	}
 	for _, m := range programs {
-		objects[m] = m.objects(deps, true)
+		objects[m] = t.objects(m, deps, true)
 	}
 	var targets []ir.Target
 	for _, m := range libraries {
-		targets = append(append(targets, objects[m]...), m.library(objects[m], t.environment.PublicHeaders)...)
+		targets = append(append(targets, objects[m]...), m.library(objects[m], t.environment.PublicHeaders, t.tags(m, true))...)
 	}
 	for _, m := range programs {
 		targets = append(targets, m.program(objects[m])...)
@@ -928,6 +954,8 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command, rust
 		}
 	}
 	aliases := t.linkedNames(shared, local)
+	t.sharedLinks = shared
+	t.addSharedLibraries(shared)
 	t.addRustNames(rust, aliases, slices.Concat(sortedNames(local), sortedNames(binaries)))
 	fill := func(m *module, dependencies *command) bool {
 		same := m.link == dependencies
@@ -951,6 +979,7 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command, rust
 		if c, ok := shared[name]; ok {
 			dependencies = c
 		}
+		m.installed = t.shared[name]
 		if fill(m, dependencies) {
 			libraries = append(libraries, m)
 		}
@@ -980,7 +1009,10 @@ func (t *builtTree) modules(links []*command, compiles map[string]*command, rust
 		}
 		libraries = append(libraries, m)
 	}
-	return t.dropDependents(libraries, programs)
+	libraries, programs = t.dropDependents(libraries, programs)
+	addIndirect(libraries, programs)
+	t.converted = slices.Concat(libraries, programs)
+	return libraries, programs
 }
 
 // linkedNames maps the names that libraries of the tree can be linked by to
@@ -1121,9 +1153,14 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 		}
 	}
 
+	static := slices.Contains(dependencies.copts, "-static")
 	for _, name := range dependencies.libNames {
-		if err := t.addLibrary(m, name, local[name], false, t.imports.LookupLinkLibrary(name)); err != nil {
+		export := t.imports.LookupLinkLibrary(name)
+		if err := t.addLibrary(m, name, local[name], false, export); err != nil {
 			return err
+		}
+		if !static {
+			t.addDynamic(m, local[name], false, export)
 		}
 	}
 	for _, p := range dependencies.libFiles {
@@ -1133,8 +1170,12 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 		if !ok {
 			target = local[name]
 		}
-		if err := t.addLibrary(m, name, target, inside, t.imports.LookupArchiveBasename(p)); err != nil {
+		export := t.imports.LookupArchiveBasename(p)
+		if err := t.addLibrary(m, name, target, inside, export); err != nil {
 			return err
+		}
+		if strings.Contains(filepath.Base(p), ".so") {
+			t.addDynamic(m, target, inside, export)
 		}
 	}
 	for _, flag := range dependencies.copts {
@@ -1142,7 +1183,11 @@ func (t *builtTree) fill(m *module, dependencies *command, compiles map[string]*
 			m.options = append(m.options, flag)
 		}
 	}
+	if t.environment.SharedLibraries && !m.link.shared && !m.link.archive {
+		m.options = append(m.options, t.searchedDirectories(m.link)...)
+	}
 	m.deps = sliceutil.SortedUnique(m.deps)
+	m.dynamic = sliceutil.SortedUnique(m.dynamic)
 	m.options = sliceutil.SortedUnique(m.options)
 	return nil
 }
@@ -1548,7 +1593,7 @@ func (t *builtTree) includedNames(reads []string) (names map[string]bool, parent
 
 // objects returns targets that compile the sources of a module, one for each
 // set of flags, and of other modules that use the result.
-func (m *module) objects(deps []string, always bool) []ir.Target {
+func (t *builtTree) objects(m *module, deps []string, always bool) []ir.Target {
 	var targets []ir.Target
 	index := map[string]int{}
 	seen := map[string]bool{}
@@ -1578,6 +1623,7 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 				Linkstatic:   true,
 				Alwayslink:   always || l != nil,
 				Visibility:   []string{"//visibility:private"},
+				Tags:         t.tags(m, l != nil),
 				// Don't let others see the headers of these. Bazel searches the
 				// top level directories of all dependencies before anything
 				// else, so libppd would include the config.h of cups.
@@ -1603,7 +1649,7 @@ func (m *module) objects(deps []string, always bool) []ir.Target {
 // library returns the target of a library that others depend on, given those
 // that compile its sources. Those are separate, as GCC ignores -I flags
 // for directories that are also in includes, which would affect their order.
-func (m *module) library(objects []ir.Target, publicHeaders string) []ir.Target {
+func (m *module) library(objects []ir.Target, publicHeaders string, tags []string) []ir.Target {
 	if m.rule != nil {
 		return []ir.Target{*m.rule}
 	}
@@ -1628,8 +1674,10 @@ func (m *module) library(objects []ir.Target, publicHeaders string) []ir.Target 
 		for _, name := range names {
 			main.Srcs = append(main.Srcs, ":"+name+"_files")
 		}
+		main.Tags = tags
 	}
 	sort.Strings(main.Deps)
+	m.addShared(&main, names)
 	return []ir.Target{main}
 }
 
@@ -1680,10 +1728,11 @@ func objectFiles(targets []ir.Target) []ir.Target {
 // them itself.
 func (m *module) program(objects []ir.Target) []ir.Target {
 	main := ir.Target{
-		Name:       m.name,
-		Kind:       ir.KindCCBinary,
-		LinkOpts:   m.options,
-		Visibility: []string{"//visibility:public"},
+		Name:        m.name,
+		Kind:        ir.KindCCBinary,
+		LinkOpts:    m.options,
+		Visibility:  []string{"//visibility:public"},
+		DynamicDeps: m.dynamic,
 	}
 	own := slices.DeleteFunc(slices.Clone(objects), func(t ir.Target) bool { return slices.Contains(m.shared, t.Name) })
 	if len(own) == 1 {

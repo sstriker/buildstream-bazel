@@ -95,8 +95,10 @@ transition cleanly.
     at once, Bonanza only reports one failure, even with `--keep_going`, and doesn't
     compile anything if one of them can't be loaded. `@analyzed_sdk` finds the latter
     without compiling.
-  - Run what gets built, for example the tests that elements have.
-  - Convert shared libraries as such, with their version scripts.
+  - Convert the tests of elements to `cc_test()` and the like. A dry run of `make check` would
+    tell how to run them. Only CMake projects have such targets now, and freedesktop-sdk
+    doesn't run any. Programs that Autotools and Make elements build but don't install are
+    tagged `manual`. CMake and Meson elements need that as well.
   - Have converted targets be more like what a person would write. `not_idiomatic` in
     `conversion.json` lists what the audit finds. What is left:
     - Flags with the path of the repository. rules_cc has `local_includes` instead, and
@@ -112,7 +114,9 @@ transition cleanly.
     NetworkManager finds the wrong `nss.h` in these.
   - Assemble the artifacts of elements from what the converted targets build, for images
     to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md).
-    What is next is `targets.json`, and shared libraries for Autotools and Make elements.
+    `:artifact` does so for Autotools and Make elements. What is next: try it on a cluster,
+    make the comparison with whole builds part of the rules, do the same for CMake and
+    Meson (with their shared libraries), and have images use it.
   - Run conversions as actions, so that the programs that these run, like Perl and Python,
     come from converted targets as well. Of the 789 elements that get built, 132 still get built
     as a whole because others run them. The goal is that just the downloaded binaries that

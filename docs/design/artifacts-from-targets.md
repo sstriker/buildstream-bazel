@@ -1,7 +1,7 @@
 # Artifacts from converted targets
 
-Status: steps 1, 2 and 7 of the [order](#order) have been implemented, the rest is a
-proposal. The implementation has only been tried on a single machine with plain Bazel, on
+Status: steps 1, 2 and 7 of the [order](#order) have been implemented, and so have 3 and 4
+for elements that a dry run converts. The rest is a proposal. The implementation has only been tried on a single machine with plain Bazel, on
 small elements, as have the experiments below. For how conversions work, see
 [`bonanza/README.md`](../../bonanza/README.md#how-it-works).
 
@@ -131,6 +131,14 @@ Placeholders for documentation, such as manual pages that help2man writes, need 
 that creates these. Dry runs already convert such rules if a stand-in took their place. If
 there is none, the element isn't complete, and its artifact comes from a whole build.
 
+This works for elements that a dry run converts. `:shared_<name>` of an element is always
+there, next to `:library_<name>`. If there is no target for the shared library, a program
+that needs it isn't the same as the original, so `targets.json` leaves that out. Python,
+Perl, data and headers are in the interface already, with their contents.
+
+Programs that get built but not installed are mostly tests. These have the tag `manual`, and
+aren't part of `all_converted_targets`. `:not_installed` builds them all.
+
 ### 3. Libraries as they get installed
 
 Elements install shared libraries, while targets are static. `convert-element-cmake`
@@ -169,6 +177,18 @@ for any of this to be of use.
 
 There is no debug information, like now. Compiling with it is an option for later, for
 those who want the images that have it.
+
+`assembled_artifact()` creates that as a directory, not a map yet. In the local test of
+`bonanza/`, 23 of 26 elements get their artifact this way. Of the 17 that were also built as
+a whole, all have the same files, symlinks, needed libraries and exported symbols. What
+isn't compiled is identical. Known differences:
+
+- The toolchain of the test links with `-z now`, and programs have their own copy of
+  variables of the C library, such as `stdout`.
+- Compressed manuals have the same text, but not the same bytes.
+- Paths of the build directory in `RUNPATH`, which the build of jq leaves in there, are gone.
+
+The other three are CMake projects, or have no interface.
 
 ### 5. Integration commands
 
@@ -305,8 +325,9 @@ end-to-end test.
 1. Interfaces for `filter` elements. By itself this avoids over a quarter of the whole
    builds that conversions need, and it doesn't depend on the rest. *Implemented.*
 2. Placeholders for what integration commands create, in conversions. *Implemented.*
-3. `targets.json`, and shared libraries for Autotools and Make elements.
-4. `:artifact`, with the comparison. Try this for the 12 projects of the dry runs.
+3. `targets.json`, and shared libraries for Autotools and Make elements. *Implemented.*
+4. `:artifact`, with the comparison. *Implemented*, but nothing uses it yet, and the
+   comparison is only a script for the local test. It hasn't run on a cluster.
 5. Stubs, and have dependents link to these.
 6. Shared libraries of Meson, and use those of CMake.
 7. Integration commands: dry runs, with an action for each index. *Implemented*, but

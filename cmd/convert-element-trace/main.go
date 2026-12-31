@@ -108,6 +108,7 @@ func main() {
 	outProfile := flag.String("out-profile", "", "optional, for --processes: path to write JSON to that tells what commands spent their time on (see profile)")
 	outNeeded := flag.String("out-needed-sources", "", "for --processes: path to write a JSON list to of sources that need to have their contents, as there can't be a rule for what tools create from them. An asterisk stands for all.")
 	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
+	outTargets := flag.String("out-targets", "", "for --built-tree: write the labels of targets here, by the path of what the build linked (optional)")
 	outIdiom := flag.String("audit-bazel-idiom-report", "", "for --built-tree: write what isn't idiomatic about the output here, as JSON (optional). It gets printed in any case")
 	outReport := flag.String("out-report", "", "optional, for --built-tree: path to write a JSON list to of the libraries and programs that can't be converted, with reasons. Without it, any of these is an error.")
 	flag.Parse()
@@ -117,7 +118,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *builtRoot != "" {
-		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile, *outIdiom}, &builtTree{
+		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile, *outIdiom, *outTargets}, &builtTree{
 			root:        *builtRoot,
 			packagePath: *bazelPackagePath,
 		}); err != nil {
@@ -263,7 +264,7 @@ func (s *stringsFlag) Set(value string) error {
 type processOptions struct {
 	files                                    []string
 	standIns, sources, outNeeded, outProfile string
-	outIdiom                                 string
+	outIdiom, outTargets                     string
 }
 
 // convertBuiltTree implements --built-tree.
@@ -320,6 +321,11 @@ func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExpo
 	}
 	if outExports != "" {
 		if err := writeJSON(outExports, tree.exports(pkg)); err != nil {
+			return err
+		}
+	}
+	if options.outTargets != "" {
+		if err := writeJSON(options.outTargets, tree.builtBy()); err != nil {
 			return err
 		}
 	}

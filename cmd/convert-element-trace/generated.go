@@ -441,6 +441,9 @@ func (p *processes) relevant(process *tracedProcess) []access {
 		} else if info, err := os.Stat(filepath.Join(p.tree.root, name)); name != "" && err == nil && info.Mode().IsRegular() && prepares == "" {
 			result = append(result, access{tracedAccess{Order: firstOrder(q), Path: name, Kind: "read"}, q})
 		}
+		if q.inputs != nil {
+			result = append(result, p.passedPrograms(q)...)
+		}
 		if prepares == "" {
 			for _, f := range q.Files {
 				if !p.compiled[f.Path] || p.programs[name] == "" && libtoolWrapper(name) == "" {
@@ -454,6 +457,28 @@ func (p *processes) relevant(process *tracedProcess) []access {
 	}
 	visit(process, "")
 	slices.SortStableFunc(result, func(a, b access) int { return int(a.Order - b.Order) })
+	return result
+}
+
+// passedPrograms returns those that a tool would run which a stand-in took the place of, as
+// far as its arguments tell.
+func (p *processes) passedPrograms(process *tracedProcess) []access {
+	var result []access
+	for _, argument := range process.Arguments[min(1, len(process.Arguments)):] {
+		name := p.relative(absolute(process.Directory, argument))
+		if name == "" {
+			continue
+		}
+		for _, program := range sortedNames(p.programs) {
+			if program != name && libtoolWrapper(program) != name {
+				continue
+			}
+			result = append(result, access{tracedAccess{Order: firstOrder(process), Path: program, Kind: "execute"}, process})
+			if program != name {
+				result = append(result, access{tracedAccess{Order: firstOrder(process), Path: name, Kind: "read"}, process})
+			}
+		}
+	}
 	return result
 }
 
@@ -506,7 +531,7 @@ func (p *processes) missing(name string) []string {
 	return result
 }
 
-// addRules adds the ones that create tainted files that targets use. It returns the
+// addRules adds the ones that create tainted files that targets use, or that are wanted. It returns the
 // sources that are needed if that isn't possible for all of them.
 func (p *processes) addRules(pkg *ir.Package) []string {
 	p.dropTemporary(pkg)
@@ -540,6 +565,7 @@ func (p *processes) addRules(pkg *ir.Package) []string {
 			}
 		}
 	}
+	needed = append(needed, p.addWanted(used)...)
 	for _, name := range sortedNames(used) {
 		if _, err := p.rule(name); err != nil {
 			fmt.Fprintf(os.Stderr, "convert-element-trace: no rule for %s: %v\n", name, err)
@@ -573,6 +599,10 @@ func (p *processes) addRules(pkg *ir.Package) []string {
 	})
 	for _, s := range steps {
 		r := p.rules[s]
+		for i, program := range r.programs {
+			file, target, _ := strings.Cut(program, "\x00")
+			r.programs[i] = file + "\x00" + standalone(pkg, target, names)
+		}
 		slices.Sort(r.outputs)
 		name := "generate_" + invalidInNames.ReplaceAllString(r.outputs[0], "_")
 		for names[name] {
@@ -582,6 +612,70 @@ func (p *processes) addRules(pkg *ir.Package) []string {
 		pkg.Targets = append(pkg.Targets, p.targets(name, r)...)
 	}
 	return nil
+}
+
+// addWanted adds rules for files that no target uses, but that are wanted. It returns the
+// sources that are needed instead.
+func (p *processes) addWanted(used map[string]bool) []string {
+	var needed []string
+	for _, name := range p.tree.environment.Wanted {
+		if !p.tainted[name] || used[name] {
+			continue
+		}
+		if _, err := p.rule(name); err != nil {
+			fmt.Fprintf(os.Stderr, "convert-element-trace: no rule for %s: %v\n", name, err)
+			// This isn't worth it to get all sources.
+			if missing := p.missing(name); !slices.Contains(missing, "*") {
+				needed = append(needed, missing...)
+			}
+		}
+	}
+	return needed
+}
+
+// addOutputs adds the labels of files that rules create.
+func (p *processes) addOutputs(labels map[string]string) {
+	for _, r := range p.rules {
+		if r.err != nil {
+			continue
+		}
+		for _, name := range r.outputs {
+			labels[name] = "//:" + name
+		}
+	}
+}
+
+// standalone returns the name of a target for a program that rules can copy. One that uses
+// shared libraries wouldn't find these, so it adds another that has them linked statically.
+func standalone(pkg *ir.Package, name string, names map[string]bool) string {
+	i := slices.IndexFunc(pkg.Targets, func(t ir.Target) bool { return t.Name == name })
+	if i < 0 || len(pkg.Targets[i].DynamicDeps) == 0 {
+		return name
+	}
+	other := name + "_standalone"
+	if names[other] {
+		return other
+	}
+	names[other] = true
+	program := &pkg.Targets[i]
+	if len(program.Srcs) > 0 {
+		// Both consist of the same code.
+		objects := *program
+		objects.Name, objects.Kind = name+"_objects_0", ir.KindCCLibrary
+		objects.LinkOpts, objects.DynamicDeps, objects.Tags = nil, nil, nil
+		objects.ImplementationDeps, objects.Deps = objects.Deps, nil
+		objects.Linkstatic, objects.Alwayslink = true, true
+		objects.Visibility = []string{"//visibility:private"}
+		program.Srcs, program.Copts, program.LocalDefines, program.Features = nil, nil, nil, nil
+		program.Deps = append([]string{":" + objects.Name}, program.Deps...)
+		copied := *program
+		pkg.Targets = append(pkg.Targets, objects, copied)
+	} else {
+		pkg.Targets = append(pkg.Targets, *program)
+	}
+	added := &pkg.Targets[len(pkg.Targets)-1]
+	added.Name, added.DynamicDeps, added.Visibility = other, nil, []string{"//visibility:private"}
+	return other
 }
 
 // dropTemporary removes headers from targets that are gone by the end of the build,
@@ -611,6 +705,10 @@ func (p *processes) dropTemporary(pkg *ir.Package) {
 func (p *processes) targets(name string, r *generatingRule) []ir.Target {
 	inputs := ir.Target{Name: name + "_inputs", Kind: ir.KindFilegroup, Srcs: r.inputs, Visibility: []string{"//visibility:private"}}
 	rule := ir.Target{Name: name, Kind: ir.KindGenrule, GenruleOuts: r.outputs, Visibility: []string{"//visibility:private"}}
+	if slices.ContainsFunc(r.outputs, func(name string) bool { return slices.Contains(p.tree.environment.Wanted, name) }) {
+		// Elements that consist of files of others refer to it.
+		rule.Visibility = []string{"//visibility:public"}
+	}
 	tree := p.tree.environment.RulesRoot
 	script := []string{"set -e"}
 	if tree == "" {

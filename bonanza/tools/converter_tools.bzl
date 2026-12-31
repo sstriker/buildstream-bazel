@@ -8,6 +8,7 @@ _CMAKE_VERSION = "4.3.3"
 _CMAKE_SHA256 = "927b2368a946c37269c3a66225ab00544e756459cdd0b5d0da438694fb9ff802"
 
 _TOOLS = {
+    "assemble-artifact": "./cmd/assemble-artifact",
     "build-element": "./cmd/build-element",
     "build-image": "./cmd/build-image",
     "build-tracer": "./cmd/build-tracer",

@@ -23,6 +23,8 @@
 //
 //	placeholders.json   the kind of each of these files
 //	generated.json      labels of those that targets of the conversion write
+//	targets.json        labels of the targets that build the other ones, or of the source
+//	                    that a file is a copy of, as far as the converter can tell
 //	needed.json         libraries of the element that its shared libraries use
 //	uses.json           names of elements with libraries that it links
 //	complete            exists if the conversion has all else that is installed
@@ -90,8 +92,10 @@ type Options struct {
 	PackagePath string  `json:"package_path"`
 	// Repositories has those that targets can refer to, by the name of the element.
 	Repositories map[string]string `json:"repositories"`
-	Git          Git               `json:"git"`
-	Integration  *Integration      `json:"integration"`
+	// Targets has the paths of targets.json of elements that aren't there as an interface.
+	Targets     map[string]string `json:"targets"`
+	Git         Git               `json:"git"`
+	Integration *Integration      `json:"integration"`
 
 	// Kept is a directory with sources that an earlier attempt turned out to need.
 	Kept string `json:"kept"`

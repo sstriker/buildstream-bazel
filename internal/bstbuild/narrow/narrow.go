@@ -181,7 +181,13 @@ func Narrow(root string, forStandIn bool) ([]string, error) {
 			return err
 		}
 		result = append(result, file)
-		return rewrite(root+"/"+file, remaining(contents, isGrammar))
+		if isData && len(contents) > 0 {
+			// That way one can tell which file got installed.
+			contents = []byte(artifact.Marker + file + "\n")
+		} else {
+			contents = remaining(contents, isGrammar)
+		}
+		return rewrite(root+"/"+file, contents)
 	})
 	slices.Sort(result)
 	return result, err

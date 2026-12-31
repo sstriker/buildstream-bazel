@@ -317,7 +317,10 @@ def _configured_element_impl(rctx):
     }
     sources = directory(configure_sources_name(rctx.attr.repository))
     for _ in range(len(interfaces) + 4):
-        rctx.file("options.json", json.encode(options | {"git": _git(rctx, directory, built), "integration": _integration(rctx, built)}))
+        rctx.file("options.json", json.encode(options | {
+            "git": _git(rctx, directory, built),
+            "integration": _integration(rctx, built),
+        }))
         _run_program(rctx, sources, rootfs, "configuration", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("configuration/needed.json")
         if needed.exists:
@@ -419,7 +422,11 @@ def _introspected_element_impl(rctx):
     # Some projects read their own code while they build. These get all of it.
     has_code = rctx.attr.profile
     for _ in range(len(interfaces) + 5):
-        rctx.file("options.json", json.encode(options | {"git": _git(rctx, directory, built), "integration": _integration(rctx, built)}))
+        rctx.file("options.json", json.encode(options | {
+            "git": _git(rctx, directory, built),
+            "integration": _integration(rctx, built),
+            "targets": {name: interfaces[name] + "/targets.json" for name in built if name in interfaces},
+        }))
         sources = directory((complete_name if has_code else narrowed_name)(rctx.attr.repository))
         _run_program(rctx, sources, rootfs, "introspection", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("introspection/needed.json")

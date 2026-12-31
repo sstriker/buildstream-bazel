@@ -233,3 +233,22 @@ func TestGenerated_Command(t *testing.T) {
 		t.Error(fmt.Sprintf("got %q, want %q", got, want), err)
 	}
 }
+
+// TestGenerated_Wanted is about files that no target uses, and tools that run a program.
+func TestGenerated_Wanted(t *testing.T) {
+	r := newRecordFixture(t, "gen.c", "gen", "gen.1", "x.info")
+	r.standIn(r.process(1, "help2man -o gen.1 ./gen", "write gen.1"))
+	r.standIn(r.process(1, "makeinfo x.texi", "read x.texi", "write x.info"), "x.texi")
+	r.write(r.root+"/x.texi", "")
+	r.run("", "gcc gen.c -o gen")
+	tree := r.loaded("")
+	tree.environment.Wanted = []string{"gen.1", "x.info"}
+	targets := r.builtTreeFixture.convert(tree)
+	expectList(t, "needed sources", tree.needed)
+	expectList(t, "sources", targets["generate_gen.1"].Srcs, ":gen")
+	expectList(t, "visibility", targets["generate_gen.1"].Visibility, "//visibility:public")
+	expectList(t, "inputs", targets["generate_x.info_inputs"].Srcs, "x.texi")
+	if label := tree.builtBy()["gen.1"]; label != "//:gen.1" {
+		t.Errorf("the manual is from %q", label)
+	}
+}

@@ -5,6 +5,8 @@ them. Its targets include:
 
     all_converted_targets
                          all libraries and programs that got converted
+    artifact             all that the element installs. If the conversion can tell what
+                         builds each file, it consists of the output of these targets
     installed_headers    a library with the headers that the element installs
 
 In addition it has the directory conversion, which cmd/convert-element describes.
@@ -49,7 +51,7 @@ def _bst_element_impl(rctx):
     def directory(name):
         return _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, repository_name(name))))
 
-    introspection, refusal, artifact, recording = "", None, "", ""
+    introspection, refusal, artifact, recording, interface_label = "", None, "", "", ""
     if rctx.attr.converter:
         introspection = str(introspection_path(rctx, prefix, repository, attempts(rctx.attr.converter)))
         failure = rctx.path(introspection + "/failure.json")
@@ -57,10 +59,12 @@ def _bst_element_impl(rctx):
             introspection, refusal = "", json.decode(rctx.read(failure))
         elif rctx.path(introspection + "/interface/complete").exists:
             artifact = introspection + "/interface"
+            interface_label = "@@{}{}//:interface".format(prefix, interface_name(repository))
     if rctx.attr.filters_interface:
         interface = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository)))) + "/interface"
         if rctx.path(interface + "/complete").exists:
             artifact = interface
+            interface_label = "@@{}{}//:interface".format(prefix, interface_name(repository))
     if not artifact:
         # This builds the element.
         built = _directory(rctx, rctx.attr.built)
@@ -91,9 +95,11 @@ def _bst_element_impl(rctx):
     options = {
         "artifact": artifact,
         "artifact_label": rctx.attr.artifact_label,
+        "assembling_program": str(rctx.attr.assembling_program),
         "converter": rctx.attr.converter,
         "dependencies": dependencies,
         "element": element,
+        "interface_label": interface_label,
         "introspection": introspection,
         "package_path": "external/" + rctx.name,
         "parents": parents,
@@ -127,6 +133,7 @@ bst_element = repository_rule(
     implementation = _bst_element_impl,
     attrs = {
         "artifact_label": attr.string(mandatory = True, doc = "The target that is the artifact of the element, for use in BUILD.bazel."),
+        "assembling_program": attr.label(mandatory = True, doc = "The program assemble-artifact, for use in BUILD.bazel."),
         "base": attr.string(mandatory = True, doc = "What labels of repositories of the project start with."),
         "built": attr.label(mandatory = True, doc = "BUILD file of the built_element()."),
         "converter": attr.string(doc = "Name of the converter for its build system, if there is an introspected_element()."),

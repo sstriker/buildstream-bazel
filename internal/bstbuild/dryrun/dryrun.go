@@ -84,6 +84,11 @@ type dryRun struct {
 	narrowed map[string]bool
 	// copied has those that configuring copied, of which nothing would notice that.
 	copied map[string]bool
+	// recipes has what placeholders of compiled files consist of, by their path.
+	recipes map[string]string
+	// wanted has the paths of files that a stand-in wrote and that got installed, by
+	// their contents.
+	wanted map[string]string
 	// tools are those that generate code, which the stand-in takes the place of.
 	tools []string
 }
@@ -199,7 +204,7 @@ func (d *dryRun) runWithoutCompiling() error {
 	if err := d.stageStandIns(); err != nil {
 		return err
 	}
-	if d.Dependencies, err = introspect.FindDependencies(d.Build, d.Options.Repositories); err != nil {
+	if d.Dependencies, err = introspect.FindDependencies(d.Build, d.Options); err != nil {
 		return err
 	}
 	if err := os.Mkdir(d.recording(), 0o755); err != nil {

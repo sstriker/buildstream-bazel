@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
@@ -59,12 +60,13 @@ func filter(log *os.File, element, repository, source, output string) error {
 }
 
 func writeInterface(selected map[string]bool, repository, source, output string) error {
-	var placeholders, generated map[string]string
+	var placeholders, generated, targets map[string]string
 	var needed map[string][]string
 	if err := errors.Join(
 		pyjson.ReadFile(source+"/placeholders.json", &placeholders),
 		pyjson.ReadFile(source+"/generated.json", &generated),
 		pyjson.ReadFile(source+"/needed.json", &needed),
+		pyjson.ReadFile(source+"/targets.json", &targets),
 	); err != nil {
 		return err
 	}
@@ -78,6 +80,15 @@ func writeInterface(selected map[string]bool, repository, source, output string)
 		if selected[name] {
 			// This is where convert-element has these.
 			selectedGenerated[name] = "@" + repository + "//:conversion/installed/" + name
+		}
+	}
+	selectedTargets := map[string]string{}
+	for name, label := range targets {
+		if selected[name] {
+			if strings.HasPrefix(label, "//") {
+				label = "@" + repository + label
+			}
+			selectedTargets[name] = label
 		}
 	}
 	for name, others := range needed {
@@ -95,6 +106,7 @@ func writeInterface(selected map[string]bool, repository, source, output string)
 		pyjson.WriteFile(output+"/placeholders.json", selectedPlaceholders),
 		pyjson.WriteFile(output+"/generated.json", selectedGenerated),
 		pyjson.WriteFile(output+"/needed.json", selectedNeeded),
+		pyjson.WriteFile(output+"/targets.json", selectedTargets),
 		// Those of libraries that didn't get selected do no harm.
 		files.CopyContents(source+"/uses.json", output+"/uses.json"),
 	); err != nil {

@@ -39,6 +39,7 @@ type installation struct {
 	placeholders map[string]string
 	generated    map[string]string
 	needed       map[string][]string
+	targets      map[string]string
 }
 
 func readInstallation(directory string) (*installation, error) {
@@ -47,7 +48,7 @@ func readInstallation(directory string) (*installation, error) {
 		return nil, err
 	}
 	i := &installation{Artifact: a, files: map[string]bool{}}
-	for name, value := range map[string]any{"placeholders": &i.placeholders, "generated": &i.generated, "needed": &i.needed} {
+	for name, value := range map[string]any{"placeholders": &i.placeholders, "generated": &i.generated, "needed": &i.needed, "targets": &i.targets} {
 		if file := directory + "/" + name + ".json"; artifact.Exists(file) {
 			if err := pyjson.ReadFile(file, value); err != nil {
 				return nil, err

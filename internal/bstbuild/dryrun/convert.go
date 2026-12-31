@@ -38,6 +38,9 @@ func (d *dryRun) convertRecording() error {
 	if err := d.restoreRecorded(); err != nil {
 		return err
 	}
+	if err := errors.Join(d.addExportedSymbols(), d.findWanted()); err != nil {
+		return err
+	}
 	if err := d.writeTrace(); err != nil {
 		return err
 	}
@@ -62,6 +65,7 @@ func (d *dryRun) convertRecording() error {
 		"--out-exports", d.Directory + "/exports.json",
 		"--out-report", d.Directory + "/refused.json",
 		"--audit-bazel-idiom-report", d.Directory + "/idiom.json",
+		"--out-targets", d.Directory + "/targets.json",
 		"--stand-ins", d.Directory + "/state/stand_ins",
 		"--original-sources", d.Sources + "/tree",
 		"--out-needed-sources", d.Directory + "/needed_sources.json",
@@ -136,11 +140,17 @@ func (d *dryRun) restoreRecorded() error {
 	if err := pyjson.ReadFile(d.recording()+"/changes.json", &changes); err != nil {
 		return err
 	}
+	d.recipes = map[string]string{}
 	for _, name := range changes.Compiled {
 		full := d.root + "/" + pyjson.Decode(name)
 		if !artifact.IsFile(full) {
 			continue
 		}
+		recipes, err := recipesOf(full)
+		if err != nil {
+			return err
+		}
+		d.recipes[pyjson.Decode(name)] = recipes
 		if err := os.Truncate(full, 0); err != nil {
 			return err
 		}
@@ -177,6 +187,12 @@ func (d *dryRun) buildEnvironment() (map[string]any, error) {
 	var reads map[string]map[string]string
 	if err := pyjson.ReadFile(d.recording()+"/reads.json", &reads); err != nil {
 		return nil, err
+	}
+	wanted := map[string]bool{}
+	for _, name := range d.wanted {
+		if name != "" {
+			wanted[name] = true
+		}
 	}
 	headers := []any{}
 	prefix := strings.TrimSuffix(d.Options.PackagePath, d.Options.Repository)
@@ -217,6 +233,8 @@ func (d *dryRun) buildEnvironment() (map[string]any, error) {
 		"public_headers": ":installed_headers",
 		// Actions have a sandbox of their own.
 		"rules_root":       d.Element.BuildRoot,
+		"shared_libraries": true,
+		"wanted":           artifact.SortedKeys(wanted),
 		"source_root":      d.Element.BuildRoot,
 		"system_libraries": systemLibraries,
 		"toolchain_copts":  copts,
@@ -305,19 +323,26 @@ func (d *dryRun) writeInterface() error {
 	if err != nil {
 		return err
 	}
-	lacking := map[string]bool{}
+	lacking := map[string]string{}
 	for name := range d.narrowed {
 		data, err := os.ReadFile(d.Sources + "/tree/" + name)
 		if err != nil {
 			return err
 		}
-		lacking[string(data)] = true
+		if lacking[string(data)] != "" {
+			name = ambiguous
+		}
+		lacking[string(data)] = name
 	}
 	installed, err := result.Files()
 	if err != nil {
 		return err
 	}
 	inputs, names := map[string][]string{}, map[string]string{}
+	builders, err := d.builders()
+	if err != nil {
+		return err
+	}
 	for _, name := range installed {
 		full := result.Directory + "/files/" + name
 		if isCompiled, err := binaries.IsCompiled(full); err != nil {
@@ -327,14 +352,26 @@ func (d *dryRun) writeInterface() error {
 			if err != nil {
 				return err
 			}
+			if err := builders.add(result, name); err != nil {
+				return err
+			}
 		} else if err := replaceInFile(full, libtoolLine, ""); err != nil {
 			return err
-		} else if lacks, err := lacksContents(full, lacking); err != nil {
+		} else if data, err := readUncompressed(full); err != nil {
 			return err
-		} else if !lacks {
+		} else if source := lacking[string(data)]; source == "" && !bytes.Contains(data, []byte(generated)) {
 			continue
 		} else {
+			// The stand-in for a tool wrote it, or it is one of the sources. It may
+			// have been compressed since.
 			result.Placeholders[name] = "file"
+			label := builders.all[d.wanted[string(data)]]
+			if source != "" && source != ambiguous {
+				label = "//:" + source
+			}
+			if label != "" {
+				result.Targets[name] = label
+			}
 		}
 		if err := os.Truncate(full, 0); err != nil {
 			return err
@@ -376,7 +413,7 @@ func addNeeded(result *introspect.Interface, inputs map[string][]string, names m
 	}
 	// Libraries by all names that they got installed with.
 	for _, link := range artifact.SortedKeys(a.Links) {
-		target := resolve(a.Links, link)
+		target := a.Resolve(link)
 		if _, exists := names[path.Base(link)]; result.Placeholders[target] != "" && !exists {
 			names[path.Base(link)] = target
 		}
@@ -392,36 +429,22 @@ func addNeeded(result *introspect.Interface, inputs map[string][]string, names m
 	return nil
 }
 
-// resolve follows links of an artifact to other files of it.
-func resolve(links map[string]string, name string) string {
-	for range 40 {
-		target, ok := links[name]
-		if !ok {
-			break
-		}
-		if !path.IsAbs(target) {
-			target = "/" + path.Dir(name) + "/" + target
-		}
-		name = strings.TrimLeft(path.Clean(target), "/")
-	}
-	return name
-}
+// ambiguous takes the place of the name of a source, if others have the same contents.
+const ambiguous = "*"
 
-// lacksContents returns whether a file is what the stand-in for a tool wrote, or one of a
-// set of others. It may have been compressed since.
-func lacksContents(name string, lacking map[string]bool) (bool, error) {
+// readUncompressed returns what a file has, also if that got compressed.
+func readUncompressed(name string) ([]byte, error) {
 	data, err := os.ReadFile(name)
+	if err != nil || !bytes.HasPrefix(data, []byte("\x1f\x8b")) {
+		return data, err
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return false, err
+		return data, nil
 	}
-	if bytes.HasPrefix(data, []byte("\x1f\x8b")) {
-		reader, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return false, nil
-		}
-		if data, err = io.ReadAll(reader); err != nil {
-			return false, nil
-		}
+	uncompressed, err := io.ReadAll(reader)
+	if err != nil {
+		return data, nil
 	}
-	return bytes.Contains(data, []byte(generated)) || lacking[string(data)], nil
+	return uncompressed, nil
 }

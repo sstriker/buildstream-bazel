@@ -642,6 +642,10 @@ func sharedLibraryExpr(t ir.Target) *build.CallExpr {
 		r.SetAttr("user_link_flags", strListExpr(t.SharedLibUserLinkFlags))
 	}
 	r.SetAttr("deps", strListExpr([]string{":" + t.Name}))
+	if len(t.SharedLibExports) > 0 {
+		r.SetAttr("exports_filter", strListExpr(sortedCopy(t.SharedLibExports)))
+		setListIfNonEmpty(r, "visibility", t.Visibility)
+	}
 	return call
 }
 

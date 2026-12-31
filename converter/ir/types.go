@@ -608,6 +608,10 @@ type Target struct {
 	// non-shared targets and leaf shared libs.
 	SharedLibDynamicDeps []string
 
+	// SharedLibExports are targets other than this one with code that the
+	// cc_shared_library exports, for its exports_filter.
+	SharedLibExports []string
+
 	// SharedLibUserLinkFlags are extra linker flags for the cc_shared_library
 	// WRAPPER's `user_link_flags` — flags that must reach the .so LINK (not the
 	// impl cc_library compile/archive). Carries the SONAME

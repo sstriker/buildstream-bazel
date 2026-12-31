@@ -49,6 +49,9 @@ def _freedesktop_sdk_impl(mctx):
     selected_files(name = "integration", files = ["@converter_tools//:bin/convert-integration"])
     selected_files(name = "index", files = ["@converter_tools//:bin/compare-image", "@converter_tools//:bin/create-index"])
 
+    # What puts together what targets of converted elements build.
+    selected_files(name = "assembly", files = ["@converter_tools//:bin/assemble-artifact"])
+
     # The same, for elements whose build system can't tell what it would do.
     selected_files(name = "dry_run", files = ["@converter_tools//:bin/dry-run-element"])
     selected_files(name = "converter_make", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/compiler-stand-in", "@converter_tools//:bin/convert-element-trace"])

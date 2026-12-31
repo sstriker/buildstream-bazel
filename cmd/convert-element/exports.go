@@ -77,13 +77,17 @@ func provides(e export, names map[string]bool) bool {
 func list(values []string) string {
 	quoted := make([]string, 0, len(values))
 	for _, value := range values {
-		data, err := pyjson.Marshal(value)
-		if err != nil {
-			panic(err) // strings always have a representation
-		}
-		quoted = append(quoted, string(data))
+		quoted = append(quoted, quote(value))
 	}
 	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+func quote(value string) string {
+	data, err := pyjson.Marshal(value)
+	if err != nil {
+		panic(err) // strings always have a representation
+	}
+	return string(data)
 }
 
 // addInstalled provides anything that did not get converted the way in which it was installed.
@@ -225,7 +229,36 @@ func (c *conversion) addNames() error {
 )
 `, name, labels[name]))
 	}
+	c.addSharedNames(names)
 	return nil
+}
+
+// addSharedNames does the same for shared libraries. That others don't have to know whether
+// there is one keeps the conversions of these from depending on that.
+func (c *conversion) addSharedNames(names map[string]bool) {
+	targets := map[string]string{}
+	all := c.artifact.libraries()
+	for _, file := range artifact.SortedKeys(all) {
+		if target := c.artifact.targets[all[file]]; strings.HasSuffix(target, artifact.SharedSuffix) {
+			targets[bstbuild.LibraryName(file)] = target
+		}
+	}
+	for _, name := range artifact.SortedKeys(names) {
+		if targets[name] == "" {
+			c.rules = append(c.rules, fmt.Sprintf(`no_shared_library(
+    name = "shared_%s",
+    visibility = ["//visibility:public"],
+)
+`, name))
+			continue
+		}
+		c.rules = append(c.rules, fmt.Sprintf(`alias(
+    name = "shared_%s",
+    actual = "%s",
+    visibility = ["//visibility:public"],
+)
+`, name, targets[name]))
+	}
 }
 
 // addDistributions provides Python packages as they were installed, unless they got converted.
@@ -264,7 +297,26 @@ func (c *conversion) addDistributions() error {
 	return nil
 }
 
+// linkableRepeatedly has more than one cc_shared_library() of other elements consist of
+// libraries, if there are only static ones. The converter for recordings of builds takes care
+// of that itself.
+func linkableRepeatedly(text string) string {
+	if strings.Contains(text, "\ncc_shared_library(\n") {
+		return text
+	}
+	return staticLibrary.ReplaceAllStringFunc(text, func(rule string) string {
+		if strings.Contains(rule, "\n    tags = ") {
+			return rule
+		}
+		return strings.TrimSuffix(rule, ")\n") + "    tags = [\"LINKABLE_MORE_THAN_ONCE\"],\n)\n"
+	})
+}
+
 func (c *conversion) finishBuildFile() error {
+	if err := c.setAllAside(); err != nil {
+		return err
+	}
+	c.addNotInstalled()
 	text := ""
 	if artifact.Exists(buildfile.Name) {
 		lines, err := buildfile.Read(buildfile.Name)
@@ -278,15 +330,12 @@ func (c *conversion) finishBuildFile() error {
 			}
 		}
 	}
-	loads := "load(\"@bonanza_rules//:installed.bzl\", \"installed_headers\", \"installed_library\")\n"
+	loads := "load(\"@bonanza_rules//:installed.bzl\", \"assembled_artifact\", \"installed_headers\", \"installed_library\", \"no_shared_library\")\n"
 	if !strings.Contains(text, `"py_library"`) && slices.ContainsFunc(c.rules, func(rule string) bool { return strings.HasPrefix(rule, "py_library(") }) {
 		loads += "load(\"@rules_python//python:defs.bzl\", \"py_library\")\n"
 	}
 	srcs := ""
-	for _, name := range c.converted {
-		if !strings.Contains(name, "//") {
-			name = ":" + name
-		}
+	for _, name := range c.defaultTargets() {
 		srcs += "        \"" + name + "\",\n"
 	}
 	c.rules = append(c.rules, `filegroup(
@@ -312,7 +361,9 @@ func (c *conversion) finishBuildFile() error {
 	return nil
 }
 
-var stagedRule = regexp.MustCompile(`(?m)^((?:cc_(?:binary|library)|rust_\w+|cargo_build_script)\(\n    name = .*\n)`)
+var staticLibrary = regexp.MustCompile(`(?ms)^cc_library\(\n.*?^\)\n`)
+
+var stagedRule = regexp.MustCompile(`(?m)^((?:cc_(?:binary|library|shared_library)|assembled_artifact|rust_\w+|cargo_build_script)\(\n    name = .*\n)`)
 
 // useStage has Bazel pick the toolchain of the compiler that builds this element.
 func (c *conversion) useStage(name string) error {
@@ -323,6 +374,6 @@ func (c *conversion) useStage(name string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(name, stagedRule.ReplaceAll(data, []byte(
+	return os.WriteFile(name, stagedRule.ReplaceAll([]byte(linkableRepeatedly(string(data))), []byte(
 		"${1}    exec_compatible_with = [\"@bonanza_freedesktop_sdk//stages:"+c.Stage+"\"],\n")), 0o644)
 }

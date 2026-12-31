@@ -47,7 +47,10 @@ type options struct {
 	// Artifact is what the element installs, or the interface that tells.
 	Artifact      string `json:"artifact"`
 	ArtifactLabel string `json:"artifact_label"`
-	Converter     string `json:"converter"`
+	// AssemblingProgram and InterfaceLabel are for the target that puts it together.
+	AssemblingProgram string `json:"assembling_program"`
+	InterfaceLabel    string `json:"interface_label"`
+	Converter         string `json:"converter"`
 	// Dependencies are only there with a recording.
 	Dependencies  map[string]dependency `json:"dependencies"`
 	Element       *bstbuild.Element     `json:"element"`
@@ -85,6 +88,8 @@ type conversion struct {
 	report map[string]any
 	// converted has the names of targets, or labels of these.
 	converted []string
+	// notInstalled has the labels of programs and tests that aren't part of the artifact.
+	notInstalled map[string]bool
 }
 
 func (c *conversion) stageSources() error {
@@ -119,7 +124,7 @@ func (c *conversion) convert() error {
 		return err
 	}
 	c.report["converted"] = append([]string{}, c.converted...)
-	for _, add := range []func() error{c.addInstalled, c.addNames, c.addDistributions, c.finishBuildFile} {
+	for _, add := range []func() error{c.addInstalled, c.addNames, c.addDistributions, c.addArtifact, c.finishBuildFile} {
 		if err := add(); err != nil {
 			return err
 		}
@@ -152,7 +157,7 @@ func (c *conversion) inheritExports() error {
 }
 
 func run(log io.Writer, arguments []string) error {
-	c := &conversion{options: &options{}, log: log, report: map[string]any{}}
+	c := &conversion{options: &options{}, log: log, report: map[string]any{}, notInstalled: map[string]bool{}}
 	if err := pyjson.ReadFile(arguments[0], c.options); err != nil {
 		return err
 	}

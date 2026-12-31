@@ -1,10 +1,12 @@
 package binaries
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -39,5 +41,57 @@ func TestNeeded(t *testing.T) {
 	}
 	if found, _ := Needed([]byte("\x7fELF\x02\x01")); found != nil {
 		t.Errorf("found %q in a truncated file", found)
+	}
+}
+
+func TestKeepSearched(t *testing.T) {
+	compiler, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("there is no compiler")
+	}
+	directory := t.TempDir()
+	if err := os.WriteFile(directory+"/main.c", []byte("int main(void) { return 42; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for searched, want := range map[string]string{
+		"":                                    "",
+		"$ORIGIN/_solib_k8":                   "",
+		"$ORIGIN/_solib_k8:/usr/lib/internal": "/usr/lib/internal",
+		"/usr/lib/internal":                   "/usr/lib/internal",
+	} {
+		output := directory + "/output"
+		command := exec.Command(compiler, "-o", output, directory+"/main.c", "-Wl,-rpath,"+searched)
+		if text, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, text)
+		}
+		data, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, _ := Needed(data)
+		changed := KeepSearched(data, func(directory string) bool { return !strings.HasPrefix(directory, "$ORIGIN") })
+		if changed != (searched != want) {
+			t.Errorf("%q: got %v", searched, changed)
+		}
+		if after, _ := Needed(data); !slices.Equal(before, after) {
+			t.Errorf("%q: needs %q instead of %q", searched, after, before)
+		}
+		got := ""
+		entries, names := dynamicEntries(data)
+		for _, entry := range entries {
+			if entry.tag == entrySearched || entry.tag == entrySearchedLast {
+				got = stringAt(data, names+entry.value)
+			}
+		}
+		if got != want {
+			t.Errorf("%q: got %q, want %q", searched, got, want)
+		}
+		if err := os.WriteFile(output+".changed", data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var status *exec.ExitError
+		if err := exec.Command(output + ".changed").Run(); !errors.As(err, &status) || status.ExitCode() != 42 {
+			t.Errorf("%q: the program doesn't run: %v", searched, err)
+		}
 	}
 }

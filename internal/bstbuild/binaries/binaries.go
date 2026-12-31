@@ -8,16 +8,22 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
 const (
-	segmentLoad        = 1 // PT_LOAD
-	segmentDynamic     = 2 // PT_DYNAMIC
-	segmentInterpreter = 3 // PT_INTERP
-	entryEnd           = 0 // DT_NULL
-	entryNeeded        = 1 // DT_NEEDED
-	entryStrings       = 5 // DT_STRTAB
+	segmentLoad        = 1  // PT_LOAD
+	segmentDynamic     = 2  // PT_DYNAMIC
+	segmentInterpreter = 3  // PT_INTERP
+	entryEnd           = 0  // DT_NULL
+	entryNeeded        = 1  // DT_NEEDED
+	entryStrings       = 5  // DT_STRTAB
+	entrySearched      = 15 // DT_RPATH
+	entrySearchedLast  = 29 // DT_RUNPATH
+	entrySize          = 16
+
+	elf64 = "\x7fELF\x02\x01"
 )
 
 // IsCompiled returns whether a file has compiled code, or is an archive of that.
@@ -73,30 +79,32 @@ func segments(data []byte) []segment {
 	return result
 }
 
-// Needed returns the names of the libraries that a program or library loads. The other
-// result is false if it isn't either of these, for 64-bit processors.
-func Needed(data []byte) ([]string, bool) {
-	if !bytes.HasPrefix(data, []byte("\x7fELF\x02\x01")) {
-		return nil, false
-	}
+// dynamicEntry is one of those that tell the dynamic loader what to do.
+type dynamicEntry struct {
+	offset, tag, value uint64
+}
+
+// dynamicEntries returns those of a program or library, and the offset of the strings that
+// they refer to.
+func dynamicEntries(data []byte) (entries []dynamicEntry, names uint64) {
 	all := segments(data)
-	var offsets []uint64
-	names := uint64(0)
 	for _, s := range all {
 		if s.kind != segmentDynamic {
 			continue
 		}
-		for entries := at(data, s.offset, s.length); len(entries) >= 16; entries = entries[16:] {
-			tag, value := binary.LittleEndian.Uint64(entries), binary.LittleEndian.Uint64(entries[8:])
-			if tag == entryEnd {
+		for offset := s.offset; offset+entrySize <= s.offset+s.length; offset += entrySize {
+			raw := at(data, offset, entrySize)
+			if len(raw) < entrySize {
 				break
 			}
-			switch tag {
-			case entryNeeded:
-				offsets = append(offsets, value)
-			case entryStrings:
-				names = value
+			entry := dynamicEntry{offset, binary.LittleEndian.Uint64(raw), binary.LittleEndian.Uint64(raw[8:])}
+			if entry.tag == entryEnd {
+				break
 			}
+			if entry.tag == entryStrings {
+				names = entry.value
+			}
+			entries = append(entries, entry)
 		}
 	}
 	// That is the address of the names, of which this needs the offset.
@@ -106,12 +114,63 @@ func Needed(data []byte) ([]string, bool) {
 			break
 		}
 	}
+	return entries, names
+}
+
+func stringAt(data []byte, offset uint64) string {
+	name, _, _ := bytes.Cut(at(data, offset, 1<<12), []byte{0})
+	return string(name)
+}
+
+// Needed returns the names of the libraries that a program or library loads. The other
+// result is false if it isn't either of these, for 64-bit processors.
+func Needed(data []byte) ([]string, bool) {
+	if !bytes.HasPrefix(data, []byte(elf64)) {
+		return nil, false
+	}
+	entries, names := dynamicEntries(data)
 	var result []string
-	for _, offset := range offsets {
-		name, _, _ := bytes.Cut(at(data, names+offset, 1<<12), []byte{0})
-		result = append(result, string(name))
+	for _, entry := range entries {
+		if entry.tag == entryNeeded {
+			result = append(result, stringAt(data, names+entry.value))
+		}
 	}
 	return result, true
+}
+
+// KeepSearched removes directories in which a program or library looks for others from the
+// data, and returns whether there were any.
+func KeepSearched(data []byte, keep func(directory string) bool) bool {
+	if !bytes.HasPrefix(data, []byte(elf64)) {
+		return false
+	}
+	entries, names := dynamicEntries(data)
+	changed, removed := false, 0
+	for _, entry := range entries {
+		moved := entry.offset - uint64(removed)*entrySize
+		if entry.tag == entrySearched || entry.tag == entrySearchedLast {
+			all := stringAt(data, names+entry.value)
+			kept := strings.Join(slices.DeleteFunc(strings.Split(all, ":"), func(d string) bool { return !keep(d) }), ":")
+			if kept != all {
+				changed = true
+				value := at(data, names+entry.value, uint64(len(all)))
+				clear(value)
+				copy(value, kept)
+			}
+			if kept == "" {
+				removed++
+				continue
+			}
+		}
+		if removed > 0 {
+			copy(data[moved:], data[entry.offset:entry.offset+entrySize])
+		}
+	}
+	// There has to be an end already, so there is one more than needed now.
+	for _, entry := range entries[len(entries)-removed:] {
+		clear(data[entry.offset : entry.offset+entrySize])
+	}
+	return changed
 }
 
 // IsProgram returns whether compiled code is something to run, as opposed to a library.
