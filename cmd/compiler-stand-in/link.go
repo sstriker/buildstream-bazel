@@ -128,6 +128,15 @@ func parseInvocation(args []string, cwd string) *invocation {
 	return l
 }
 
+// parseLink parses arguments, after replacing the project's own scripts in these.
+func (s *standIn) parseLink(args []string, cwd string) *invocation {
+	l := parseInvocation(args, cwd)
+	if expanded := s.expandScripts(l, cwd); expanded != nil {
+		return parseInvocation(expanded, cwd)
+	}
+	return l
+}
+
 // inputScript matches linker scripts that only list inputs. Libtool writes one if a command would
 // get long.
 var inputScript = regexp.MustCompile(`\A\s*INPUT\s*\(([^()"*]*)\)\s*\z`)
@@ -204,10 +213,8 @@ func (s *standIn) link(args []string) error {
 	if err != nil {
 		return err
 	}
-	l := parseInvocation(args, cwd)
-	if expanded := s.expandScripts(l, cwd); expanded != nil {
-		args, l = expanded, parseInvocation(expanded, cwd)
-	}
+	l := s.parseLink(args, cwd)
+	args = l.args
 	missing := slices.DeleteFunc(slices.Clone(l.missing), func(name string) bool { return !s.isMissing(name) })
 	if l.output < 0 || len(missing) > 0 || !s.isSource(absolute(cwd, args[l.output])) {
 		return s.runActual(args)
