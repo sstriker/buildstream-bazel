@@ -399,7 +399,7 @@ def _target(name):
     return "//{}:{}".format(_package(name), _package(name).rpartition("/")[2])
 
 # Elements of these kinds run commands that dry-run-element understands.
-_CONVERTED_KINDS = ["autotools", "cmake", "make", "makemaker", "manual", "meson", "modulebuild"]
+_CONVERTED_KINDS = ["autotools", "cmake", "make", "makemaker", "manual", "meson", "modulebuild", "pyproject"]
 
 def prebuilt_elements(elements, order):
     """Returns the names of elements that only have files which others import."""

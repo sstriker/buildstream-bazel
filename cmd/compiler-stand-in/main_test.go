@@ -67,6 +67,7 @@ func TestBuildTool(t *testing.T) {
 		{[]string{"gcc -c a.c", "/bin/sh ./configure", "make"}, false, false},
 		{[]string{"gcc -c a.c", "/bin/sh ./config.status --recheck", "make"}, false, false},
 		{[]string{"gcc a.c", "perl Configure", "sh"}, false, false},
+		{[]string{"gcc -c a.c", "python3 -P /usr/lib/python3/pyproject_hooks/_in_process/_in_process.py build_wheel /tmp/x"}, true, false},
 		{[]string{"gcc -c a.c", "ninja cmTC_1", "cmake -B build", "sh"}, false, false},
 		{[]string{"gcc -c a.c", "make -f b.make", "make cmTC_1/fast", "cmake -S. -Bbuild", "sh -c cmake -S.", "ninja"}, false, false},
 		{[]string{"gcc -c a.c", "sh -c gcc", "ninja", "cmake --build build", "sh"}, true, false},

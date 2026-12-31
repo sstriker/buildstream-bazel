@@ -87,6 +87,11 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
+	records, err := l.correctRecords(in.Interface)
+	if err != nil {
+		return err
+	}
+	maps.Copy(built, records)
 	return assemble.Assemble(in.Interface, built, output)
 }
 

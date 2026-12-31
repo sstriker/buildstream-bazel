@@ -14,7 +14,7 @@ import (
 // what anything but a build tool does, unless a build tool runs that in turn. If
 // the latter hides errors, it expects these as well.
 func isTest(source string) bool {
-	if strings.HasPrefix(filepath.Base(source), "conftest") {
+	if name := filepath.Base(source); strings.HasPrefix(name, "conftest") || strings.HasPrefix(name, "_configtest") {
 		return true
 	}
 	tool, libtool := buildTool(ancestors())
@@ -38,6 +38,9 @@ func buildTool(ancestors [][]string) (tool, libtool bool) {
 			switch {
 			case j == 0 && isBuildTool(name):
 				return !configuresCMake(ancestors[i+1:]), libtool
+			case name == "setup.py" || name == "_in_process.py":
+				// Python packages, by way of a hook unless they are old.
+				return true, libtool
 			case j > 2:
 			case name == "configure" || name == "config.status":
 				return false, libtool
