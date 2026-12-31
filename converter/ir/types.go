@@ -498,6 +498,11 @@ type Target struct {
 	// path of dependents.
 	Includes []string
 
+	// LocalIncludes are directories (package-relative) to search for headers
+	// when compiling this target only, in this order. Older versions of rules_cc
+	// lack the attribute, so a converter only uses it if told to.
+	LocalIncludes []string
+
 	// IncludePrefix, when non-empty, renders as the
 	// `include_prefix` attribute on cc_library / cc_binary /
 	// cc_test. Bazel prepends the prefix to every header path

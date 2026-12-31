@@ -32,6 +32,7 @@ import (
 	"sort"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/failure"
+	"github.com/sstriker/buildstream-bazel/internal/bazelidiom"
 	"github.com/sstriker/buildstream-bazel/internal/convmode"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
@@ -51,6 +52,7 @@ type args struct {
 	elementName         string
 	python              string
 	outReport           string
+	outIdiom            string
 	outWheelDir         string
 	probe               bool
 	alwaysEmitEntryShim bool
@@ -86,6 +88,7 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	flags.StringVar(&a.importsManifest, "imports-manifest", "", "path to JSON imports manifest mapping cross-element pyproject distribution names to Bazel labels (optional)")
 	flags.StringVar(&a.elementName, "element-name", "", "the .bst element name (optional). When set, emit a stable `py_library(name = <element-name>)` facade target that aggregates the per-package targets, so downstream consumers can reference the element via the convention bind `//elements/<element-name>:<element-name>` even when the primary py_library is named differently (e.g. setuptools' dist-name → package-name normalization, or script-name collision suffixing _lib).")
 	flags.StringVar(&a.python, "python", "", "the interpreter to run the project's build backend with (optional). The backend tells about packages, metadata and extensions, which many projects don't declare in pyproject.toml. Its requirements have to be installed.")
+	flags.StringVar(&a.outIdiom, "audit-bazel-idiom-report", "", "write what isn't idiomatic about the output here, as JSON (optional). It gets printed in any case")
 	flags.StringVar(&a.outReport, "out-report", "", "write JSON here with the dependencies that the imports manifest lacks, and the extensions that are empty in the wheel, if --python is given (optional)")
 	flags.StringVar(&a.outWheelDir, "out-wheel-dir", "", "directory to write the project's wheel to, if --python is given (optional). Extensions in it are empty, as nothing gets compiled. The report lists these.")
 	flags.BoolVar(&a.probe, "probe", false, "probe-only mode: parse + discover + lower without emitting output. Exit 0 on would-succeed; non-zero otherwise. Tier-1 refusals (typed pyproject codes, including unresolved-pyproject-dependency when --imports-manifest is omitted on a dep-bearing project) exit 1 with the failure on stderr. Exit 64 = CLI usage error; exit 65 = any other untyped/Tier-2 error (filesystem issues, malformed imports manifest, unhandled converter path — not necessarily a bug). write-a's --pyproject-fallback dispatch treats any non-zero exit as 'would refuse' and falls back to the pipeline shape, so the 0-vs-non-zero contract is what callers should rely on.")
@@ -176,7 +179,15 @@ func run(a args) error {
 	if err := os.MkdirAll(filepath.Dir(a.outBuild), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(a.outBuild, body, 0o644)
+	return writeBuild(a, body)
+}
+
+// writeBuild writes the BUILD file, and reports what isn't idiomatic about it.
+func writeBuild(a args, body []byte) error {
+	if err := os.WriteFile(a.outBuild, body, 0o644); err != nil {
+		return err
+	}
+	return bazelidiom.Report([][]byte{body}, os.Stderr, a.outIdiom)
 }
 
 // walkSourceFiles returns every regular file under root, as

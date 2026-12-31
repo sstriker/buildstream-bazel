@@ -140,7 +140,7 @@ func runBackend(a args) error {
 	if err := os.MkdirAll(filepath.Dir(a.outBuild), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(a.outBuild, Emit(targets), 0o644)
+	return writeBuild(a, Emit(targets))
 }
 
 func askBackend(python, sourceRoot, wheelDir string) (*backendReport, error) {

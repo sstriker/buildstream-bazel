@@ -34,6 +34,7 @@ import (
 
 	"github.com/sstriker/buildstream-bazel/converter/emit/bazel"
 	"github.com/sstriker/buildstream-bazel/converter/internal/failure"
+	"github.com/sstriker/buildstream-bazel/internal/bazelidiom"
 	"github.com/sstriker/buildstream-bazel/internal/builddir"
 	"github.com/sstriker/buildstream-bazel/internal/convmode"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
@@ -52,6 +53,7 @@ type args struct {
 	outBuild                  string
 	outFailure                string
 	outReport                 string
+	outIdiom                  string
 	outExports                string
 	elementSourceRoot         string
 	outBundleDir              string
@@ -110,6 +112,7 @@ func parseArgs(argv []string, stderr *os.File) (args, int) {
 	fs.StringVar(&a.infoDir, "info-dir", "", "skip meson invocation; read intro-*.json from this dir (testing). Still requires --source-root.")
 	fs.StringVar(&a.outBuild, "out-build", "BUILD.bazel.out", "destination path for generated BUILD.bazel.out")
 	fs.StringVar(&a.outFailure, "out-failure", "", "write Tier-1 failure JSON here on per-codebase errors (optional)")
+	fs.StringVar(&a.outIdiom, "audit-bazel-idiom-report", "", "write what isn't idiomatic about the output here, as JSON (optional). It gets printed in any case")
 	fs.StringVar(&a.outReport, "out-report", "", "write JSON here with the custom targets that got left out, as they can't be converted while no library or program needs them (optional)")
 	fs.StringVar(&a.outExports, "out-exports", "", "write an imports manifest here, which has the libraries that get installed (optional)")
 	fs.StringVar(&a.elementSourceRoot, "element-source-root", "", "absolute path of the directory that is the Bazel package, if it isn't the one with the project's meson.build but one above it (optional)")
@@ -326,6 +329,9 @@ func run(a args) error {
 		return err
 	}
 	if err := os.WriteFile(a.outBuild, out, 0o644); err != nil {
+		return err
+	}
+	if err := bazelidiom.Report([][]byte{out}, os.Stderr, a.outIdiom); err != nil {
 		return err
 	}
 

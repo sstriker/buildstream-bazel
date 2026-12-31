@@ -97,6 +97,14 @@ transition cleanly.
     without compiling.
   - Run what gets built, for example the tests that elements have.
   - Convert shared libraries as such, with their version scripts.
+  - Have converted targets be more like what a person would write. `not_idiomatic` in
+    `conversion.json` lists what the audit finds. What is left:
+    - Flags with the path of the repository. rules_cc has `local_includes` instead, and
+      `convert-element-trace` can use it (`local_includes` in its build environment). As of
+      0.2.22, that attribute has no effect on targets with `implementation_deps`, though,
+      which most have.
+    - A library with the headers that each source needs. Now, there is one with all headers
+      of the element, so an edit to any of these compiles all of it again.
   - Convert static libraries that consist of others, which Linux creates for
     each of its directories (`built-in.a`).
   - Only provide the header directories that pkg-config lists to code outside of
@@ -106,8 +114,10 @@ transition cleanly.
     to consist of. See [`docs/design/artifacts-from-targets.md`](docs/design/artifacts-from-targets.md).
     What is next is `targets.json`, and shared libraries for Autotools and Make elements.
   - Run conversions as actions, so that the programs that these run, like Perl and Python,
-    come from converted targets as well. By estimate, that leaves 8 to 10 of the 89 whole
-    builds that `oci/layers/minimal` takes. See
+    come from converted targets as well. Of the 789 elements that get built, 132 still get built
+    as a whole because others run them. The goal is that just the downloaded binaries that
+    everything starts from are left. This includes the compilers. GCC compiles its libraries
+    with itself, so it needs a conversion in two steps. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
     has an experiment and the order of steps. The first is to run that experiment on Bonanza.
   - Support projects that compile for another architecture, and use one toolchain where

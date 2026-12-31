@@ -262,7 +262,11 @@ they have very different tooling support:
      these out into a `<target>_fortran_srcs` filegroup and emits the
      operator-action `fortran-target-needs-ruleset` finding instead, so a
      raw `non-cc-language-source` now means the partition missed one),
-     etc. Per-survey and fully automated; drive
+     `duplicate-compile` (several targets compile a source in the same
+     way), `raw-compilation-mode-flag` (`-O2` or `-g`, which override
+     `--compilation_mode`), `repository-path-in-copts`, etc. All
+     converters run it, not only the one for CMake, and have the flag
+     `--audit-bazel-idiom-report`. Per-survey and fully automated; drive
      any non-zero count to zero (this surfaced the eigen empty-srcs and
      VTK empty-cc-library work).
    - **`buildifier -mode=diff`**: the *syntactic* canonical-form check.

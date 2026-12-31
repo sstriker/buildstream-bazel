@@ -61,6 +61,7 @@ func (d *dryRun) convertRecording() error {
 		"--out-build", d.Directory + "/files/BUILD.bazel",
 		"--out-exports", d.Directory + "/exports.json",
 		"--out-report", d.Directory + "/refused.json",
+		"--audit-bazel-idiom-report", d.Directory + "/idiom.json",
 		"--stand-ins", d.Directory + "/state/stand_ins",
 		"--original-sources", d.Sources + "/tree",
 		"--out-needed-sources", d.Directory + "/needed_sources.json",
@@ -108,11 +109,14 @@ func (d *dryRun) writeReport() error {
 			targets = append(targets, "//:"+name)
 		}
 	}
-	var refused any
-	if err := pyjson.ReadFile(d.Directory+"/refused.json", &refused); err != nil {
+	var refused, idiom any
+	if err := errors.Join(
+		pyjson.ReadFile(d.Directory+"/refused.json", &refused),
+		pyjson.ReadFile(d.Directory+"/idiom.json", &idiom),
+	); err != nil {
 		return err
 	}
-	return pyjson.WriteFile(d.Directory+"/report.json", map[string]any{"targets": targets, "refused": refused})
+	return pyjson.WriteFile(d.Directory+"/report.json", map[string]any{"targets": targets, "refused": refused, "not_idiomatic": idiom})
 }
 
 // restoreRecorded adds the files that commands deleted, and empties those with compiled code.

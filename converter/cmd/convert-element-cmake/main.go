@@ -25,7 +25,6 @@ import (
 
 	"github.com/sstriker/buildstream-bazel/converter/emit/bazel"
 	"github.com/sstriker/buildstream-bazel/converter/emit/configsettings"
-	"github.com/sstriker/buildstream-bazel/converter/internal/bazelidiom"
 	"github.com/sstriker/buildstream-bazel/converter/internal/cli"
 	"github.com/sstriker/buildstream-bazel/converter/internal/cmakerun"
 	"github.com/sstriker/buildstream-bazel/converter/internal/configfold"
@@ -44,6 +43,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/converter/internal/toolchainscan"
 	"github.com/sstriker/buildstream-bazel/converter/internal/verify"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/bazelidiom"
 	"github.com/sstriker/buildstream-bazel/internal/builddir"
 	"github.com/sstriker/buildstream-bazel/internal/convmode"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
@@ -1086,34 +1086,8 @@ func writeRunReports(a cli.Args, pkg *ir.Package, auditBlobs [][]byte, coverageC
 	// conversions. --audit-bazel-idiom-report writes the
 	// structured findings as JSON in addition. With --split-packages,
 	// every emitted BUILD is audited and findings are aggregated.
-	{
-		var findings []bazelidiom.Finding
-		for _, blob := range auditBlobs {
-			f, ferr := bazelidiom.Audit(blob)
-			if ferr != nil {
-				return failure.New(failure.BazelCanonicalizeFailed, "audit-bazel-idiom: %v", ferr)
-			}
-			findings = append(findings, f...)
-		}
-		if msg := bazelidiom.FormatFindings(findings); msg != "" {
-			fmt.Fprint(os.Stderr, msg)
-		}
-		if a.AuditBazelIdiomReport != "" {
-			// Coerce a nil findings slice to an empty slice so
-			// json.MarshalIndent emits `[]` rather than `null` —
-			// JSON consumers iterating the report expect an
-			// array shape unconditionally.
-			if findings == nil {
-				findings = []bazelidiom.Finding{}
-			}
-			body, _ := json.MarshalIndent(findings, "", "  ")
-			if err := os.MkdirAll(filepath.Dir(a.AuditBazelIdiomReport), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(a.AuditBazelIdiomReport, body, 0o644); err != nil {
-				return err
-			}
-		}
+	if err := bazelidiom.Report(auditBlobs, os.Stderr, a.AuditBazelIdiomReport); err != nil {
+		return failure.New(failure.BazelCanonicalizeFailed, "audit-bazel-idiom: %v", err)
 	}
 
 	// Lens-3 dependency-coverage findings (collected during ToIR).

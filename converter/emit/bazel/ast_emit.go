@@ -583,6 +583,7 @@ func ccViewToCall(v ccView) *build.CallExpr {
 	setIfNonNil(r, "hdrs", v.HdrsExpr)
 	setIfNonNil(r, "textual_hdrs", v.TextualHdrsExpr)
 	setIfNonNil(r, "includes", v.IncludesExpr)
+	setIfNonNil(r, "local_includes", v.LocalIncludesExpr)
 	setStrIfNonEmpty(r, "include_prefix", v.IncludePrefix)
 	setStrIfNonEmpty(r, "strip_include_prefix", v.StripIncludePrefix)
 	setIfNonNil(r, "copts", v.CoptsExpr)

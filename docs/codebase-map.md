@@ -77,7 +77,7 @@ The things you actually run.
 | `converter/internal/emit/bazel` | IR → `BUILD.bazel`. |
 | `converter/internal/emit/cmaketoolchain`, `emit/bazeltoolchain` | Probe-skip cache + cc_toolchain emission. |
 | `converter/internal/emit/sanitizerfeatures` | cmake sanitizer configs → cc_toolchain `--features`. |
-| `converter/internal/bazelidiom` | Audit pass: surfaces tags the audit reads. |
+| `internal/bazelidiom` | Audit of the `BUILD` files of all converters: known anti-patterns, such as sources that several targets compile. |
 | `converter/internal/bazelconstraints` | Bazel `config_setting` synthesis for cmake's per-config branches. |
 | `converter/internal/configfold` | Multi-config (Debug/Release) fold into `select()`. |
 | `converter/internal/ctest` | `ctest` test list parser → `cc_test`. |

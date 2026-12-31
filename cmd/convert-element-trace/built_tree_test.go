@@ -389,7 +389,7 @@ func TestBuiltTree_SharedLibraryOfArchive(t *testing.T) {
 func TestBuiltTree_SharedObjectNames(t *testing.T) {
 	// Readline names objects .so, and Binutils has libraries whose names
 	// include a version that programs don't use.
-	f := newBuiltTreeFixture(t, "x.c", "main.c", "libx-2.so", "tool", "named", ".libs/conftest")
+	f := newBuiltTreeFixture(t, "x.c", "main.c", "other.c", "libx-2.so", "tool", "named", ".libs/conftest")
 	if err := os.Symlink("libx-2.so", filepath.Join(f.root, "libx.so")); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestBuiltTree_SharedObjectNames(t *testing.T) {
 	f.run("", "gcc -shared -o libx-2.so x.so")
 	f.run("", "gcc -o .libs/conftest conftest.c")
 	f.run("", "gcc -o tool main.c libx.so")
-	f.run("", "gcc -o named main.c -L. -lx")
+	f.run("", "gcc -o named other.c -L. -lx")
 	tree := f.tree()
 	targets := f.convert(tree)
 	if len(tree.refused) != 0 {
@@ -407,6 +407,52 @@ func TestBuiltTree_SharedObjectNames(t *testing.T) {
 	expectList(t, "srcs", targets["x-2_objects_0"].Srcs, "x.c")
 	expectList(t, "deps", targets["tool"].Deps, ":x-2")
 	expectList(t, "deps", targets["named"].Deps, ":x-2")
+}
+
+func TestBuiltTree_SharedObjects(t *testing.T) {
+	// The programs of git have most objects in common, and a library of
+	// elfutils has those of another one, which it depends on.
+	f := newBuiltTreeFixture(t, "common.c", "main.c", "a.c", "b.c", "x.c", "y.c", "a", "b", "c", "libx.a", "liby.so")
+	for _, name := range []string{"common", "main", "a", "b", "x", "y"} {
+		f.run("", "gcc -DN=1 -c "+name+".c")
+	}
+	f.run("", "ar cr libx.a x.o")
+	f.run("", "gcc -shared -o liby.so y.o x.o -L. -lx -lm")
+	f.run("", "gcc -o a a.o main.o common.o -lm")
+	f.run("", "gcc -o b b.o main.o common.o liby.so")
+	f.run("", "gcc -o c main.o common.o")
+	tree := f.tree()
+	targets := f.convert(tree)
+	if len(tree.refused) != 0 {
+		t.Fatalf("got refusals %v", tree.refused)
+	}
+	shared := targets["a_objects_1"]
+	expectList(t, "shared srcs", shared.Srcs, "common.c", "main.c")
+	if !shared.Alwayslink {
+		t.Error("shared objects may be left out")
+	}
+	expectList(t, "srcs of a", targets["a"].Srcs, "a.c")
+	expectList(t, "deps of a", targets["a"].Deps, ":a_objects_1")
+	expectList(t, "srcs of b", targets["b"].Srcs, "b.c")
+	expectList(t, "deps of b", targets["b"].Deps, ":y", ":a_objects_1")
+	expectList(t, "srcs of c", targets["c"].Srcs)
+	expectList(t, "deps of c", targets["c"].Deps, ":a_objects_1")
+	expectList(t, "srcs of x", targets["x"].Srcs, ":x_objects_0_files")
+	expectList(t, "srcs of y", targets["y"].Srcs, ":y_objects_0_files", ":x_objects_0_files")
+	expectList(t, "deps of shared", targets["x_objects_0"].ImplementationDeps)
+	if n := len(targets); n != 10 {
+		t.Errorf("got %d targets", n)
+	}
+}
+
+func TestUseLocalIncludes(t *testing.T) {
+	tree := &builtTree{packagePath: "external/x"}
+	pkg := &ir.Package{Targets: []ir.Target{{Copts: []string{
+		"-Iexternal/x/b", "-I$(BINDIR)/external/x/b", "-Iexternal/x", "-Iexternal/xy/include", "-Iexternal/x/a", "-O2",
+	}}}}
+	tree.useLocalIncludes(pkg)
+	expectList(t, "local_includes", pkg.Targets[0].LocalIncludes, "b", ".")
+	expectList(t, "copts", pkg.Targets[0].Copts, "-Iexternal/xy/include", "-Iexternal/x/a", "-O2")
 }
 
 func TestBuiltTree_ParentOfIncludeDirectory(t *testing.T) {

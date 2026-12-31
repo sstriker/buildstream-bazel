@@ -1,6 +1,5 @@
 // Package bazelidiom audits emitted BUILD bytes for known
-// anti-patterns the cmake converter sometimes produces — Phase 7 of
-// the generator-parity uplift (ROADMAP.md).
+// anti-patterns that converters sometimes produce. All of them run it.
 //
 // The pass is observational, not prescriptive: each finding is a
 // human-readable note explaining what the converter emitted and what
@@ -20,10 +19,11 @@ package bazelidiom
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/bazelbuild/buildtools/build"
-	"github.com/sstriker/buildstream-bazel/converter/internal/toolchainfeature"
+	"github.com/sstriker/buildstream-bazel/internal/toolchainfeature"
 )
 
 // Finding is one audit observation.
@@ -82,7 +82,7 @@ func Audit(body []byte) ([]Finding, error) {
 		target := stringAttr(call, "name")
 		findings = append(findings, auditRule(rule, target, call)...)
 	}
-	return findings, nil
+	return append(findings, auditDuplicates(f)...), nil
 }
 
 // auditRule dispatches per-rule-kind checks.
@@ -119,6 +119,9 @@ func auditRule(rule, target string, call *build.CallExpr) []Finding {
 	// cc_* rule — Bazel's cc rules compile by file extension and can't
 	// build these, so the target is unbuildable as emitted.
 	findings = append(findings, auditNonCCLanguageSources(rule, target, call)...)
+	findings = append(findings, auditLanguageRule(rule, target, call)...)
+	findings = append(findings, auditModeFlags(rule, target, call)...)
+	findings = append(findings, auditIncludePaths(rule, target, call)...)
 	return findings
 }
 
@@ -532,7 +535,7 @@ func auditCCImport(rule, target string, call *build.CallExpr) []Finding {
 // exempted; a srcs-less target with no split-sibling dep still fires.
 func auditCCBinaryOrTest(rule, target string, call *build.CallExpr) []Finding {
 	var findings []Finding
-	if listAttrLen(call, "srcs") == 0 && !depsContainLanguageSplitLib(target, call) {
+	if listAttrLen(call, "srcs") == 0 && !depsContainLanguageSplitLib(target, call) && !depsContainObjects(call) {
 		findings = append(findings, Finding{
 			Rule:    rule,
 			Target:  target,
@@ -575,6 +578,14 @@ func depsContainLanguageSplitLib(target string, call *build.CallExpr) bool {
 	return len(flatListContains(call, "deps", func(label string) bool {
 		return isLanguageSplitSibling(target, label)
 	})) > 0
+}
+
+// objectsLabel matches those of the libraries that convert-element-trace has for
+// each set of flags. Programs may share these, so any prefix will do.
+var objectsLabel = regexp.MustCompile(`\A:.+_objects_\d+\z`)
+
+func depsContainObjects(call *build.CallExpr) bool {
+	return len(flatListContains(call, "deps", objectsLabel.MatchString)) > 0
 }
 
 // isLanguageSplitSibling reports whether label names the wrapper's own split

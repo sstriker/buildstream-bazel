@@ -295,16 +295,20 @@ func (c *conversion) convertTrace() error {
 		"--out-build", buildfile.Name,
 		"--out-exports", exportsFile,
 		"--out-report", directory+"/refused.json",
+		"--audit-bazel-idiom-report", directory+"/idiom.json",
 	)
 	command.Stdout, command.Stderr = c.log, c.log
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("convert-element-trace: %w", err)
 	}
-	var refused []any
-	if err := pyjson.ReadFile(directory+"/refused.json", &refused); err != nil {
+	var refused, idiom []any
+	if err := errors.Join(
+		pyjson.ReadFile(directory+"/refused.json", &refused),
+		pyjson.ReadFile(directory+"/idiom.json", &idiom),
+	); err != nil {
 		return err
 	}
-	c.report["refused"] = append([]any{}, refused...)
+	c.report["refused"], c.report["not_idiomatic"] = append([]any{}, refused...), append([]any{}, idiom...)
 	return nil
 }
 

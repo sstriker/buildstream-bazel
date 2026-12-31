@@ -5,7 +5,7 @@ When `convert-element-cmake` lowers a large cmake project, every
 20+ warning-style copts that cmake folded into `CMAKE_CXX_FLAGS`
 at configure time. The converter emits these verbatim because
 they don't have first-class `cc_toolchain` features mapped in
-[`converter/internal/toolchainfeature`](../converter/internal/toolchainfeature/).
+[`internal/toolchainfeature`](../internal/toolchainfeature/).
 
 This document explains the pattern, what the converter handles
 automatically, and what the operator owns.
@@ -67,7 +67,7 @@ copts** rather than being lifted onto a no-op. If your toolchain
 *does* declare them, see
 [`--toolchain-features-from`](#reading-your-toolchains-real-features---toolchain-features-from)
 below to lift them too. The full flag→feature-name table lives in
-`converter/internal/toolchainfeature/Feature`; which of those
+`internal/toolchainfeature.Feature`; which of those
 names are actually lifted is gated by the toolchain's vocabulary.
 
 **The warning-style flags (`-W*`, `-pedantic`, `-fno-rtti`, etc.)

@@ -44,6 +44,7 @@ func (c *conversion) useIntrospection() error {
 		Exports    []export `json:"exports"`
 		Headers    []string `json:"headers"`
 		Refused    []any    `json:"refused"`
+		Idiom      []any    `json:"not_idiomatic"`
 		Unresolved []any    `json:"unresolved"`
 	}
 	if err := pyjson.ReadFile(c.Introspection+"/report.json", &report); err != nil {
@@ -71,6 +72,9 @@ func (c *conversion) useIntrospection() error {
 	}
 	c.report["status"], c.report["converter"] = "converted", c.Converter
 	c.report["refused"], c.report["unresolved"] = append([]any{}, report.Refused...), append([]any{}, report.Unresolved...)
+	if report.Idiom != nil {
+		c.report["not_idiomatic"] = report.Idiom
+	}
 	if len(report.Refused) > 0 {
 		c.report["status"] = "partially converted"
 	}

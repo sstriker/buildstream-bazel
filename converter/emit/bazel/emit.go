@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/template"
@@ -935,6 +936,7 @@ func ccKeepAttrs(kind string) map[string]bool {
 		"defines":              true,
 		"linkopts":             true,
 		"includes":             true,
+		"local_includes":       true,
 		"tags":                 true,
 		"linkstatic":           true,
 		"alwayslink":           true,
@@ -1317,6 +1319,7 @@ type ccView struct {
 	HdrsExpr                   build.Expr
 	TextualHdrsExpr            build.Expr
 	IncludesExpr               build.Expr
+	LocalIncludesExpr          build.Expr
 	IncludePrefix              string
 	StripIncludePrefix         string
 	CoptsExpr                  build.Expr
@@ -2149,6 +2152,7 @@ func ccTargetCall(t ir.Target, opts Options) (*build.CallExpr, error) {
 		HdrsExpr:                   attrExprAST(hdrs, fam(hdrsSel)...),
 		TextualHdrsExpr:            attrExprAST(sortedCopy(t.TextualHdrs), fam(perPlatformAttr(t, "textual_hdrs"))...),
 		IncludesExpr:               attrExprAST(includes, fam(perPlatformAttr(t, "includes"))...),
+		LocalIncludesExpr:          attrExprAST(slices.Clone(t.LocalIncludes)),
 		IncludePrefix:              t.IncludePrefix,
 		StripIncludePrefix:         t.StripIncludePrefix,
 		CoptsExpr:                  attrExprAST(copts, escFam(perPlatformAttr(t, "copts"))...),

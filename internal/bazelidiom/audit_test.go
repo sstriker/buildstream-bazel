@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sstriker/buildstream-bazel/converter/internal/bazelidiom"
+	"github.com/sstriker/buildstream-bazel/internal/bazelidiom"
 )
 
 func TestAudit_HealthyBUILD(t *testing.T) {

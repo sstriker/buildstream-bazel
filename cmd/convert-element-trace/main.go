@@ -51,6 +51,7 @@ import (
 
 	"github.com/sstriker/buildstream-bazel/converter/emit/bazel"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/bazelidiom"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
@@ -107,6 +108,7 @@ func main() {
 	outProfile := flag.String("out-profile", "", "optional, for --processes: path to write JSON to that tells what commands spent their time on (see profile)")
 	outNeeded := flag.String("out-needed-sources", "", "for --processes: path to write a JSON list to of sources that need to have their contents, as there can't be a rule for what tools create from them. An asterisk stands for all.")
 	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
+	outIdiom := flag.String("audit-bazel-idiom-report", "", "for --built-tree: write what isn't idiomatic about the output here, as JSON (optional). It gets printed in any case")
 	outReport := flag.String("out-report", "", "optional, for --built-tree: path to write a JSON list to of the libraries and programs that can't be converted, with reasons. Without it, any of these is an error.")
 	flag.Parse()
 
@@ -115,7 +117,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *builtRoot != "" {
-		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile}, &builtTree{
+		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile, *outIdiom}, &builtTree{
 			root:        *builtRoot,
 			packagePath: *bazelPackagePath,
 		}); err != nil {
@@ -261,6 +263,7 @@ func (s *stringsFlag) Set(value string) error {
 type processOptions struct {
 	files                                    []string
 	standIns, sources, outNeeded, outProfile string
+	outIdiom                                 string
 }
 
 // convertBuiltTree implements --built-tree.
@@ -289,6 +292,9 @@ func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExpo
 		}
 	}
 	pkg := tree.convert(trace)
+	if tree.environment.LocalIncludes {
+		tree.useLocalIncludes(pkg)
+	}
 	if options.outProfile != "" && tree.processes != nil {
 		profile, err := tree.processes.profile()
 		if err != nil {
@@ -330,7 +336,10 @@ func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExpo
 	if err := os.MkdirAll(filepath.Dir(outBuild), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(outBuild, body, 0o644)
+	if err := os.WriteFile(outBuild, body, 0o644); err != nil {
+		return err
+	}
+	return bazelidiom.Report([][]byte{body}, os.Stderr, options.outIdiom)
 }
 
 // writePlaceholderIRJSON emits the empty ir.Package the round-2

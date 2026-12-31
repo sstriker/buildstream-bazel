@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -73,6 +74,9 @@ type buildEnvironment struct {
 	// RulesRoot is where rules that generate files can create the tree. If this
 	// is empty, they use a temporary directory.
 	RulesRoot string `json:"rules_root"`
+	// LocalIncludes is whether the attribute local_includes works. In rules_cc
+	// 0.2.22, it has no effect on targets that have implementation_deps.
+	LocalIncludes bool `json:"local_includes"`
 }
 
 // headerGroup is headers of another element.
@@ -136,6 +140,104 @@ type module struct {
 	options []string
 	// rule is the target of a crate, which has no units.
 	rule *ir.Target
+	// shared has the names of targets of other modules with objects that this
+	// one consists of as well.
+	shared []string
+	// lent has the units that other modules use as well, by their identity.
+	lent map[string]*loan
+}
+
+// loan is about the units of a module that the same other modules use.
+type loan struct {
+	users    []*module
+	external []string // what the headers may come from, other than this tree
+}
+
+// identity tells whether two units are compiled in the same way.
+func (u *unit) identity() string {
+	return u.src + "\x01" + u.flags()
+}
+
+func (u *unit) flags() string {
+	return strings.Join(u.copts, "\x00") + "\x01" + strings.Join(sliceutil.SortedUnique(u.defines), "\x00") + "\x01" + strings.Join(u.features, "\x00")
+}
+
+// shareUnits has one module compile what several consist of. Builds do so for
+// objects that they put into more than one library or program, such as the
+// modules of git that all of its programs have.
+func shareUnits(modules []*module) {
+	users := map[string][]*module{}
+	for _, m := range modules {
+		for i := range m.units {
+			id := m.units[i].identity()
+			if all := users[id]; len(all) == 0 || all[len(all)-1] != m {
+				users[id] = append(all, m)
+			}
+		}
+	}
+	byName := map[string]*module{}
+	for _, m := range modules {
+		byName[":"+m.name] = m
+	}
+	loans := map[string]*loan{}
+	for _, id := range sortedNames(users) {
+		all := users[id]
+		if len(all) == 1 {
+			continue
+		}
+		// The one that depends on the least is the most likely to be what
+		// others are based on.
+		owner := all[0]
+		var names []string
+		for _, m := range all {
+			names = append(names, m.name)
+			if len(m.deps) < len(owner.deps) {
+				owner = m
+			}
+		}
+		key := strings.Join(names, "\x00")
+		l, ok := loans[key]
+		if !ok {
+			l = &loan{external: externalDeps(owner, byName)}
+			for _, m := range all {
+				if m != owner {
+					l.users = append(l.users, m)
+				}
+			}
+			loans[key] = l
+		}
+		if owner.lent == nil {
+			owner.lent = map[string]*loan{}
+		}
+		owner.lent[id] = l
+		for _, m := range l.users {
+			m.units = slices.DeleteFunc(m.units, func(u unit) bool { return u.identity() == id })
+		}
+	}
+}
+
+// externalDeps returns the dependencies of a module outside of the tree,
+// including those of its dependencies inside. Unlike the latter, these can't
+// depend on what a module lends.
+func externalDeps(m *module, byName map[string]*module) []string {
+	var external []string
+	seen := map[*module]bool{}
+	var visit func(m *module)
+	visit = func(m *module) {
+		if seen[m] {
+			return
+		}
+		seen[m] = true
+		for _, dep := range m.deps {
+			if other, ok := byName[dep]; ok {
+				visit(other)
+			} else if !strings.HasPrefix(dep, ":") {
+				external = append(external, dep)
+			}
+		}
+	}
+	visit(m)
+	return sliceutil.SortedUnique(external)
 }
 
 // flagsWithArgument are options of GCC and Clang whose argument may be passed
@@ -750,12 +852,23 @@ func (t *builtTree) convert(trace []byte) *ir.Package {
 		pkg.Targets = append(pkg.Targets, *headers)
 		deps = append(deps, ":"+headers.Name)
 	}
+	shareUnits(slices.Concat(libraries, programs))
+	// What is shared has to be known before the first that uses it.
+	objects := map[*module][]ir.Target{}
 	for _, m := range libraries {
-		pkg.Targets = append(pkg.Targets, m.library(deps, t.environment.PublicHeaders)...)
+		objects[m] = m.objects(deps, false)
 	}
 	for _, m := range programs {
-		pkg.Targets = append(pkg.Targets, m.program(deps)...)
+		objects[m] = m.objects(deps, true)
 	}
+	var targets []ir.Target
+	for _, m := range libraries {
+		targets = append(append(targets, objects[m]...), m.library(objects[m], t.environment.PublicHeaders)...)
+	}
+	for _, m := range programs {
+		targets = append(targets, m.program(objects[m])...)
+	}
+	pkg.Targets = append(pkg.Targets, objectFiles(targets)...)
 	return pkg
 }
 
@@ -1122,6 +1235,31 @@ func (t *builtTree) includeDirectories(p string) []string {
 	return directories
 }
 
+// useLocalIncludes has targets say which directories of their package they search,
+// instead of passing flags with a path that depends on where the package is. Only
+// those that come first can, as the attribute comes before all flags.
+func (t *builtTree) useLocalIncludes(pkg *ir.Package) {
+	for i := range pkg.Targets {
+		target := &pkg.Targets[i]
+		for len(target.Copts) > 0 {
+			directory, ok := strings.CutPrefix(target.Copts[0], "-I")
+			if !ok {
+				break
+			}
+			// The attribute is about generated files as well.
+			directory, generated := strings.CutPrefix(directory, generatedDirectory)
+			rel, ok := strings.CutPrefix(directory+"/", t.packagePath+"/")
+			if !ok {
+				break
+			}
+			if rel = path.Clean(rel); !generated || !slices.Contains(target.LocalIncludes, rel) {
+				target.LocalIncludes = append(target.LocalIncludes, rel)
+			}
+			target.Copts = target.Copts[1:]
+		}
+	}
+}
+
 // forcedHeaders returns the flags for files that aren't included by the code.
 func (t *builtTree) forcedHeaders(c *command) (flags []string, err error) {
 	for i := 0; i < len(c.forcedHdrs); i += 2 {
@@ -1408,56 +1546,67 @@ func (t *builtTree) includedNames(reads []string) (names map[string]bool, parent
 	}
 }
 
-// objects returns libraries for all sources of a module, one for each set of
-// flags. Applying flags to files that others need would not only be
-// inaccurate: code for optional features of processors has flags that let the
-// compiler use these, which is fatal elsewhere.
+// objects returns targets that compile the sources of a module, one for each
+// set of flags, and of other modules that use the result.
 func (m *module) objects(deps []string, always bool) []ir.Target {
 	var targets []ir.Target
 	index := map[string]int{}
 	seen := map[string]bool{}
 	for _, u := range m.units {
-		defines := sliceutil.SortedUnique(u.defines)
-		key := strings.Join(u.copts, "\x00") + "\x01" + strings.Join(defines, "\x00") + "\x01" + strings.Join(u.features, "\x00")
-		if seen[key+"\x01"+u.src] {
+		id := u.identity()
+		if seen[id] {
 			continue
 		}
-		seen[key+"\x01"+u.src] = true
+		seen[id] = true
+		l := m.lent[id]
+		key := u.flags()
+		if l != nil {
+			for _, user := range l.users {
+				key += "\x01" + user.name
+			}
+		}
 		i, ok := index[key]
 		if !ok {
 			i = len(targets)
 			index[key] = i
-			targets = append(targets, ir.Target{
+			target := ir.Target{
 				Name:         fmt.Sprintf("%s_objects_%d", m.name, i),
 				Kind:         ir.KindCCLibrary,
 				Copts:        u.copts,
-				LocalDefines: defines,
+				LocalDefines: sliceutil.SortedUnique(u.defines),
 				Features:     u.features,
 				Linkstatic:   true,
+				Alwayslink:   always || l != nil,
 				Visibility:   []string{"//visibility:private"},
 				// Don't let others see the headers of these. Bazel searches the
 				// top level directories of all dependencies before anything
 				// else, so libppd would include the config.h of cups.
 				ImplementationDeps: append(slices.Clone(deps), m.deps...),
-			})
+			}
+			if l != nil {
+				target.ImplementationDeps = append(slices.Clone(deps), l.external...)
+				for _, user := range l.users {
+					user.shared = append(user.shared, target.Name)
+				}
+				m.shared = append(m.shared, target.Name)
+			}
+			targets = append(targets, target)
 		}
 		targets[i].Srcs = append(targets[i].Srcs, u.src)
 	}
 	for i := range targets {
 		sort.Strings(targets[i].Srcs)
-		targets[i].Alwayslink = always
 	}
 	return targets
 }
 
-// library returns the targets of a library: one that others depend on, and the
-// ones that compile its sources. Those are separate, as GCC ignores -I flags
+// library returns the target of a library that others depend on, given those
+// that compile its sources. Those are separate, as GCC ignores -I flags
 // for directories that are also in includes, which would affect their order.
-func (m *module) library(deps []string, publicHeaders string) []ir.Target {
+func (m *module) library(objects []ir.Target, publicHeaders string) []ir.Target {
 	if m.rule != nil {
 		return []ir.Target{*m.rule}
 	}
-	targets := m.objects(deps, false)
 	main := ir.Target{
 		Name:       m.name,
 		Kind:       ir.KindCCLibrary,
@@ -1469,51 +1618,90 @@ func (m *module) library(deps []string, publicHeaders string) []ir.Target {
 	if publicHeaders != "" {
 		main.Deps = append(main.Deps, publicHeaders)
 	}
-	if len(targets) == 1 {
-		main.Deps = append(main.Deps, ":"+targets[0].Name)
+	names := m.objectNames(objects)
+	if len(names) == 1 && len(m.shared) == 0 {
+		main.Deps = append(main.Deps, ":"+names[0])
 	} else {
 		// Create a single archive, as ones that need each other can't
 		// be ordered. Always linking them is not an option either: some
 		// files are not meant to be used by all programs.
-		for _, t := range slices.Clone(targets) {
-			files := ir.Target{
-				Name:                 t.Name + "_files",
+		for _, name := range names {
+			main.Srcs = append(main.Srcs, ":"+name+"_files")
+		}
+	}
+	sort.Strings(main.Deps)
+	return []ir.Target{main}
+}
+
+// objectNames returns the names of all targets that compile a part of a module:
+// its own ones, and those of others.
+func (m *module) objectNames(objects []ir.Target) []string {
+	var names []string
+	for _, t := range objects {
+		names = append(names, t.Name)
+	}
+	for _, name := range m.shared {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// objectFiles adds a target after each one that compiles something of a library
+// which consists of several, with the object files.
+func objectFiles(targets []ir.Target) []ir.Target {
+	used := map[string]bool{}
+	for _, t := range targets {
+		if t.Kind == ir.KindCCLibrary {
+			for _, src := range t.Srcs {
+				used[src] = true
+			}
+		}
+	}
+	var result []ir.Target
+	for _, t := range targets {
+		result = append(result, t)
+		if name := t.Name + "_files"; used[":"+name] {
+			result = append(result, ir.Target{
+				Name:                 name,
 				Kind:                 ir.KindFilegroup,
 				Srcs:                 []string{":" + t.Name},
 				FilegroupOutputGroup: "compilation_outputs",
 				Visibility:           []string{"//visibility:private"},
-			}
-			targets = append(targets, files)
-			main.Srcs = append(main.Srcs, ":"+files.Name)
+			})
 		}
 	}
-	sort.Strings(main.Deps)
-	return append(targets, main)
+	return result
 }
 
-func (m *module) program(deps []string) []ir.Target {
-	targets := m.objects(deps, true)
+// program returns the target of a program, given those that compile its
+// sources. If there is only one that no other module uses, the program compiles
+// them itself.
+func (m *module) program(objects []ir.Target) []ir.Target {
 	main := ir.Target{
 		Name:       m.name,
 		Kind:       ir.KindCCBinary,
 		LinkOpts:   m.options,
 		Visibility: []string{"//visibility:public"},
 	}
-	if len(targets) == 1 {
-		main.Srcs = targets[0].Srcs
-		main.Copts = targets[0].Copts
-		main.LocalDefines = targets[0].LocalDefines
-		main.Features = targets[0].Features
-		main.Deps = targets[0].ImplementationDeps
-		return []ir.Target{main}
+	own := slices.DeleteFunc(slices.Clone(objects), func(t ir.Target) bool { return slices.Contains(m.shared, t.Name) })
+	if len(own) == 1 {
+		main.Srcs = own[0].Srcs
+		main.Copts = own[0].Copts
+		main.LocalDefines = own[0].LocalDefines
+		main.Features = own[0].Features
+		main.Deps = own[0].ImplementationDeps
+		objects = slices.DeleteFunc(slices.Clone(objects), func(t ir.Target) bool { return t.Name == own[0].Name })
 	}
-	if len(targets) == 0 {
-		main.Deps = slices.Clone(m.deps)
+	for _, name := range m.objectNames(objects) {
+		main.Deps = append(main.Deps, ":"+name)
 	}
-	for _, t := range targets {
-		main.Deps = append(main.Deps, ":"+t.Name)
+	if len(own) == 0 {
+		// Those of what others compile may differ.
+		main.Deps = append(main.Deps, m.deps...)
 	}
-	return append(targets, main)
+	return append(objects, main)
 }
 
 // installedNames maps the names of libraries to those that others can link them
