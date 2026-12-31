@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -111,9 +112,11 @@ func (r *processRecorder) of(tid int) *process {
 	if p := r.current[tid]; p != nil {
 		return p
 	}
-	if pid, ok := r.threads[tid]; ok {
-		return r.current[pid]
+	if p := r.current[r.threads[tid]]; p != nil {
+		return p
 	}
+	// The system uses numbers again, so what was a thread can be a process now.
+	delete(r.threads, tid)
 	pid, parent := processOf(tid)
 	if pid != tid && pid != 0 {
 		r.threads[tid] = pid
@@ -151,14 +154,14 @@ func (r *processRecorder) forked(parent, child int) {
 	}
 	r.lock.Lock()
 	defer r.lock.Unlock()
-	if r.current[child] != nil || r.threads[child] != 0 {
-		return
-	}
 	if pid, _ := processOf(child); pid != child && pid != 0 {
 		r.threads[child] = pid
 		return
 	}
-	r.add(child, r.of(parent))
+	delete(r.threads, child)
+	if r.current[child] == nil {
+		r.add(child, r.of(parent))
+	}
 }
 
 // executed gets called when a process started to run another program.
@@ -168,6 +171,8 @@ func (r *processRecorder) executed(pid int, st *pidState) {
 	}
 	r.lock.Lock()
 	defer r.lock.Unlock()
+	// This ends all others, without a message if one of these is what did it.
+	maps.DeleteFunc(r.threads, func(_, process int) bool { return process == pid })
 	p := r.of(pid)
 	if p.Program != "" {
 		p.End = r.now()

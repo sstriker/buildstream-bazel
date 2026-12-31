@@ -280,6 +280,15 @@ func TestCheck(t *testing.T) {
 }
 
 // TestOwnCompiler builds a compiler, and then a file with that.
+func mustRecipe(t *testing.T, p *project, name string) string {
+	t.Helper()
+	result, err := recipeOf(filepath.Join(p.root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
 // TestCheckOfLibrary has a check of whether a library that got built has a function, like that
 // of a project in a subdirectory. Nothing runs the output.
 func TestCheckOfLibrary(t *testing.T) {
@@ -302,6 +311,11 @@ func TestCheckOfLibrary(t *testing.T) {
 	}
 	if !p.isPlaceholder("a.o") {
 		t.Error("a.o is not a placeholder")
+	}
+	// It doesn't ask for a program that got compiled for such a check already.
+	p.write("../ask", "")
+	if err := newStandIn(p.directory).askFor(mustRecipe(t, p, "conftest"), 1); err != nil {
+		t.Error(err)
 	}
 	// It has to start again with the contents of sources, rather than have the wrong outcome.
 	p.write("../narrowed", "a.c\nb.c")

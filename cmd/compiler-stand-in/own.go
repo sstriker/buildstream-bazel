@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,14 +42,21 @@ func (s *standIn) isCreated(name string) bool {
 }
 
 // askFor fails if a program takes more to compile than the given number of files, and
-// something else can do that.
+// something else can do that. Zero is for programs that have to come from there.
 func (s *standIn) askFor(name string, maximum int) error {
 	if _, err := os.Stat(filepath.Join(s.directory, "ask")); err != nil || s.isProvided(name) {
 		return nil
 	}
 	recipes, err := s.compilations(name)
-	if err != nil || len(recipes) <= maximum {
+	if err != nil {
 		return err
+	}
+	if maximum > 0 {
+		// Such as for a check that links with the same library.
+		maps.DeleteFunc(recipes, func(name string, _ *units.Recipe) bool { return s.isCreated(name) })
+	}
+	if len(recipes) <= maximum {
+		return nil
 	}
 	if err := appendLines(s.state("needed_programs"), name); err != nil {
 		return err

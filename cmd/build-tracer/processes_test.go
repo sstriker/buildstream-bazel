@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -94,5 +95,35 @@ func TestBuildTracer_OutProcesses(t *testing.T) {
 				t.Errorf("stop=%q: %q did %q, want %q", stop, command, got, want)
 			}
 		}
+	}
+}
+
+// TestReusedNumber has a process with the number that a thread of another one had. The other
+// one then ran another program, which ends its threads without telling about these.
+func TestReusedNumber(t *testing.T) {
+	const process, thread = 1 << 30, 1<<30 + 1
+	r := newProcessRecorder(t.TempDir())
+	r.forked(0, process)
+	r.executed(process, &pidState{execPath: "/bin/first"})
+	r.threads[thread] = process
+	r.executed(process, &pidState{execPath: "/bin/second"})
+	if len(r.threads) > 0 {
+		t.Errorf("there still are threads: %v", r.threads)
+	}
+	// Another way to have missed that it ended.
+	r.threads[thread] = process
+	r.exited(process, &syscall.Rusage{})
+	r.executed(thread, &pidState{execPath: "/bin/third"})
+	r.threads[thread+1] = process
+	r.forked(thread, thread+1)
+	r.executed(thread+1, &pidState{execPath: "/bin/fourth"})
+	var programs []string
+	for _, p := range r.all {
+		if p.Program != "" {
+			programs = append(programs, p.Program)
+		}
+	}
+	if got, want := strings.Join(programs, " "), "/bin/first /bin/second /bin/third /bin/fourth"; got != want {
+		t.Errorf("programs are %s, want %s", got, want)
 	}
 }
