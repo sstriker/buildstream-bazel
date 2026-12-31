@@ -30,6 +30,7 @@
 //	root       a file with the path of the sources
 //	install_root   one with the path that the build installs files in
 //	programs/  outputs of recipes that something else created already, if any
+//	outlines/  objects that just have the same sections and symbols as those, for inspectors
 //	ask        exists if this should ask for these, instead of compiling a lot itself
 //	narrowed   a list of sources, relative to that, that lack their contents
 //	kept       those that would, had an earlier conversion not needed these
@@ -45,7 +46,8 @@
 // library there if a program of the build loads it, such as a module for Python or Perl.
 //
 // It does so with the digests of recipes in state/needed_programs as well, for programs that
-// consist of many files, or that are compilers. A project that builds a compiler can use that
+// consist of many files, or that are compilers. Those in state/inspected only need an outline.
+// A project that builds a compiler can use that
 // for its libraries. GCC runs cc1 and the like from the directory of the option -B, if there
 // are any. Such placeholders therefore are never replaced, but do what is described above.
 //
@@ -158,6 +160,8 @@ type standIn struct {
 	driver string
 	// own is the path of the program if the project builds that itself.
 	own string
+	// outlined is whether this creates objects for an inspector that outlines suffice for.
+	outlined bool
 	// files is what this knows about directories.
 	files directories
 }

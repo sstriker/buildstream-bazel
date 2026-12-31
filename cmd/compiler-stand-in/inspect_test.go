@@ -106,12 +106,49 @@ func TestAskForInspected(t *testing.T) {
 	if symbols := p.read("symbols.txt"); strings.Contains(symbols, " T a\n") {
 		t.Errorf("this did not ask: %s", symbols)
 	}
-	needed := strings.Fields(p.read("../state/needed_programs"))
+	needed := strings.Fields(p.read("../state/inspected"))
 	if len(slices.Compact(slices.Sorted(slices.Values(needed)))) != 3 {
 		t.Errorf("needs %q", needed)
 	}
 	if err := createMap(t, p); err != nil {
 		// Few enough to compile.
 		t.Error(err)
+	}
+}
+
+// TestInspectOutlines is for when something else created outlines of what the build inspects.
+func TestInspectOutlines(t *testing.T) {
+	p := newDescribed(t)
+	if output, err := p.run("make", "libx.a"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	// Another object tells which one this used.
+	if output, err := p.run("/bin/sh", "-c", "echo 'int outline;' | gcc -x c -c -o ../outline.o -"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	p.write("../outlines/"+mustRecipe(t, p, "a.o"), p.read("../outline.o"))
+	if output, err := p.run("nm", "libx.a"); err != nil || !strings.Contains(output, " outline\n") || !strings.Contains(output, " unused\n") {
+		t.Errorf("%v: %s", err, output)
+	}
+	if output, err := p.run("nm", "-S", "libx.a"); err != nil || strings.Contains(output, " outline\n") || !strings.Contains(output, " a\n") {
+		t.Errorf("%v: %s", err, output)
+	}
+}
+
+func TestOutlinesSuffice(t *testing.T) {
+	for command, want := range map[string]bool{
+		"objdump -h a.o":                   true,
+		"x86_64-linux-gnu-objdump -hw a.o": true,
+		"objdump -d a.o":                   false,
+		"objdump --section=.text -h a.o":   false,
+		"nm --defined-only -gP a.o":        true,
+		"nm -n a.o":                        false,
+		"readelf -sW a.o":                  true,
+		"readelf @arguments":               false,
+	} {
+		args := strings.Fields(command)
+		if got := outlinesSuffice(args[0], args[1:]); got != want {
+			t.Errorf("%s: %t", command, got)
+		}
 	}
 }

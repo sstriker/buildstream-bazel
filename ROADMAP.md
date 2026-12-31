@@ -126,11 +126,7 @@ transition cleanly.
     Make, Meson, Python or scripts, most of which so far only got built locally. A
     cluster built all up to `bootstrap/build/gcc-stage1`. Next are `bootstrap/glibc`, which
     works locally, `bootstrap/build/gcc-stage2`, and then all up to
-    `components/_private/gcc-base`. An edit of a single file of glibc takes 7 minutes, where a
-    build as a whole takes 12: it runs `objdump -h` for all objects, so any change to one of
-    these repeats the second dry run. Give that objects with just the names of sections and
-    symbols, which stay the same for most edits, and find out whether a build looks at more
-    than that. Other languages than C, C++ and Rust take more:
+    `components/_private/gcc-base`. Other languages than C, C++ and Rust take more:
     - Conversions of the four elements in Go compile these as a whole. Go could tell what
       it would run (`go build -n`).
     - So do those of projects that run `rustc` without Cargo, such as Mesa with Meson.

@@ -56,9 +56,15 @@ func (s *standIn) inspect(args []string) error {
 	if len(recipes) == 0 {
 		return runActual()
 	}
+	suffice := outlinesSuffice(filepath.Base(os.Args[0]), args)
 	if _, err := os.Stat(filepath.Join(s.directory, "ask")); err == nil {
-		return errors.Join(appendLines(s.state("needed_programs"), recipes...), runActual())
+		list := "needed_programs"
+		if suffice {
+			list = "inspected"
+		}
+		return errors.Join(appendLines(s.state(list), recipes...), runActual())
 	}
+	s.outlined = suffice
 	if err := s.compileFor(recipes...); err != nil {
 		return errors.Join(err, appendLines(s.state("log"), err.Error()))
 	}
@@ -94,6 +100,33 @@ func (s *standIn) inspect(args []string) error {
 	output, err := command.Output()
 	_, writeErr := strings.NewReplacer(originals...).WriteString(os.Stdout, string(output))
 	return errors.Join(err, writeErr)
+}
+
+// outlineOptions has options that tell which sections and symbols there are, for each program.
+// Some of these also tell where these are, but that isn't of much use for objects.
+var outlineOptions = map[string]struct {
+	short string
+	long  []string
+}{
+	"nm": {"ABCPgopu", []string{
+		"--defined-only", "--demangle", "--extern-only", "--format=bsd", "--format=posix", "--no-sort", "--portability", "--print-file-name", "--undefined-only",
+	}},
+	"objdump": {"afhw", []string{"--archive-headers", "--file-headers", "--headers", "--section-headers", "--wide"}},
+	"readelf": {"SWs", []string{"--section-headers", "--sections", "--symbols", "--syms", "--wide"}},
+}
+
+// outlinesSuffice is whether an inspector tells no more than what is in outlines.
+func outlinesSuffice(name string, args []string) bool {
+	options := outlineOptions[inspectors.FindStringSubmatch(name)[2]]
+	return !slices.ContainsFunc(args, func(a string) bool {
+		switch {
+		case strings.HasPrefix(a, "--"):
+			return !slices.Contains(options.long, a)
+		case strings.HasPrefix(a, "-"):
+			return strings.Trim(a[1:], options.short) != ""
+		}
+		return strings.HasPrefix(a, "@")
+	})
 }
 
 // inspectable returns what an argument consists of, or nil if it isn't the name of a file with

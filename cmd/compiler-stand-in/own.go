@@ -31,6 +31,21 @@ func (s *standIn) provided(name string) string {
 	return filepath.Join(s.directory, "programs", name)
 }
 
+// given returns the path of what something else created for a recipe, if it did and that
+// suffices. That's always the case for the outline of a map.
+func (s *standIn) given(name string, r *units.Recipe) string {
+	if s.isProvided(name) {
+		return s.provided(name)
+	}
+	outline := filepath.Join(s.directory, "outlines", name)
+	if s.outlined || r.Part == units.PartMap {
+		if _, err := os.Stat(outline); err == nil {
+			return outline
+		}
+	}
+	return ""
+}
+
 // isProvided is whether something else created the output of a recipe.
 func (s *standIn) isProvided(name string) bool {
 	_, err := os.Stat(s.provided(name))
@@ -60,7 +75,21 @@ func (s *standIn) askFor(name string, maximum int) error {
 	if len(recipes) <= maximum {
 		return nil
 	}
-	if err := appendLines(s.state("needed_programs"), name); err != nil {
+	r, err := s.load(name)
+	if err != nil {
+		return err
+	}
+	list := "needed_programs"
+	if r.Part == units.PartMap {
+		described, err := s.load(r.Inputs[0].Recipes[0])
+		if err != nil {
+			return err
+		}
+		if described.Partial {
+			list = "inspected"
+		}
+	}
+	if err := appendLines(s.state(list), name); err != nil {
 		return err
 	}
 	return fmt.Errorf("needs a program that %d files get compiled for", len(recipes))

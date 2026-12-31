@@ -27,10 +27,31 @@ import (
 //
 // The same goes for programs that tell what is in objects, like nm, and for what the linker
 // describes its output in, if the build does something with that. That's the case for the C
-// library. The first dry run then goes on as if these had nothing in them.
+// library. The first dry run then goes on as if these had nothing in them. Most of that only
+// takes an outline of objects, with the names of sections and symbols. An edit of a source
+// hardly ever changes these, so it doesn't repeat the second dry run.
 
-// ownPrograms is where that artifact has them.
-const ownPrograms = "programs"
+// Where that artifact has them.
+const (
+	ownPrograms = "programs"
+	outlines    = "outlines"
+)
+
+// identifiers are those of what the first dry run found, by the ones in placeholders.
+type identifiers struct {
+	// Programs is what the artifact has, and Outlines what it has an outline of.
+	Programs map[string]string `json:"programs"`
+	Outlines map[string]string `json:"outlines"`
+	// Objects is all that got compiled for these.
+	Objects map[string]string `json:"objects"`
+}
+
+// known returns those of which the actual output is there.
+func (i *identifiers) known() map[string]string {
+	result := maps.Clone(i.Objects)
+	maps.Copy(result, i.Programs)
+	return result
+}
 
 // stagePrograms gives the stand-in those that there are, or has it ask for these.
 func (d *dryRun) stagePrograms() error {
@@ -41,13 +62,15 @@ func (d *dryRun) stagePrograms() error {
 	if programs.Identifiers == "" {
 		return os.WriteFile(d.Directory+"/ask", nil, 0o644)
 	}
-	var identifiers map[string]string
-	if err := pyjson.ReadFile(programs.Identifiers, &identifiers); err != nil {
+	var found identifiers
+	if err := pyjson.ReadFile(programs.Identifiers, &found); err != nil {
 		return err
 	}
-	for recipe, id := range identifiers {
-		if err := files.Copy(programs.Directory+"/"+id, d.Directory+"/programs/"+recipe); err != nil {
-			return err
+	for directory, ids := range map[string]map[string]string{ownPrograms: found.Programs, outlines: found.Outlines} {
+		for recipe, id := range ids {
+			if err := files.Copy(programs.Directory+"/"+directory+"/"+id, d.Directory+"/"+directory+"/"+recipe); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -113,12 +136,23 @@ func (d *dryRun) needsPrograms(needed []string) (bool, error) {
 // goesOn returns whether to run other commands after one fails. That's the case if something
 // has to tell what is in objects first, as the others may want that for more of them.
 func (d *dryRun) goesOn() (bool, error) {
-	needed, err := lines(d.Directory + "/state/needed_programs")
-	if err != nil || len(needed) == 0 {
+	needed, inspected, err := d.asked()
+	if err != nil || len(needed)+len(inspected) == 0 {
 		return false, err
 	}
 	needsPrograms, err := d.needsPrograms(needed)
 	return !needsPrograms, err
+}
+
+// asked returns the recipes that the stand-in needs the output of, and those that it just needs
+// an outline of.
+func (d *dryRun) asked() (needed, inspected []string, err error) {
+	needed, err = lines(d.Directory + "/state/needed_programs")
+	if err != nil {
+		return nil, nil, err
+	}
+	inspected, err = lines(d.Directory + "/state/inspected")
+	return needed, slices.DeleteFunc(inspected, func(name string) bool { return slices.Contains(needed, name) }), err
 }
 
 func (d *dryRun) stored(recipe string) (*units.Recipe, error) {
@@ -132,8 +166,8 @@ func (d *dryRun) stored(recipe string) (*units.Recipe, error) {
 
 // convertPrograms writes the units of all that the element linked, if it needs any of that.
 func (d *dryRun) convertPrograms() (bool, error) {
-	needed, err := lines(d.Directory + "/state/needed_programs")
-	if err != nil || len(needed) == 0 {
+	needed, inspected, err := d.asked()
+	if err != nil || len(needed)+len(inspected) == 0 {
 		return false, err
 	}
 	needsPrograms, err := d.needsPrograms(needed)
@@ -152,34 +186,48 @@ func (d *dryRun) convertPrograms() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	identifiers := map[string]string{}
-	if err := os.MkdirAll(d.Output+"/interface/files/"+ownPrograms, 0o755); err != nil {
-		return false, err
-	}
+	found := &identifiers{Programs: map[string]string{}, Outlines: map[string]string{}}
 	result := &introspect.Interface{Directory: d.Output + "/interface", Placeholders: map[string]string{}}
 	for _, recipe := range wanted {
-		id, err := writer.AddProgram(ownPrograms, recipe)
+		err := d.addProgram(writer, result, ownPrograms, recipe, found.Programs)
 		if err != nil {
 			if slices.Contains(needed, recipe) {
 				return false, err
 			}
 			// Such as one that a test deleted the objects of.
 			d.Log("This won't have the output of %s: %v", recipe, err)
+		}
+	}
+	for _, recipe := range inspected {
+		if found.Programs[recipe] != "" {
 			continue
 		}
-		identifiers[recipe] = id
-		name := ownPrograms + "/" + id
-		result.Placeholders[name] = "file"
-		if err := files.WriteProgram(result.Directory+"/files/"+name, ""); err != nil {
+		if err := d.addProgram(writer, result, outlines, recipe, found.Outlines); err != nil {
 			return false, err
 		}
 	}
+	found.Objects = writer.Compiled()
 	return true, errors.Join(
 		writer.Close(),
-		pyjson.WriteFile(d.Output+"/programs.json", identifiers),
+		pyjson.WriteFile(d.Output+"/programs.json", map[string]map[string]string{"programs": found.Programs, "outlines": found.Outlines, "objects": found.Objects}),
 		pyjson.WriteFile(result.Directory+"/tree.json", map[string]any{"directories": []string{}, "links": map[string]string{}}),
 		pyjson.WriteFile(result.Directory+"/public.json", map[string]any{}),
 		result.Write(nil),
+	)
+}
+
+// addProgram adds what a recipe creates to a directory of the artifact.
+func (d *dryRun) addProgram(writer *units.Writer, result *introspect.Interface, directory, recipe string, ids map[string]string) error {
+	id, err := writer.AddProgram(directory, recipe, directory == outlines)
+	if err != nil {
+		return err
+	}
+	ids[recipe] = id
+	name := directory + "/" + id
+	result.Placeholders[name] = "file"
+	return errors.Join(
+		os.MkdirAll(result.Directory+"/files/"+directory, 0o755),
+		files.WriteProgram(result.Directory+"/files/"+name, ""),
 	)
 }
 

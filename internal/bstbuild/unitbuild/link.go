@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/actionbox"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
@@ -34,6 +35,8 @@ type LinkInputs struct {
 	Crates [][]string
 	// Programs has those that the element itself built before, by their identifier.
 	Programs string
+	// Earlier has the objects that it compiled for these, like Objects.
+	Earlier []string
 }
 
 type linker struct {
@@ -94,13 +97,8 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 	if err := l.addCrates(in.Crates); err != nil {
 		return err
 	}
-	if in.Programs != "" {
-		if err := files.Visit(in.Programs, func(id string, _ fs.DirEntry) error {
-			l.created[id] = in.Programs + "/" + id
-			return nil
-		}); err != nil {
-			return err
-		}
+	if err := l.addEarlier(in); err != nil {
+		return err
 	}
 	built := map[string]string{}
 	var failures []error
@@ -110,7 +108,10 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 			built[name] = in.Installed + "/" + file.Source
 			continue
 		}
-		if built[name], err = l.install(&file); err != nil {
+		if built[name], err = l.install(&file); err == nil && file.Outline {
+			err = l.outline(&file, built[name])
+		}
+		if err != nil {
 			// Others tend to fail for other reasons, and it takes long to get here.
 			if failures = append(failures, fmt.Errorf("%s: %w", name, err)); len(failures) == maximumFailures {
 				break
@@ -126,6 +127,24 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 	}
 	maps.Copy(built, records)
 	return assemble.Assemble(in.Interface, built, output)
+}
+
+// addEarlier adds what the element created for its conversion.
+func (l *linker) addEarlier(in *LinkInputs) error {
+	for _, directory := range in.Earlier {
+		if err := files.Visit(directory, func(name string, _ fs.DirEntry) error {
+			if id, ok := strings.CutSuffix(name, ".o"); ok {
+				l.created[id] = directory + "/" + name
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return files.Visit(in.Programs, func(id string, _ fs.DirEntry) error {
+		l.created[id] = in.Programs + "/" + id
+		return nil
+	})
 }
 
 // addCrates adds the outputs of crates that something else than another one uses.
@@ -248,6 +267,21 @@ func (l *linker) install(file *units.Installed) (string, error) {
 	}
 	_, err = l.run("/", r.Environment, slices.Concat([]string{strip, "--enable-deterministic-archives"}, file.Strip, []string{outputs + "/" + name})...)
 	return l.output(name), err
+}
+
+// outline replaces something by an outline of it, if that is possible.
+func (l *linker) outline(file *units.Installed, name string) error {
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	if r := l.recipes[file.Input.Recipes[0]]; r != nil && r.Part == units.PartMap {
+		data = binaries.OutlineMap(data)
+	} else if data, err = binaries.Outline(data); err != nil {
+		// The actual one has the same names.
+		return nil
+	}
+	return os.WriteFile(name, data, 0o644)
 }
 
 // create returns the paths outside of the sandbox of what an input consists of. An object

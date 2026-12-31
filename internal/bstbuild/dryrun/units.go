@@ -29,9 +29,11 @@ func (d *dryRun) convertToUnits() error {
 		return err
 	}
 	if d.Options.Programs != nil && d.Options.Programs.Identifiers != "" {
-		if err := pyjson.ReadFile(d.Options.Programs.Identifiers, &writer.Known); err != nil {
+		var found identifiers
+		if err := pyjson.ReadFile(d.Options.Programs.Identifiers, &found); err != nil {
 			return err
 		}
+		writer.Known = found.known()
 	}
 	d.Stage.Forget()
 	result, err := d.CollectInstalled()

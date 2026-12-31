@@ -84,11 +84,8 @@ func (s *standIn) compilations(names ...string) (map[string]*units.Recipe, error
 			return nil
 		}
 		seen[name] = true
-		if s.isProvided(name) {
-			return nil
-		}
 		r, err := s.load(name)
-		if err != nil {
+		if err != nil || s.given(name, r) != "" {
 			return err
 		}
 		if r.Compiler != "" || r.Crate != nil {
@@ -230,16 +227,26 @@ func replaceContents(path, name, actual string) error {
 	return os.Rename(temporary, path)
 }
 
-// create returns the path of the actual file that a recipe is for.
+// create returns the path of the actual file that a recipe is for. For an inspector that can be
+// one that consists of outlines.
 func (s *standIn) create(name string) (string, error) {
-	directory := s.state("actual", name)
 	r, err := s.load(name)
 	if err != nil {
 		return "", err
 	}
+	given := s.given(name, r)
+	if s.outlined && !r.Partial && given == "" {
+		actual := *s
+		actual.outlined = false
+		return actual.create(name)
+	}
+	directory := s.state("actual", name)
+	if s.outlined {
+		directory = s.state("outlined", name)
+	}
 	if r.Part == units.PartMap {
-		if s.isProvided(name) {
-			return s.provided(name), nil
+		if given != "" {
+			return given, nil
 		}
 		created, err := s.create(r.Inputs[0].Recipes[0])
 		return filepath.Join(filepath.Dir(created), units.PartMap), err
@@ -270,14 +277,14 @@ func (s *standIn) create(name string) (string, error) {
 		return output, nil
 	}
 	temporary := filepath.Join(directory, "temporary")
-	if s.isProvided(name) {
-		if err := copyProgram(s.provided(name), temporary); err != nil {
+	if given != "" {
+		if err := copyProgram(given, temporary); err != nil {
 			return "", err
 		}
 		return output, os.Rename(temporary, output)
 	}
 	// Look for the assembler and archiver that the driver uses.
-	s = &standIn{directory: s.directory, root: s.root, driver: r.Driver}
+	s = &standIn{directory: s.directory, root: s.root, driver: r.Driver, outlined: s.outlined}
 	switch {
 	case r.Crate != nil:
 		err = s.compileCrate(r, directory, temporary)

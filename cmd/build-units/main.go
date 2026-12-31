@@ -18,6 +18,8 @@
 //	staged     the names of elements that the compiler consists of
 //	sandbox    a file with the layout and artifacts of just those, as for run-in-sandbox
 //	installed, libraries, objects   what link gets from the others
+//	programs   the artifact with what the element built for its conversion, if any
+//	earlier    objects of what it built that from
 //	crates     the outputs of the command with that name, by round. For collect, just of earlier ones
 //	rounds     the number of all rounds
 //
@@ -50,6 +52,7 @@ type options struct {
 	Libraries string              `json:"libraries"`
 	Objects   []string            `json:"objects"`
 	Programs  string              `json:"programs"`
+	Earlier   []string            `json:"earlier"`
 	Crates    [][]string          `json:"crates"`
 	Rounds    int                 `json:"rounds"`
 }
@@ -130,7 +133,7 @@ func (o *options) run(command string, arguments []string) error {
 		return err
 	}
 	return unitbuild.Link(box, root, rootfs, &unitbuild.LinkInputs{
-		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects, Crates: o.Crates, Programs: o.programs(),
+		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects, Crates: o.Crates, Programs: o.programs(), Earlier: o.Earlier,
 	}, arguments[1])
 }
 

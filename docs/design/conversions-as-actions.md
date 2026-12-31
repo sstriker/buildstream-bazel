@@ -474,8 +474,16 @@ actions have the ones of these that the element depends on in their sandbox as w
 objects the loader of programs needs, and compiles those once more with other options. It also
 asks `objdump` which functions are there but do nothing, and lists these in a header. GCC does
 something like that with `nm`. Placeholders can't tell any of this, so the first conversion
-asks for the actual objects, or for what the linker writes, and goes on as if there is nothing
+asks for these objects, or for what the linker writes, and goes on as if there is nothing
 in them. The second conversion gets these. So such elements are in `runs_programs` as well.
+
+It usually only gets an outline of an object: another object with the same sections and symbols,
+but without what is in these, and without most addresses and sizes. That is enough to list
+names with `objdump -h`, `nm` or `readelf -s`. Most edits of a source keep these names, so the
+outline stays the same and the second conversion doesn't repeat. With an option that needs
+more, like `objdump -d` or `nm -n`, it gets the actual objects. The limitation is that a build
+which does something with the numbers of `nm` or `objdump -h` for an object gets wrong ones.
+
 The stand-in takes the place of these tools only there. It doesn't ask about programs and
 libraries, as builds just check these.
 

@@ -47,6 +47,8 @@ type Installed struct {
 	Source string `json:"source,omitempty"`
 	// Input is what has been compiled or linked otherwise.
 	Input *Input `json:"input,omitempty"`
+	// Outline is whether the names of sections and symbols suffice.
+	Outline bool `json:"outline,omitempty"`
 	// Strip has the options of strip for that.
 	Strip []string `json:"strip,omitempty"`
 	// Runpath is nil if commands didn't change that.
@@ -103,13 +105,14 @@ type Writer struct {
 	Replaced  map[string][]byte
 	Known     map[string]string
 	ids       map[string]string
+	compiled  map[string]string
 }
 
 // NewWriter creates the directory. State is the one in which compiler-stand-in stored
 // recipes and contents.
 func NewWriter(directory, state, root string, locate func(name string) (File, error)) (*Writer, error) {
 	return &Writer{
-		Directory: directory, State: state, Locate: locate, ids: map[string]string{},
+		Directory: directory, State: state, Locate: locate, ids: map[string]string{}, compiled: map[string]string{},
 		Index: Index{Root: root, Files: map[string]File{}, Headers: map[string][]string{}, Installed: map[string]Installed{}},
 	}, os.MkdirAll(directory, 0o755)
 }
@@ -123,11 +126,17 @@ func (w *Writer) Close() error {
 	return os.WriteFile(w.Directory+"/units.json", data, 0o644)
 }
 
-// AddProgram adds the output of a recipe as if it got installed, and returns its identifier.
-func (w *Writer) AddProgram(directory, recipe string) (string, error) {
+// Compiled returns the identifiers of recipes that compile a file, by the ones in placeholders.
+func (w *Writer) Compiled() map[string]string {
+	return w.compiled
+}
+
+// AddProgram adds the output of a recipe, or an outline of that, as if it got installed. It
+// returns its identifier.
+func (w *Writer) AddProgram(directory, recipe string, outline bool) (string, error) {
 	id, err := w.addRecipe(recipe)
 	if err == nil {
-		w.Index.Installed[directory+"/"+id] = Installed{Input: &Input{Path: id, Recipes: []string{id}}}
+		w.Index.Installed[directory+"/"+id] = Installed{Input: &Input{Path: id, Recipes: []string{id}}, Outline: outline}
 	}
 	return id, err
 }
@@ -276,6 +285,9 @@ func (w *Writer) addRecipe(name string) (string, error) {
 	}
 	id, err := w.write(&r)
 	w.ids[name] = id
+	if r.Compiler != "" {
+		w.compiled[name] = id
+	}
 	return id, err
 }
 

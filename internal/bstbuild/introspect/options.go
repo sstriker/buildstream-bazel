@@ -121,9 +121,9 @@ type Options struct {
 // Programs has those of an element that something else created. The first of two dry runs has
 // none, and yields units for what the element links. The second one gets these.
 type Programs struct {
-	// Directory has each, by its identifier in units.
+	// Directory has each, by its identifier in units, in a directory for its kind.
 	Directory string `json:"directory"`
-	// Identifiers is a file with these, by the ones in placeholders.
+	// Identifiers is a file with these, by kind and the ones in placeholders.
 	Identifiers string `json:"identifiers"`
 }
 

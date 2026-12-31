@@ -256,10 +256,11 @@ def _converted_element_impl(ctx):
         return rounds
 
     def compile(prefix, compiler, converted, programs):
-        """Compiles and links what a conversion found, and returns the artifact with that."""
+        """Compiles and links what a conversion found, and returns the artifact with that, and the objects."""
         installed, libraries = directory(prefix + "installed"), directory(prefix + "libraries")
         groups = [directory("{}group_{}".format(prefix, i)) for i in range(ctx.attr.groups)]
         own = [programs.artifact] if programs else []
+        earlier = programs.objects if programs else []
         common = {
             "attempts": [c.path for c in converted],
             "layout": element["layout"],
@@ -299,6 +300,7 @@ def _converted_element_impl(ctx):
         file = options(prefix + "link_options", {
             "attempts": common["attempts"],
             "crates": [[r.path for r in results] for results in crates],
+            "earlier": [o.path for o in earlier],
             "installed": installed.path,
             "libraries": libraries.path,
             "objects": [o.path for o in objects],
@@ -310,11 +312,11 @@ def _converted_element_impl(ctx):
             "Link",
             ctx.file._build_units,
             ["link", file.path, rootfs, artifact.path],
-            [file, installed, libraries] + own + converted + objects + [r for results in crates for r in results] + compiler.inputs,
+            [file, installed, libraries] + own + earlier + converted + objects + [r for results in crates for r in results] + compiler.inputs,
             [artifact],
             environment = ctx.attr.environment,
         )
-        return artifact
+        return struct(artifact = artifact, objects = objects)
 
     compiler = compiler_of("sandbox", ctx.attr.compiler)
     programs = None
@@ -322,14 +324,15 @@ def _converted_element_impl(ctx):
         # It builds a compiler and uses that. So there is a conversion to get to know what the
         # compiler consists of, and one that can run it.
         first = convert("programs", struct(artifact = None, attempts = []))
-        programs = struct(artifact = compile("programs_", compiler, first, None), attempts = first)
+        built = compile("programs_", compiler, first, None)
+        programs = struct(artifact = built.artifact, attempts = first, objects = built.objects)
 
         # The one that it builds can use others, such as the assembler.
         compiler = compiler_of("own_sandbox", ctx.attr.compiler + ctx.attr.used_by_own_compiler)
     converted = convert("convert", programs)
     interface = directory("interface")
     run("Interface", ctx.file._convert_in_steps, ["interface", interface.path] + [c.path for c in converted], converted, [interface])
-    artifact = compile("", compiler, converted, programs)
+    artifact = compile("", compiler, converted, programs).artifact
     return [
         DefaultInfo(files = depset([artifact])),
         BstElementInfo(artifact = artifact, attempts = [narrowed] + (programs.attempts if programs else converted), interface = interface),

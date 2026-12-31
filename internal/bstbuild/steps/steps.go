@@ -262,7 +262,7 @@ func (a *attempt) writeOptions() error {
 	if a.Programs != nil {
 		programs := map[string]any{"directory": "", "identifiers": ""}
 		if final := Final(a.Programs.Attempts); artifact.Exists(final + "/result/programs.json") {
-			programs["directory"] = a.absolute(a.Programs.Artifact + "/files/programs")
+			programs["directory"] = a.absolute(a.Programs.Artifact + "/files")
 			programs["identifiers"] = a.absolute(final + "/result/programs.json")
 		}
 		a.Options["programs"] = programs
