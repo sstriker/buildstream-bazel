@@ -38,7 +38,7 @@ transition cleanly.
   - **First:** make edits incremental, as `docs/architecture.md` describes. For
     all but compilers, dependents get configured with an interface of the element,
     that has placeholders for what needs to be built. What is left:
-    - Try dry runs (`bonanza/freedesktop_sdk/dry_run.py`), which convert the 430
+    - Try dry runs (`cmd/dry-run-element`), which convert the 430
       elements that use Autotools, Make or scripts without building them, on a
       cluster. So far, that has only been done for 12 projects on a single machine.
       Find out which elements still need a recording, and how often attempts repeat.
@@ -138,13 +138,16 @@ transition cleanly.
   tool, invoke Bonanza once, and get a fine-grained build that is cheap to iterate
   on. Someone else who does so on the same cluster gets cache hits, which still
   needs to be tried by a second person, from a checkout of their own.
-  See [`docs/design/buildstream-project-ruleset.md`](docs/design/buildstream-project-ruleset.md),
-  which also has the order in which to port the scripts of `bonanza/` from Python to Go.
+  See [`docs/design/buildstream-project-ruleset.md`](docs/design/buildstream-project-ruleset.md).
   `bst.project()` loads a project as part of the build. What remains:
   - Measure what it costs on a cluster to find out about the compiler of each element. This has
     only been done for the first few elements of freedesktop-sdk.
   - Convert the elements of freedesktop-sdk that ask Git something with `git-stand-in` on a cluster,
     each in its own sandbox. So far, their questions have been compared outside of these.
+  - Port the remaining scripts of `bonanza/` to Go: `update_needed.py`, and those that create the
+    root file system.
+  - Keep a test that converts and builds a small BuildStream project with Bazel, like the one
+    that the scripts and programs were compared with, in this repository.
   - `inspect-compiler` goes by the names of compilers and what commands mention. An
     element that runs another one than that gets the wrong toolchain, and nothing checks it.
   - `recognize-toolchain` finds out about GCC and Clang only, so a project has to name its

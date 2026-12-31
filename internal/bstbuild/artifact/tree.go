@@ -176,6 +176,11 @@ func Walk(root string, visit func(name string, entry fs.DirEntry) error) error {
 		if err != nil || full == root {
 			return err
 		}
-		return visit(full[len(root)+1:], entry)
+		// The names in "." come without that.
+		name, err := filepath.Rel(root, full)
+		if err != nil {
+			return err
+		}
+		return visit(name, entry)
 	})
 }

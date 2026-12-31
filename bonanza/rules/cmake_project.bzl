@@ -36,10 +36,12 @@ def _cmake_project_impl(rctx):
         "source_subdir": rctx.attr.source_subdir,
         "split_packages": rctx.attr.split_packages,
     }
-    command = ["python3", rctx.path(rctx.attr._convert), json.encode(options)]
+    rctx.file("options.json", json.encode(options))
+    command = ["convert-cmake-project", "options.json"]
     if rctx.attr.imports_manifest:
         command.append(rctx.path(rctx.attr.imports_manifest))
     run_in_rootfs(rctx, command)
+    rctx.delete("options.json")
 
 cmake_project = repository_rule(
     implementation = _cmake_project_impl,
@@ -68,6 +70,5 @@ cmake_project = repository_rule(
         "split_packages": attr.bool(default = True, doc = "Write a BUILD.bazel for each directory."),
         "strip_prefix": attr.string(),
         "url": attr.string(mandatory = True),
-        "_convert": attr.label(default = "//:convert.py"),
     },
 )

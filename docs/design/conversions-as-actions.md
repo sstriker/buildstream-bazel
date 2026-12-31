@@ -112,7 +112,7 @@ Other elements use the outputs in three ways, so there is a directory for each:
 What a conversion runs is in `needed.json` already, by element. A next step is to list
 programs instead, as each is a file of its own now.
 
-Actions run in the sandbox of the element, which `in_sandbox.py` creates from inputs, as
+Actions run in the sandbox of the element, which `run-in-sandbox` creates from inputs, as
 actions for generated files do now. Paths in it don't depend on where the action runs.
 
 ## Compilers are toolchains

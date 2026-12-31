@@ -17,7 +17,7 @@ import (
 
 const usage = `usage: %s [options] <element.json> <sources> <rootfs> <output> [<name>=<path>...]
 
-Paths are those of artifacts, or of interfaces as introspect.py describes. If the
+Paths are those of artifacts, or of interfaces as internal/bstbuild/introspect describes. If the
 element needs more than an interface of any, the output only has needed.json, with
 the names of those to pass artifacts of.
 

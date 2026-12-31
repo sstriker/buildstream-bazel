@@ -72,7 +72,7 @@ def _sdk_cc_config_impl(ctx):
             # before it. --features=-no_debug_info keeps debug information.
             _flags("no_debug_info", _COMPILE, ["-g0"]),
             _flags("sdk_linkopts", _LINK, ctx.attr.linkopts),
-            # The scripts that toolchain.py creates start this group. It
+            # The scripts that create-toolchain creates start this group. It
             # allows libraries to be in any order, and to need each other.
             _flags("library_group", _LINK, ["-Wl,--end-group"]),
         ],

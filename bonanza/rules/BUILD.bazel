@@ -1,8 +1,0 @@
-exports_files([
-    "adjust.py",
-    "compact.py",
-    "convert.py",
-    "convert_element.py",
-    "enter.py",
-    "install.py",
-])

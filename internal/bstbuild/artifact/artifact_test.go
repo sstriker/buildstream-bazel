@@ -1,9 +1,11 @@
 package artifact
 
 import (
+	"io/fs"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -146,5 +148,30 @@ func TestCollectAndStage(t *testing.T) {
 	}
 	if !IsDirectory(staged.Root + "/sub/usr/empty") {
 		t.Error("the empty directory is missing")
+	}
+}
+
+func TestWalk(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("dir/below", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", "dir/below/link"); err != nil {
+		t.Fatal(err)
+	}
+	for root, expected := range map[string][]string{
+		".":   {"dir", "dir/below", "dir/below/link"},
+		"dir": {"below", "below/link"},
+	} {
+		var names []string
+		if err := Walk(root, func(name string, _ fs.DirEntry) error {
+			names = append(names, name)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(names, expected) {
+			t.Errorf("%s has %q", root, names)
+		}
 	}
 }

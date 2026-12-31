@@ -164,50 +164,39 @@ the same way should have the same output, including for questions that nothing h
 
 ## Go instead of Python
 
-The other tools of this repository are in Go. `bonanza/` had 7500 lines of Python, without unit
-tests. Whole builds are in Go now, as `build-element` and `build-image`. Port the rest as
-well:
+Conversions and builds were 7500 lines of Python, without unit tests. Now all of these are in
+Go, like the other tools of this repository:
 
-- Conversions no longer need the Python of `ubuntu_rootfs`, so that a new version of that
+- Conversions don't need the Python of `ubuntu_rootfs`, so that a new version of that
   doesn't repeat all of them.
-- What the scripts have in common with Go programs, such as reading what `build-tracer`
-  writes, exists once.
+- What they have in common, such as reading what `build-tracer` writes, exists once.
 - `go test` and the linters cover it.
 
 What stays in Python:
 
 - `resolve.py`, for as long as BuildStream loads the project.
+- `compositions.py`, which `resolve.py` uses.
 - `backend.py` of `convert-element-pyproject`, as it calls the build backend of a project,
   inside of the Python that the project uses.
 
 **Many small programs, instead of one.** Each program is an input of everything that it
-builds. In one program, an edit of any part would repeat all builds. Now, each repository
-only has the modules that it uses. The equivalent is a program for each of these, that
-imports as little as possible. `integration-replay` is an example. The binary only changes
-if a package that it imports does.
+builds. With one program, an edit of any part would repeat all builds. So there is one for each
+kind of repository or action, that imports as little as possible. Its binary only changes if a
+package that it imports does.
 
-**The order matters**, as replacing a script repeats what it has built:
+The output for elements of freedesktop-sdk and test projects is the same as that of the
+scripts. So a build repeats conversions once, but only targets whose `BUILD` files change.
 
-| Step | Lines of Python | Repeats |
-| --- | --- | --- |
-| 1. Conversions: `introspect`, `dry_run`, `configure`, `narrow`, `integration`, `convert_element` and others | 4400 | Conversions, but only targets whose `BUILD` files change |
-| 2. The scripts that people run, and those of the root file system | 600 | Nothing |
-
-Until then, `build_element.py`, `partial_build.py`, `namespaces.py`, `record.py`, `images.py` and
-`interfaces.py` have parts of `internal/bstbuild` as well, as conversions use these. A
-change of one has to be made in both.
-
-Each program has to yield the same as the script that it replaces. For conversions, that is
-the output for real elements of freedesktop-sdk.
+What remains are 600 lines of scripts that people run, like `update_needed.py`, and those that
+create the root file system. Porting these doesn't repeat anything.
 
 ## Steps
 
 1. Try all of this on a cluster, with a small set of elements. After that, have
    freedesktop-sdk load without its `elements.json`.
-2. Port conversions to Go.
-3. Give the rules a module of their own, `rules_buildstream`, apart from the settings of
+2. Give the rules a module of their own, `rules_buildstream`, apart from the settings of
    freedesktop-sdk.
-4. Consider the loader in Go.
+3. Consider the loader in Go.
 
 A project of eight elements builds with Bazel, without anything but `bst.project()`. It has a
 junction, a patch, a library with a filter, a program that uses it and an image. Neither the

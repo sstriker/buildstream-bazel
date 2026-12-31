@@ -29,7 +29,7 @@ type Artifact struct {
 
 // Marker is what files start with that some programs get instead of their contents.
 // What follows tells which file it is, so that build-tracer can tell which are used.
-const Marker = "narrow.py left out the contents of "
+const Marker = "narrow-sources left out the contents of "
 
 // Interface describes the placeholders in the interface of an element.
 type Interface struct {

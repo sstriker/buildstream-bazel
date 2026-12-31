@@ -1,6 +1,6 @@
 # Configuring as a step of its own
 
-Status: implemented by `configure.py` and `configured_element()`, and tried with eight
+Status: implemented by `configure-element` and `configured_element()`, and tried with eight
 projects on a single machine, but not on a cluster yet. For how conversions work, see
 [`bonanza/README.md`](../../bonanza/README.md#how-it-works).
 
@@ -54,7 +54,7 @@ These are repository rules, like the other steps.
 | Header of the project | All | All but `configure`, unless it reads that header |
 | Code that the dry run turns out to need (a second or third attempt) | All | All but `configure` |
 | The converter or the stand-ins | All | All but `configure` |
-| The tracer, `configure.py` and what it uses | All | All |
+| The tracer, `configure-element` and what it uses | All | All |
 | `configure.ac`, `Makefile.am` | All | All |
 | Header that a dependency installs | All | All but `configure`, unless it reads that header or needs the library, see below |
 | Compiler, C library | All | All |

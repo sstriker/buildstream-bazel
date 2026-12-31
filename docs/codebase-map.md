@@ -17,6 +17,12 @@ The things you actually run.
 | `converter/cmd/convert-element-pyproject` | The pyproject converter. Static parse of `pyproject.toml` + source-tree walk per build-backend (flit / hatchling / setuptools / poetry-core). |
 | `cmd/convert-element-trace` | Trace-driven converter shared by `kind:autotools` / `make` / `manual` / `script` / `makemaker` / `modulebuild`. Parses execve trace + optional `make -np` db → `cc_library` / `cc_binary`. `--built-tree` converts with the tree of the finished build at hand instead, which yields headers and per-file flags as well; `bonanza/rules` uses that. |
 | `cmd/build-element`, `cmd/build-image` | Build an element of a BuildStream project with its own commands, in a sandbox with the artifacts of others, or with their interfaces until it turns out to need more. `build-image` is for types that combine others. The code is in `internal/bstbuild`: `artifact` stages files, `source` puts sources in place, and `sandbox` runs commands. `bonanza/` uses these. |
+| `cmd/narrow-sources`, `cmd/introspect-element`, `cmd/configure-element`, `cmd/dry-run-element`, `cmd/convert-element` | Convert an element of a BuildStream project without building it: leave out what doesn't matter, run the converter of its build system or a dry run, and write `BUILD` files. See [`../bonanza/README.md`](../bonanza/README.md). |
+| `cmd/configure-headers`, `cmd/filter-interface`, `cmd/compare-interface` | Interfaces of elements: which headers a configure step uses, those of filter elements, and whether one matches what the element installs. |
+| `cmd/convert-integration`, `cmd/plan-integration`, `cmd/create-index`, `cmd/compare-image` | Integration commands as actions, see [`design/artifacts-from-targets.md`](design/artifacts-from-targets.md). |
+| `cmd/run-in-sandbox`, `cmd/copy-listed` | Used by these actions. |
+| `cmd/create-toolchain`, `cmd/create-rust-toolchain` | Make a compiler that elements consist of usable without a sandbox. |
+| `cmd/convert-cmake-project`, `cmd/install-cmake-project` | Convert or install a CMake project of the corpus, for `bonanza/`. |
 | `cmd/stage-cargo2`, `cmd/stage-go-mod-vendor` | Put sources of kinds in place that `build-element` doesn't know, which looks for `stage-<kind>`. |
 | `cmd/fetch-container-image` | Downloads the layers of a container image that is a source of an element. |
 | `cmd/compiler-stand-in` | Takes the place of GCC's subprograms (`cc1`, `cc1plus`, `collect2`), by way of `COMPILER_PATH`. Also takes the place of tools like Bison that a recognizer has a `stand_in()` for. Lets the commands of a project run without compiling anything, with placeholders that compile themselves if the build runs them. `build-tracer` and `convert-element-trace` turn that into targets. `bonanza/freedesktop_sdk/dry_run.py` uses it. |
@@ -47,6 +53,9 @@ The things you actually run.
 
 | Package | Role |
 |---|---|
+| `internal/bstbuild` | What builds and converts elements of BuildStream projects. Programs only import the packages below it that they need. |
+| `internal/buildfile` | Adjusts the `BUILD` files that converters write. |
+| `internal/testtree` | Directories for tests. |
 | `internal/cas` | CAS client + packer + tree (REAPI CAS + ActionCache surface). |
 | `internal/manifest` | Imports-manifest schema; cross-element name → Bazel label resolver. |
 | `internal/element` | `.bst` project loader, dep graph, kind filtering. |

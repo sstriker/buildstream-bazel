@@ -99,7 +99,7 @@ Elements that use CMake, Meson, Cargo or Python get converted from their sources
 asking their build system what it would do:
 
 1. The repository `narrowed_<element>` has the sources without their code, except for
-   files that the build system compiles or reads by itself. See `narrow.py`. Should a
+   files that the build system compiles or reads by itself. See `narrow-sources`. Should a
    converter fail, it gets another try with all code, as `complete_<element>` has.
    Some projects read their own code while they build, for example Cython.
 2. The repository `introspected_<element>` runs the commands of the element, in the
@@ -109,13 +109,13 @@ asking their build system what it would do:
 3. Other elements have that interface in their sandbox, by way of the repository
    `interface_<element>`. Few projects need more while they get configured. If one
    does, for example as it runs a program or checks that a library has a certain
-   function, `introspect.py` notices that. Only then does the dependency get built.
+   function, `introspect-element` notices that. Only then does the dependency get built.
    The same goes for commands that generate code, which run in the repository
-   `sandbox_<element>`: `introspect.py` finds out which programs these use.
+   `sandbox_<element>`: `introspect-element` finds out which programs these use.
 4. The repository `bst_<element>` adds the resulting build files to the sources.
 
 Autotools, Make and scripts can't tell what they would do. Elements that use these get
-converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
+converted from a *dry run*. That takes the same steps, with `dry-run-element` as what
 `introspected_<element>` runs. It runs all commands, but nothing gets compiled:
 
 - `compiler-stand-in` takes the place of the programs that GCC runs: `cc1` and the
@@ -147,7 +147,7 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   to try again, and so on. The third attempt gets all code if it needs more than that. An
   edit of any other file repeats neither.
 - Commands that configure run separately, as `configure` takes most of the time, while
-  its result hardly ever changes. `configured_<element>` runs `configure.py`, with the
+  its result hardly ever changes. `configured_<element>` runs `configure-element`, with the
   sources of `configure_sources_<element>`. Of these only the ones that `configure`
   commonly reads have their contents. All others are a line with a marker and their
   path, which `build-tracer` notices if anything opens one. If so, it takes another
@@ -156,7 +156,7 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   something as well, or change files elsewhere, the dry run runs these after all.
 - The same goes for headers of other elements, by way of `configure_interface_<element>`.
   `configure_headers_<element>` has the contents of those that the scripts of the project
-  mention, and of what these include. See `headers.py`. So an edit of any other header
+  mention, and of what these include. See `configure-headers`. So an edit of any other header
   doesn't run `configure` again either, unless it needs the actual library.
   [The design](../docs/design/configure-step.md) has more on this.
 - A `compose` element without integration commands is the same as a `filter` element for
@@ -185,13 +185,13 @@ that was for compiling programs of the project itself, and which sources nothing
 Programs that take long, and only generate code, are candidates for a recognizer.
 
 If the commands use compiled code in ways that could affect the outcome, for example
-by loading a library that the element builds, `dry_run.py` refuses to convert it.
+by loading a library that the element builds, `dry-run-element` refuses to convert it.
 
 An image is an element of type `compose`: it merges what others install, and runs their
 integration commands on the result. `@integrated_sdk` has the output of these, for example
 `@integrated_sdk//oci/layers/platform`. The repository `integrated_<element>` runs all commands
 on interfaces, with the above stand-ins, so commands that move files or create symlinks
-have done their work. For each index that is missing, `integration.py` declares an
+have done their work. For each index that is missing, `plan-integration` declares an
 action. It only has the files that the program would read as input, and the elements that it
 needs to run. So an edit of a `.desktop` file only repeats `update-desktop-database`.
 `ldconfig` and programs that load plugins read libraries, which have to be built for these.
@@ -208,7 +208,7 @@ Elements that a converter refuses, which `conversion/report.json` states, need t
 built to find out how. So do the compilers themselves, which mostly use what they build:
 
 1. The repository `built_<element>` builds the element with its own commands.
-   `build-tracer` records what gets executed and read, and `record.py` stores that
+   `build-tracer` records what gets executed and read, and `build-element` stores that
    together with the files that got generated. The elements in the sandbox are
    provided by the repositories `artifact_<element>`, which only refer to the files
    that these install. Recordings can differ if an element gets built again, even if
@@ -221,7 +221,7 @@ built to find out how. So do the compilers themselves, which mostly use what the
    interface of doesn't repeat their builds, and it needn't be built for these either.
 
    If the file doesn't tell about an element yet, it gets built with the artifacts of
-   others, and `build-element` finds out what it uses of these. `compare.py` then also
+   others, and `build-element` finds out what it uses of these. `compare-interface` then also
    checks that the interfaces of these have the same as what they install, other than
    placeholders. Neither happens for what the file does tell about. For those that it
    lists as `partly_known`, it lacks which elements that use Autotools, Make or scripts
@@ -238,7 +238,7 @@ built to find out how. So do the compilers themselves, which mostly use what the
    which other elements were used, so only the repositories of those get
    requested. As it is not the one that builds the element, changes to the
    converter don't repeat any recordings.
-3. `rules/convert_element.py` applies the recorded changes to the sources, and has
+3. `convert-element` applies the recorded changes to the sources, and has
    `convert-element-trace` create the build file.
 
 Elements without any code to compile only consist of what they install. The same
@@ -262,7 +262,7 @@ identical, so there is no need to convert it again, and only takes a run of Biso
 compilation and linking. That Bonanza doesn't repeat the conversion has yet to be
 confirmed on a cluster.
 
-A new commit has the same effect, as `narrow.py` leaves out the Git repository.
+A new commit has the same effect, as `narrow-sources` leaves out the Git repository.
 That's not possible if any of the project's build files or scripts mention Git, as
 the version may depend on it. The conversion of that element then repeats, but
 not those of its dependents, unless what it installs differs.
@@ -335,7 +335,7 @@ the same compiler. See [`docs/design/toolchains.md`](../docs/design/toolchains.m
 `@compilers_sdk//components/ninja` has what the first of these finds for an element. There is
 a toolchain in `@sdk_toolchains` for each element that builds something, and an execution
 platform in `stages`. Targets have the constraint of their compiler in `exec_compatible_with`,
-so that a single build can use all of them. `toolchain.py` makes a compiler usable outside of
+so that a single build can use all of them. `create-toolchain` makes a compiler usable outside of
 its sandbox. Only the compilers that a build needs get inspected and assembled.
 
 To see which flags targets have, without compiling anything:
@@ -361,7 +361,7 @@ bonanza_bazel query --output=build 'kind("cc_.* rule", deps(@converted_sdk//comp
 
 ## Differences between Bonanza and Bazel
 
-The converter's output is meant for Bazel. `rules/convert.py` adjusts it where
+The converter's output is meant for Bazel. `convert-cmake-project` adjusts it where
 Bonanza differs:
 
 - Converted projects are external repositories. Commands that refer to files by

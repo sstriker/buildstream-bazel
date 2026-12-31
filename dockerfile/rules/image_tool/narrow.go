@@ -10,7 +10,7 @@ import (
 
 // The converters ask the build system what it would run. That doesn't depend on
 // the code in source files, so an edit of one needn't repeat a conversion: see
-// "Edit scenarios" in docs/architecture.md. bonanza/freedesktop_sdk/narrow.py
+// "Edit scenarios" in docs/architecture.md. cmd/narrow-sources
 // does the same for elements, so a fix of these expressions may apply to both.
 var (
 	codeFile = regexp.MustCompile(`\.(?:c|cc|cpp|cxx|c\+\+|C|m|mm|s|S|asm)$`)

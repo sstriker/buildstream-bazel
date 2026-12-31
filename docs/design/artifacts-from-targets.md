@@ -191,7 +191,7 @@ element consists of, and the integration commands take the place of the build. T
 runs these, so conditions, loops, moves and symlinks need no special treatment. The
 programs in the table are what stand-ins take the place of. `internal/recognize` has these
 for Bison and the like: a function that tells which files a program would write. The
-outcome is the changes to the tree, as `record.py` lists them, and a rule for each
+outcome is the changes to the tree, as `build-element` records them, and a rule for each
 placeholder that remains.
 
 This has been tried with the 21 commands of `sdk-image`, on a tree in which files only
@@ -222,7 +222,7 @@ A `compose` element then consists of the maps of its elements, without the domai
 excludes, and the outputs of these actions. An action only puts files together if
 something needs these in one place, such as `flatpak_image`.
 
-`integration.py` does this. A test image has 9 indexes. Of these, 8 are from the actual
+`plan-integration` does this. A test image has 9 indexes. Of these, 8 are from the actual
 programs: `ldconfig`, `xmlcatalog`, `install-info`, `update-mime-database`,
 `gtk-update-icon-cache`, `update-desktop-database`, `fc-cache` and `gio-querymodules`. The
 other is from a small program in place of `glib-compile-schemas`, which an element of the test
@@ -261,7 +261,7 @@ list of files that it writes. Otherwise the edit of one recognizer would repeat 
 
 `flatpak_image`, `collect_integration` and `script` elements now run as repository rules.
 Run the same scripts as actions, with the maps of the elements that they consist of.
-`in_sandbox.py` already does so for programs that generate code, for which it needs user
+`run-in-sandbox` already does so for programs that generate code, for which it needs user
 namespaces.
 
 The same goes for elements that run commands, but don't compile anything, and that no

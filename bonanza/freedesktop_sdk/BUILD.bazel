@@ -11,13 +11,9 @@ platform(
 )
 
 exports_files([
-    "build_element.py",
     "buildstream.json",
     "compositions.py",
     "elements.json",
-    "namespaces.py",
     "needed.json",
     "resolve.py",
-    "rust_toolchain.py",
-    "toolchain.py",
 ])

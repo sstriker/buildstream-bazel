@@ -1,6 +1,5 @@
 """A repository with a compiler of the project, for use without a sandbox."""
 
-load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
 load(":element_compiler.bzl", "read_toolchain")
@@ -57,16 +56,14 @@ def _sdk_toolchain_impl(rctx):
         [location, [name for name in names if name in toolchain["providers"]]]
         for location, names in json.decode(rctx.attr.layout)
     ]))
-    python = rootfs_python(rctx.path(rctx.attr._enter))
 
     # Don't use the rootfs as the root directory: mounting the repository and
     # artifacts there would prevent creating hard links to files.
     result = rctx.execute(
-        python.command + [rctx.path(rctx.attr.script), "layout.json", ",".join(toolchain["links"]), "toolchain"] + [
+        [rctx.path(rctx.attr.program), "layout.json", ",".join(toolchain["links"]), "toolchain"] + [
             "{}={}".format(name, artifact_path(rctx, Label(rctx.attr.dependencies[name])))
             for name in toolchain["providers"]
         ],
-        environment = python.environment,
         timeout = 1800,
     )
     if result.return_code != 0:
@@ -87,9 +84,8 @@ sdk_toolchain = repository_rule(
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element_name": attr.string(mandatory = True, doc = "The element that it is named after."),
         "layout": attr.string(mandatory = True, doc = "The layout of the sandbox of that element."),
-        "script": attr.label(mandatory = True, doc = "The path of toolchain.py."),
+        "program": attr.label(mandatory = True, doc = "The program create-toolchain."),
         "stage": attr.string(mandatory = True, doc = "The name of the compiler."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )
 

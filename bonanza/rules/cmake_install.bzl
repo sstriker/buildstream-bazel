@@ -17,7 +17,7 @@ def _cmake_install_impl(rctx):
         rctx.execute(["mv", "src", "prefix"])
         rctx.file("BUILD.bazel", "")
         return
-    run_in_rootfs(rctx, ["python3", rctx.path(rctx.attr._install), "src", "prefix", rctx.attr.destination] + rctx.attr.defines)
+    run_in_rootfs(rctx, ["install-cmake-project", "src", "prefix", rctx.attr.destination] + rctx.attr.defines)
     rctx.delete("src")
     rctx.file("BUILD.bazel", "")
 
@@ -30,6 +30,5 @@ cmake_install = repository_rule(
         "sha256": attr.string(mandatory = True),
         "strip_prefix": attr.string(),
         "url": attr.string(mandatory = True),
-        "_install": attr.label(default = "//:install.py"),
     },
 )

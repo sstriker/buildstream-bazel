@@ -7,7 +7,7 @@ them. Its targets include:
                          all libraries and programs that got converted
     installed_headers    a library with the headers that the element installs
 
-In addition it has the directory conversion, which convert_element.py describes.
+In addition it has the directory conversion, which cmd/convert-element describes.
 
 If there is a converter for the build system of an element, that tells how to
 compile it: see introspected_element(). The element doesn't get built if that
@@ -25,36 +25,8 @@ load("@bonanza_freedesktop_sdk//:sources.bzl", "source_directories")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "is_toolchain")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
 load(":compilers.bzl", "read_compiler")
-load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
 load(":introspected_element.bzl", "attempts", "interface_name", "introspection_path")
 load(":names.bzl", "repository_name")
-
-SCRIPTS = "conversion_scripts"
-
-def _scripts_repo_impl(rctx):
-    for file in rctx.attr.files:
-        path = rctx.path(file)
-        rctx.file(path.basename, rctx.read(path))
-    rctx.file("BUILD.bazel", "")
-
-scripts_repo = repository_rule(
-    implementation = _scripts_repo_impl,
-    doc = """Copies of the scripts that convert elements.
-
-Repository rules that run commands depend on all files of the repositories that
-they use. Without this, changing any file of these modules would convert all
-elements again.""",
-    attrs = {
-        "files": attr.label_list(default = [
-            "//:adjust.py",
-            "//:compact.py",
-            "//:convert_element.py",
-            "//:enter.py",
-            "@bonanza_freedesktop_sdk//:build_element.py",
-            "@bonanza_freedesktop_sdk//:namespaces.py",
-        ]),
-    },
-)
 
 def _directory(rctx, label):
     # The repository of the label gets evaluated at this point.
@@ -77,7 +49,6 @@ def _bst_element_impl(rctx):
     def directory(name):
         return _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, repository_name(name))))
 
-    scripts = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, SCRIPTS)))
     introspection, refusal, artifact, recording = "", None, "", ""
     if rctx.attr.converter:
         introspection = str(introspection_path(rctx, prefix, repository, attempts(rctx.attr.converter)))
@@ -137,23 +108,24 @@ def _bst_element_impl(rctx):
         "toolchain_copts": COMMON_COPTS,
         "without_libc": compiler["without_libc"],
     }
-    rctx.file("options.json", json.encode(options))
-    run_in_rootfs(
-        rctx,
-        ["python3", scripts + "/convert_element.py", "options.json", scripts + "/build_element.py"],
-        binds = [
-            path
-            for path in [scripts, options["artifact"], options["sources"], introspection, recording] +
-                        parents + programs + sources + [d["path"] for d in dependencies.values()]
-            if path
-        ],
-        scripts = scripts,
+
+    # The sources get added here, and could have any other name.
+    rctx.file("conversion/options.json", json.encode(options))
+    result = rctx.execute(
+        [
+            rctx.path(rctx.attr.program),
+            "conversion/options.json",
+            str(rctx.path(rctx.attr._enter).dirname),
+        ] + ([rctx.path(rctx.attr.trace_converter)] if recording else []),
+        timeout = 3600,
     )
-    rctx.delete("options.json")
+    if result.return_code != 0:
+        fail("Failed to convert {}:\n{}".format(rctx.attr.element_name, result.stderr[-4000:]))
+    rctx.delete("conversion/options.json")
 
 bst_element = repository_rule(
     implementation = _bst_element_impl,
-    attrs = ROOTFS_ATTRS | {
+    attrs = {
         "artifact_label": attr.string(mandatory = True, doc = "The target that is the artifact of the element, for use in BUILD.bazel."),
         "base": attr.string(mandatory = True, doc = "What labels of repositories of the project start with."),
         "built": attr.label(mandatory = True, doc = "BUILD file of the built_element()."),
@@ -161,6 +133,9 @@ bst_element = repository_rule(
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "filters_interface": attr.bool(doc = "Whether there is a filtered_interface()."),
+        "program": attr.label(mandatory = True, doc = "The program convert-element."),
         "sources": attr.label(doc = "BUILD file of an element_sources(), if there are any."),
+        "trace_converter": attr.label(mandatory = True, doc = "The program convert-element-trace, for recordings."),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

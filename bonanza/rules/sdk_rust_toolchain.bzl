@@ -1,6 +1,5 @@
 """A repository with the Rust compiler of freedesktop-sdk, for use without a sandbox."""
 
-load("@bonanza_freedesktop_sdk//:python.bzl", "rootfs_python")
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "artifact_path")
 
 _TRIPLE = "x86_64-unknown-linux-gnu"
@@ -57,13 +56,11 @@ def _sdk_rust_toolchain_impl(rctx):
         rctx.file("BUILD.bazel", "# This project doesn't build a Rust compiler.\n")
         return
     rctx.file("layout.json", rctx.attr.layout)
-    python = rootfs_python(rctx.path(rctx.attr._enter))
     result = rctx.execute(
-        python.command + [rctx.path(rctx.attr.script), "layout.json"] + [
+        [rctx.path(rctx.attr.program), "layout.json"] + [
             "{}={}".format(name, artifact_path(rctx, build_file))
             for name, build_file in rctx.attr.elements.items()
         ],
-        environment = python.environment,
         timeout = 1800,
     )
     if result.return_code != 0:
@@ -80,7 +77,6 @@ sdk_rust_toolchain = repository_rule(
             doc = "Names of the elements that the compiler consists of, and BUILD files of their artifact().",
         ),
         "layout": attr.string(mandatory = True, doc = "Where to stage these."),
-        "script": attr.label(mandatory = True, doc = "The path of rust_toolchain.py."),
-        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
+        "program": attr.label(mandatory = True, doc = "The program create-rust-toolchain."),
     },
 )

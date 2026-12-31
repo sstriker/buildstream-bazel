@@ -20,8 +20,8 @@ def _freedesktop_sdk_impl(mctx):
         selected_files(name = name, files = files)
 
     # What assembles compilers in bonanza_rules.
-    selected_files(name = "toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:toolchain.py"])
-    selected_files(name = "rust_toolchain", files = ["//:build_element.py", "//:namespaces.py", "//:rust_toolchain.py"])
+    selected_files(name = "toolchain", files = ["@converter_tools//:bin/create-toolchain"])
+    selected_files(name = "rust_toolchain", files = ["@converter_tools//:bin/create-rust-toolchain"])
 
     # What tells which compiler an element uses.
     selected_files(name = "compiler_inspection", files = ["@converter_tools//:bin/build-tracer", "@converter_tools//:bin/inspect-compiler", "@converter_tools//:bin/recognize-toolchain"])
@@ -63,6 +63,10 @@ def _freedesktop_sdk_impl(mctx):
     # What takes the place of Git in conversions, and what describes repositories for that.
     selected_files(name = "git", files = ["@converter_tools//:bin/git-stand-in"])
     selected_files(name = "git_description", files = ["@converter_tools//:bin/git-stand-in", "@converter_tools//:bin/narrow-sources"])
+
+    # What writes the BUILD files of elements, including those that others convert.
+    selected_files(name = "conversion", files = ["@converter_tools//:bin/convert-element"])
+    selected_files(name = "converter_trace", files = ["@converter_tools//:bin/convert-element-trace"])
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
     selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])
     selected_files(name = "converter_meson", files = ["@converter_tools//:bin/convert-element-meson"])

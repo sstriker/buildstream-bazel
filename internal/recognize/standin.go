@@ -17,7 +17,7 @@ type Invocation struct {
 	Driver string
 	Args   []string
 	// Contents returns what a file has, given its path as it is in Args. Files
-	// may lack all but the lines that matter for this: see narrow.py.
+	// may lack all but the lines that matter for this: see internal/bstbuild/narrow.
 	Contents func(path string) (string, error)
 }
 

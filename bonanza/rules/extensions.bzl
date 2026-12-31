@@ -2,7 +2,7 @@
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "lock_elements", "source_programs", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "rust_layout", "stages")
-load(":bst_element.bzl", "SCRIPTS", "bst_element", "scripts_repo")
+load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project")
 load(":compilers.bzl", "compiler_name")
@@ -188,7 +188,6 @@ def _elements_impl(module_ctx):
     known = json.decode(module_ctx.read(Label("@bst_settings//:needed.json")))
     needed = known["needed"]
     partly_known = {name: None for name in known["partly_known"]}
-    scripts_repo(name = SCRIPTS)
     used_interfaces = _used_interfaces(elements)
     partially_built = _partially_built(elements, used_interfaces)
     profiled = {}
@@ -270,7 +269,7 @@ def _elements_impl(module_ctx):
                 dependencies = dependencies,
                 element_name = name,
                 layout = json.encode(element["layout"]),
-                script = base + "toolchain//:toolchain.py",
+                program = base + "toolchain//:create-toolchain",
                 stage = stages()[name],
             )
             if element["sources"]:
@@ -417,6 +416,8 @@ def _elements_impl(module_ctx):
             built = "{}{}//:BUILD.bazel".format(prefixes[name], built_name(name)),
             element = json.encode(element),
             element_name = name,
+            program = base + "conversion//:convert-element",
+            trace_converter = base + "converter_trace//:convert-element-trace",
             **(attributes | conversion)
         )
     sdk_toolchains(name = "sdk_toolchains", stages = stages().values())
@@ -432,7 +433,7 @@ def _elements_impl(module_ctx):
             for name in names
         },
         layout = json.encode(layout),
-        script = base + "rust_toolchain//:rust_toolchain.py",
+        program = base + "rust_toolchain//:create-rust-toolchain",
     )
     may_need = [name for name in partially_built if elements[name]["type"] == "build"]
     for i in range(NEEDED_PARTS):
