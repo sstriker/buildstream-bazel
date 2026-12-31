@@ -64,6 +64,9 @@ func isInspector(name string) bool {
 	return inspector.MatchString(name) && !strings.HasSuffix(name, "gcc-nm")
 }
 
+// changer matches the names of those that change objects.
+var changer = regexp.MustCompile(`^(.+-)?objcopy$`)
+
 func (d *dryRun) stageInspectors() error {
 	directories := map[string]bool{}
 	for _, pattern := range inspectors {
@@ -82,7 +85,7 @@ func (d *dryRun) stageInspectors() error {
 		}
 		var names []string
 		for _, e := range entries {
-			if isInspector(e.Name()) {
+			if isInspector(e.Name()) || changer.MatchString(e.Name()) {
 				names = append(names, e.Name())
 			}
 		}

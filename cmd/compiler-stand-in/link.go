@@ -298,17 +298,7 @@ func (s *standIn) linkPartially(r *units.Recipe, l *invocation, cwd string) erro
 	if err := s.placeMap(l, name, cwd); err != nil {
 		return err
 	}
-	output := absolute(cwd, l.args[l.output])
-	directory, err := os.MkdirTemp(s.state(), "partial-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(directory)
-	object, err := s.markerObject(r, name, directory)
-	if err != nil {
-		return err
-	}
-	return errors.Join(removeFile(output), copyProgram(object, output))
+	return s.placeObject(machine(r), name, absolute(cwd, l.args[l.output]))
 }
 
 // placeMap has the path that the linker would describe its output at refer to a file that

@@ -300,7 +300,7 @@ func (s *standIn) partTemplate(kind string, linkerArgs []string, id string) ([]b
 		return nil, err
 	}
 	defer os.RemoveAll(directory)
-	object, err := s.markerObject(&units.Recipe{}, id, directory)
+	object, err := s.markerObject("", id, directory)
 	if err != nil {
 		return nil, err
 	}

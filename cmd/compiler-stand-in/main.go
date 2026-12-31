@@ -36,7 +36,8 @@
 //	state/     what this program stores
 //
 // If it needs one that is listed, it writes that to state/needed_sources and
-// fails. Those that it only looks for headers in are in state/opened. If it fails
+// fails. Those that it only looks for headers in are in state/opened. The placeholders that it
+// has a recipe change, in the place of objcopy, are in state/changed. If it fails
 // to compile a program, state/log and state/failed_links have the messages, and
 // the arguments of the linker, one per line. Placeholders for libraries depend
 // on a file in state/libraries/ that has the name of their recipe. The option --create-below
@@ -107,6 +108,9 @@ func main() {
 	}
 	if isInspector(name) {
 		exitWith(s.inspect(os.Args[1:]))
+	}
+	if changers.MatchString(name) {
+		exitWith(s.change(os.Args[1:]))
 	}
 	if _, ok := recognize.StandInTools()[name]; ok {
 		exitWith(s.tool(os.Args[1:]))

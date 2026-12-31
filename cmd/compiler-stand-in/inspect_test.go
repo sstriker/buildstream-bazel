@@ -36,12 +36,17 @@ list.txt: main
 }
 
 func newDescribed(t *testing.T) *project {
-	p := newProject(t, described)
-	actual, err := exec.LookPath("nm")
+	return withStandInFor(t, newProject(t, described), "nm")
+}
+
+// withStandInFor has the stand-in take the place of a program that commands run.
+func withStandInFor(t *testing.T, p *project, program string) *project {
+	t.Helper()
+	actual, err := exec.LookPath(program)
 	if err != nil {
 		t.Skip(err)
 	}
-	for name, target := range map[string]string{"nm": "../stand-in", "nm.actual": actual} {
+	for name, target := range map[string]string{program: "../stand-in", program + ".actual": actual} {
 		if err := os.Symlink(target, filepath.Join(p.directory, "bin", name)); err != nil {
 			t.Fatal(err)
 		}

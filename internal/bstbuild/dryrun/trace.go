@@ -325,6 +325,15 @@ func (d *dryRun) checkCommand(line []byte, extracted map[string]bool) error {
 	if tool[1] == "objcopy" && len(options) > 0 && !slices.ContainsFunc(options, isHarmful) {
 		return nil
 	}
+	if changer.MatchString(program) {
+		changed, err := lines(d.Directory + "/state/changed")
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(arguments, func(a string) bool { return slices.Contains(changed, absolute(directory, a)) }) {
+			return nil
+		}
+	}
 	for _, a := range arguments {
 		full := absolute(directory, a)
 		name, ok := strings.CutPrefix(full, d.Element.BuildRoot+"/")

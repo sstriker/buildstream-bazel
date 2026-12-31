@@ -329,7 +329,7 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 	args[r.Output] = output
 	following := map[int][]string{}
 	if !r.Partial {
-		marker, err := s.markerObject(r, name, directory)
+		marker, err := s.markerObject(machine(r), name, directory)
 		if err != nil {
 			return err
 		}
@@ -370,21 +370,32 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 	return nil
 }
 
-func (s *standIn) markerObject(r *units.Recipe, name, directory string) (string, error) {
+// machine32 is the name that the linker has for the other machine.
+const machine32 = "elf_i386"
+
+// machine returns the name of the one that a recipe links for.
+func machine(r *units.Recipe) string {
+	if slices.Contains(r.Args, machine32) {
+		return machine32
+	}
+	return ""
+}
+
+func (s *standIn) markerObject(machine, name, directory string) (string, error) {
 	assembler, err := s.actual("as")
 	if err != nil {
 		return "", err
 	}
-	machine := "--64"
-	if slices.Contains(r.Args, "elf_i386") {
-		machine = "--32"
+	option := "--64"
+	if machine == machine32 {
+		option = "--32"
 	}
 	object := filepath.Join(directory, "marker.o")
 	source := strings.TrimSuffix(object, ".o") + ".s"
 	if err := os.WriteFile(source, []byte(placeholderCode(units.Marker+name)), 0o644); err != nil {
 		return "", err
 	}
-	if messages, err := runTool(directory, nil, assembler, machine, "-o", object, source); err != nil {
+	if messages, err := runTool(directory, nil, assembler, option, "-o", object, source); err != nil {
 		return "", fmt.Errorf("%w: %s", err, messages)
 	}
 	return object, nil
