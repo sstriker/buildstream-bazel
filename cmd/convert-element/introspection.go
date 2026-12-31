@@ -79,7 +79,13 @@ func (c *conversion) useIntrospection() error {
 		c.report["refused_tests"] = report.Tests
 	}
 	for _, name := range report.NotInstalled {
-		c.notInstalled["//:"+name] = true
+		if !strings.HasPrefix(name, "//") {
+			name = "//:" + name
+		}
+		// Projects can install programs in other ways than their build system knows of.
+		if !c.installs(name) {
+			c.notInstalled[name] = true
+		}
 	}
 	if report.Idiom != nil {
 		c.report["not_idiomatic"] = report.Idiom

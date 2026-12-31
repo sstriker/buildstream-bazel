@@ -1247,6 +1247,9 @@ func emitProducerChannels(a cli.Args, r *fileapi.Reply, pkg *ir.Package, traceRa
 		}
 	}
 
+	if err := writeNotInstalled(a.OutNotInstalled, pkg); err != nil {
+		return err
+	}
 	if a.OutExports != "" {
 		doc := buildExportsDoc(pkg, bundlePkgName, nsPrefix, a.BazelPackagePath, aliases, a.SplitPackages)
 		body, err := json.MarshalIndent(doc, "", "  ")

@@ -17,6 +17,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/converter/internal/cli"
 	"github.com/sstriker/buildstream-bazel/converter/internal/fileapi"
 	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
+	"github.com/sstriker/buildstream-bazel/converter/ir"
 )
 
 // Kinds of files that need to be built.
@@ -40,6 +41,34 @@ type installReport struct {
 	Needed map[string][]string `json:"needed"`
 	// Generated has the paths in the build directory of files that commands write.
 	Generated map[string]string `json:"generated"`
+}
+
+// writeNotInstalled handles --out-not-installed.
+func writeNotInstalled(name string, pkg *ir.Package) error {
+	if name == "" {
+		return nil
+	}
+	body, err := json.Marshal(notInstalled(pkg))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, body, 0o644)
+}
+
+func notInstalled(pkg *ir.Package) []string {
+	result := []string{}
+	installs := false
+	for _, t := range pkg.Targets {
+		if t.InstallDest != "" {
+			installs = true
+		} else if t.Kind == ir.KindCCBinary {
+			result = append(result, "//"+strings.TrimPrefix(pkg.SubPackages[t.Name], ".")+":"+t.Name)
+		}
+	}
+	if !installs {
+		return []string{}
+	}
+	return result
 }
 
 // rpathChange matches commands that only work for actual programs.

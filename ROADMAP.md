@@ -99,8 +99,6 @@ transition cleanly.
     for which `cc_test()` doesn't suffice. `refused_tests` in `conversion/report.json` lists
     them. With Autotools and Make, many projects only have such tests.
   - Have the elements as actions (`@action_sdk`) run tests.
-  - Tag programs of CMake elements that don't get installed as `manual`, as is done for
-    other kinds.
   - Have converted targets be more like what a person would write. `not_idiomatic` in
     `conversion.json` lists what the audit finds. What is left:
     - Flags with the path of the repository. rules_cc has `local_includes` instead, and

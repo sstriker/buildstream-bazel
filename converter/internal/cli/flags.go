@@ -122,6 +122,11 @@ type Args struct {
 	// (sorted, source-intrinsic) so it doesn't churn consumer caches.
 	OutExports string
 
+	// OutNotInstalled is the path to write a JSON list to of the labels of
+	// programs that the project builds, but doesn't install. These have no
+	// package path. The list is empty if it installs no targets at all.
+	OutNotInstalled string
+
 	// ExportsIn lists producer exports-manifest files (each a
 	// manifest.Imports doc emitted by a dep's --out-exports) to merge
 	// into the imports resolver alongside --imports-manifest. This is
@@ -908,6 +913,7 @@ func registerFlags(fs *flag.FlagSet, a *Args) {
 	fs.StringVar(&a.OutInstallDir, "out-install-dir", "", "directory that gets what \"cmake --install\" would install, with empty files for what needs to be built. Other projects can be configured with this (optional; requires --out-install-report)")
 	fs.StringVar(&a.OutInstallReport, "out-install-report", "", "JSON file that describes --out-install-dir: which files are empty")
 	fs.StringVar(&a.OutConfigureLog, "out-configure-log", "", "copy CMake's own log here, which has the output of its checks (optional)")
+	fs.StringVar(&a.OutNotInstalled, "out-not-installed", "", "path to write a JSON list to of the labels of programs that the project doesn't install (optional)")
 	fs.StringVar(&a.OutExports, "out-exports", "", "path to write this element's exports manifest (manifest.Imports JSON: real namespaced cmake targets → this element's Bazel labels) for downstream consumers' --exports-in (optional; requires --bazel-package-path for label formation)")
 	fs.Var(repeatedString{&a.ExportsIn}, "exports-in", "producer exports-manifest file to merge into the imports resolver (the action-time half of the producer→consumer export channel). Repeatable: --exports-in a --exports-in b.")
 	fs.Var(repeatedString{&a.CmakeDefines}, "cmake-define", "extra cmake cache variable for the configure, as KEY[=VALUE] WITHOUT a leading -D (the converter adds the -D) — drives a project's own build options. E.g. --cmake-define CMAKE_CXX_FLAGS=-w to inhibit a project's warnings-as-errors that a newer host compiler trips on. Repeatable: --cmake-define K1=V1 --cmake-define K2=V2.")

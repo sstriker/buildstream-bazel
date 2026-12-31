@@ -21,6 +21,7 @@ target_link_libraries(p PRIVATE base)
 set_target_properties(p PROPERTIES VERSION 1.2 SOVERSION 1)
 add_executable(tool tool.c)
 target_link_libraries(tool p)
+add_subdirectory(sub)
 configure_file(conf.h.in conf.h)
 add_custom_command(OUTPUT gen.h COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/p.h gen.h)
 install(TARGETS base p tool EXPORT p RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
@@ -44,8 +45,14 @@ func TestE2E_OutInstallDir(t *testing.T) {
 		"p.c":            "#include \"gen.h\"\nint base(void);\nint p(void) { return base(); }\n",
 		"p.h":            "int p(void);\n",
 		"tool.c":         "int p(void);\nint main() { return p(); }\n",
-		"conf.h.in":      "#define V \"@PROJECT_VERSION@\"\n",
+		"sub/check.c":    "int main() { return 0; }\n",
+
+		"sub/CMakeLists.txt": "add_executable(check check.c)\n",
+		"conf.h.in":          "#define V \"@PROJECT_VERSION@\"\n",
 	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(source, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(source, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +73,8 @@ func TestE2E_OutInstallDir(t *testing.T) {
 	dir, reportPath := filepath.Join(tmp, "install"), filepath.Join(tmp, "report.json")
 	args, status := cli.Parse([]string{
 		"--source-root", source, "--allow-cmake-version-mismatch", "--out-build", filepath.Join(tmp, "BUILD.bazel"),
-		"--out-install-dir", dir, "--out-install-report", reportPath, "--cmake-define", "CMAKE_INSTALL_PREFIX=/usr",
+		"--out-install-dir", dir, "--out-install-report", reportPath,
+		"--split-packages", "--out-not-installed", filepath.Join(tmp, "not_installed.json"), "--cmake-define", "CMAKE_INSTALL_PREFIX=/usr",
 	}, os.Stderr)
 	if status != cli.ExitSuccess {
 		t.Fatalf("Parse returned %d", status)
@@ -75,6 +83,9 @@ func TestE2E_OutInstallDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if got := string(readFile(t, filepath.Join(tmp, "not_installed.json"))); got != `["//sub:check"]` {
+		t.Errorf("not installed: %s", got)
+	}
 	want, got := installedFiles(t, real), installedFiles(t, dir)
 	if !maps.Equal(want, got) {
 		t.Errorf("installed %v, want %v", got, want)

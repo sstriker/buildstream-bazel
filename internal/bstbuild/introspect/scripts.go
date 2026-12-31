@@ -48,7 +48,7 @@ PATH="${PATH#{0}/bin:}"
     --allow-cmake-version-mismatch --cmake-script-bake --detect-fused-sources --split-packages \
     --out-build={0}/files/BUILD.bazel --out-config-settings={0}/files/config/BUILD.bazel \
     --out-exports={0}/exports.json --out-failure={0}/failure.json --out-configure-log={0}/configure-log \
-    --out-install-dir={0}/bundle --out-install-report={0}/bundle.json -- "$@" 2> {0}/log
+    --out-install-dir={0}/bundle --out-install-report={0}/bundle.json --out-not-installed={0}/not_installed.json -- "$@" 2> {0}/log
 echo $? > {0}/status
 cat {0}/log >&2
 exit 113

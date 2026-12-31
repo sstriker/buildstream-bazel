@@ -110,6 +110,13 @@ func (c *Conversion) report() (map[string]any, error) {
 			return nil, err
 		}
 	}
+	if name := c.Directory + "/not_installed.json"; artifact.Exists(name) {
+		var labels []any
+		if err := readJSON(name, &labels); err != nil {
+			return nil, err
+		}
+		result["not_installed"] = labels
+	}
 	delete(result, "bundle")
 	elements, _ := result["elements"].([]any)
 	delete(result, "elements")
