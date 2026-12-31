@@ -469,3 +469,20 @@ func TestMacroIncludes(t *testing.T) {
 		t.Errorf("got %q", headers)
 	}
 }
+
+func TestExpandScripts(t *testing.T) {
+	root := testtree.Write(t, t.TempDir(), map[string]string{
+		"a.o": "", "b.o": "", "c.o": "",
+		"list":  "INPUT (\na.o\n./b.o, -lm\n)\n",
+		"other": "INPUT ( a.o missing.o )",
+		"group": "GROUP ( a.o )",
+	})
+	s := &standIn{directory: t.TempDir(), root: root}
+	got := s.expandScripts(parseInvocation([]string{"-o", "x", "list", "c.o"}, root), root)
+	expectList(t, "arguments", got, "-o", "x", "a.o", "./b.o", "-lm", "c.o")
+	for _, name := range []string{"other", "group", "c.o"} {
+		if got := s.expandScripts(parseInvocation([]string{"-o", "x", name}, root), root); got != nil {
+			t.Errorf("%s: got %q", name, got)
+		}
+	}
+}

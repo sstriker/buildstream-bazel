@@ -63,6 +63,9 @@ func newLinker(directory string) *linker {
 	}
 }
 
+// maximumFailures is after how many linking stops.
+const maximumFailures = 10
+
 // Link links everything that the element installs, and creates its artifact.
 func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output string) error {
 	l := newLinker(in.Units)
@@ -99,6 +102,7 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 		}
 	}
 	built := map[string]string{}
+	var failures []error
 	for _, name := range artifact.SortedKeys(l.index.Installed) {
 		file := l.index.Installed[name]
 		if file.Source != "" {
@@ -106,8 +110,14 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 			continue
 		}
 		if built[name], err = l.install(&file); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			// Others tend to fail for other reasons, and it takes long to get here.
+			if failures = append(failures, fmt.Errorf("%s: %w", name, err)); len(failures) == maximumFailures {
+				break
+			}
 		}
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
 	}
 	records, err := l.correctRecords(in.Interface)
 	if err != nil {
@@ -282,6 +292,10 @@ func (l *linker) archive(i *units.Input) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The element can have built the driver.
+	if err := l.placePrograms(r); err != nil {
+		return "", err
+	}
 	archiver, err := l.tool(r.Driver, r.Environment, "ar")
 	if err != nil {
 		return "", err
@@ -357,6 +371,25 @@ func (l *linker) place(from, name, key string, add func(from, to string) error) 
 	return name, add(from, full)
 }
 
+// placePrograms has those that a recipe runs be there, for as far as the element built these.
+func (l *linker) placePrograms(r *units.Recipe) error {
+	for name, program := range r.Programs {
+		source, err := programFile(l.units, l.programs, program)
+		if err != nil {
+			return err
+		}
+		id, err := key(program)
+		if err != nil {
+			return err
+		}
+		if _, err := l.place(source, name, id, files.CopyContents); err != nil {
+			return err
+		}
+	}
+	// This changes their mode, so these are copies.
+	return l.makeExecutable(r)
+}
+
 func key(i *units.Input) (string, error) {
 	data, err := json.Marshal(i)
 	return units.Digest(data), err
@@ -401,21 +434,7 @@ func (l *linker) link(id string, r *units.Recipe) (string, error) {
 			}
 		}
 	}
-	for name, program := range r.Programs {
-		source, err := programFile(l.units, l.programs, program)
-		if err != nil {
-			return "", err
-		}
-		id, err := key(program)
-		if err != nil {
-			return "", err
-		}
-		if _, err := l.place(source, name, id, files.CopyContents); err != nil {
-			return "", err
-		}
-	}
-	// This changes their mode, so these are copies.
-	if err := l.makeExecutable(r); err != nil {
+	if err := l.placePrograms(r); err != nil {
 		return "", err
 	}
 	for name, digest := range r.Files {

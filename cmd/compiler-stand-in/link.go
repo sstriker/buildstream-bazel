@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
@@ -127,6 +128,54 @@ func parseInvocation(args []string, cwd string) *invocation {
 	return l
 }
 
+// inputScript matches linker scripts that only list inputs. Libtool writes one if a command would
+// get long.
+var inputScript = regexp.MustCompile(`\A\s*INPUT\s*\(([^()"*]*)\)\s*\z`)
+
+// expandScripts returns the arguments with inputs of the project's own scripts in the place of
+// these, which has the same meaning. It returns nil if there are none.
+func (s *standIn) expandScripts(l *invocation, cwd string) []string {
+	args, following := slices.Clone(l.args), map[int][]string{}
+	for i, path := range l.files {
+		if absolute(cwd, args[i]) != path || !s.isBuilt(path) {
+			continue
+		}
+		names := scriptInputs(path, cwd)
+		if len(names) > 0 {
+			args[i], following[i] = names[0], names[1:]
+		}
+	}
+	if len(following) == 0 {
+		return nil
+	}
+	return units.InsertAfter(args, following)
+}
+
+// scriptInputs returns what a linker script lists, unless it is something else or has names
+// that the linker would search other directories for.
+func scriptInputs(path, cwd string) []string {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	match := inputScript.FindSubmatch(data)
+	if match == nil {
+		return nil
+	}
+	names := strings.FieldsFunc(string(match[1]), func(r rune) bool { return unicode.IsSpace(r) || r == ',' })
+	if slices.ContainsFunc(names, func(name string) bool {
+		_, err := os.Stat(absolute(cwd, name))
+		return err != nil && !strings.HasPrefix(name, "-l")
+	}) {
+		return nil
+	}
+	return names
+}
+
 func findLibrary(name string, directories []string, static bool, cwd string) string {
 	names := []string{"lib" + name + ".so", "lib" + name + ".a"}
 	if static {
@@ -156,6 +205,9 @@ func (s *standIn) link(args []string) error {
 		return err
 	}
 	l := parseInvocation(args, cwd)
+	if expanded := s.expandScripts(l, cwd); expanded != nil {
+		args, l = expanded, parseInvocation(expanded, cwd)
+	}
 	missing := slices.DeleteFunc(slices.Clone(l.missing), func(name string) bool { return !s.isMissing(name) })
 	if l.output < 0 || len(missing) > 0 || !s.isSource(absolute(cwd, args[l.output])) {
 		return s.runActual(args)
