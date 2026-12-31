@@ -67,6 +67,10 @@ func TestBuildTool(t *testing.T) {
 		{[]string{"gcc -c a.c", "/bin/sh ./configure", "make"}, false, false},
 		{[]string{"gcc -c a.c", "/bin/sh ./config.status --recheck", "make"}, false, false},
 		{[]string{"gcc a.c", "perl Configure", "sh"}, false, false},
+		{[]string{"gcc -c a.c", "ninja cmTC_1", "cmake -B build", "sh"}, false, false},
+		{[]string{"gcc -c a.c", "make -f b.make", "make cmTC_1/fast", "cmake -S. -Bbuild", "sh -c cmake -S.", "ninja"}, false, false},
+		{[]string{"gcc -c a.c", "sh -c gcc", "ninja", "cmake --build build", "sh"}, true, false},
+		{[]string{"gcc -c a.c", "make", "sh -c make", "cmake -P external.cmake", "ninja"}, true, false},
 		// This only mentions it.
 		{[]string{"gcc -c a.c", "sh -c cd x && gcc -c a.c # configure", "ninja"}, true, false},
 	} {
@@ -242,6 +246,18 @@ func TestLoadedLibrary(t *testing.T) {
 	})
 	if output, err := p.run("make"); err == nil {
 		t.Errorf("a placeholder got loaded: %s", output)
+	}
+}
+
+// TestRunpath runs a program that has to search a directory for libraries.
+func TestRunpath(t *testing.T) {
+	p := newProject(t, map[string]string{
+		"Makefile": "x.txt: x\n\t./x > $@\nx: x.c lib/liby.so\n\tgcc -o $@ x.c -Llib -ly -Wl,-rpath,'$$ORIGIN/lib'\nlib/liby.so: y.c\n\tmkdir -p lib\n\tgcc -shared -o $@ y.c\n",
+		"x.c":      "#include <stdio.h>\nint y(void);\nint main(void) { return printf(\"%d\", y()) < 0; }\n",
+		"y.c":      "int y(void) { return 7; }\n",
+	})
+	if output, err := p.run("make"); err != nil || p.read("x.txt") != "7" {
+		t.Errorf("make: %v: %s", err, output)
 	}
 }
 

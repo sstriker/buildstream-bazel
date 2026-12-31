@@ -49,6 +49,8 @@ type Installed struct {
 	Input *Input `json:"input,omitempty"`
 	// Strip has the options of strip for that.
 	Strip []string `json:"strip,omitempty"`
+	// Runpath is nil if commands didn't change that.
+	Runpath *Runpath `json:"runpath,omitempty"`
 }
 
 // Normalize leaves out what differs each time that something else does the same.
@@ -70,7 +72,7 @@ func Normalize(r *Recipe) {
 // variables are those that affect what the compiler and linker do. Others of a build, such
 // as those of make, would only cause recipes to differ.
 var variables = map[string]bool{
-	"C_INCLUDE_PATH": true, "COMPILER_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true, "LANG": true, "LC_ALL": true,
+	"C_INCLUDE_PATH": true, "COLLECT_GCC": true, "COLLECT_GCC_OPTIONS": true, "COMPILER_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true, "LANG": true, "LC_ALL": true,
 	"LD_LIBRARY_PATH": true, "LD_RUN_PATH": true, "LIBRARY_PATH": true, "OBJC_INCLUDE_PATH": true, "PATH": true, "SOURCE_DATE_EPOCH": true,
 }
 
@@ -143,11 +145,27 @@ func (w *Writer) AddInstalled(name string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
+	runpath, err := w.changedRunpath(input, data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
 	if input, err = w.addInput(input); err != nil {
 		return err
 	}
-	w.Index.Installed[name] = Installed{Input: input, Strip: options}
+	w.Index.Installed[name] = Installed{Input: input, Strip: options, Runpath: runpath}
 	return nil
+}
+
+// changedRunpath returns what commands did to a program or library after these linked it.
+func (w *Writer) changedRunpath(input *Input, data []byte) (*Runpath, error) {
+	if input.Archive || len(input.Recipes) != 1 {
+		return nil, nil
+	}
+	r, err := w.load(input.Recipes[0])
+	if err != nil || r.Linker == "" {
+		return nil, err
+	}
+	return changedRunpath(data, r.Runpath)
 }
 
 // StoreContents writes the contents of a file.
@@ -201,19 +219,26 @@ func (w *Writer) addFile(name string) error {
 	return err
 }
 
+// load returns a recipe that a placeholder refers to.
+func (w *Writer) load(name string) (*Recipe, error) {
+	data, err := os.ReadFile(w.State + "/recipes/" + name)
+	if err != nil {
+		return nil, err
+	}
+	var r Recipe
+	return &r, json.Unmarshal(data, &r)
+}
+
 // addRecipe writes a recipe that a placeholder refers to, and all that this one does.
 func (w *Writer) addRecipe(name string) (string, error) {
 	if id := cmp.Or(w.Known[name], w.ids[name]); id != "" {
 		return id, nil
 	}
-	data, err := os.ReadFile(w.State + "/recipes/" + name)
+	stored, err := w.load(name)
 	if err != nil {
 		return "", err
 	}
-	var r Recipe
-	if err := json.Unmarshal(data, &r); err != nil {
-		return "", err
-	}
+	r := *stored
 	Normalize(&r)
 	if r.Source != "" {
 		if err := w.addFile(r.Source); err != nil {

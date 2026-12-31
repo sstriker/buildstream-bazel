@@ -19,17 +19,15 @@ func Converted(attempts []string) (string, error) {
 		return "", unfinished(attempts)
 	}
 	last += "/result"
-	if !artifact.Exists(last + "/failure.json") {
-		return last, nil
+	failure, err := readFailure(last)
+	if err != nil || failure == nil {
+		return last, err
 	}
-	var failure struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}
-	if err := pyjson.ReadFile(last+"/failure.json", &failure); err != nil {
+	messages, err := os.ReadFile(last + "/messages")
+	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	return "", fmt.Errorf("can't be converted: %s: %s", failure.Code, failure.Message)
+	return "", fmt.Errorf("can't be converted: %s: %s\n%s", failure.Code, failure.Message, messages)
 }
 
 // Interface copies what others use of an element that got converted.

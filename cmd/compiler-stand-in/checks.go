@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -28,16 +29,16 @@ func isTest(source string) bool {
 // buildTool returns whether a build tool is what causes a process to run, given
 // the arguments of its ancestors, and whether that uses Libtool to do so.
 func buildTool(ancestors [][]string) (tool, libtool bool) {
-	for _, args := range ancestors {
-		for i, a := range args {
-			if i > 0 && strings.HasPrefix(a, "-") {
+	for i, args := range ancestors {
+		for j, a := range args {
+			if j > 0 && strings.HasPrefix(a, "-") {
 				continue
 			}
 			name := filepath.Base(a)
 			switch {
-			case i == 0 && (name == "make" || name == "gmake" || name == "ninja" || name == "samu"):
-				return true, libtool
-			case i > 2:
+			case j == 0 && isBuildTool(name):
+				return !configuresCMake(ancestors[i+1:]), libtool
+			case j > 2:
 			case name == "configure" || name == "config.status":
 				return false, libtool
 			case name == "libtool" || strings.HasSuffix(name, "-libtool"):
@@ -46,6 +47,24 @@ func buildTool(ancestors [][]string) (tool, libtool bool) {
 		}
 	}
 	return false, libtool
+}
+
+func isBuildTool(name string) bool {
+	return name == "make" || name == "gmake" || name == "ninja" || name == "samu"
+}
+
+// configuresCMake is whether CMake runs a build tool in order to check something, given the
+// arguments of the ancestors of that. It also does so to build a project.
+func configuresCMake(ancestors [][]string) bool {
+	for _, args := range ancestors {
+		switch name := filepath.Base(args[0]); {
+		case name == "cmake":
+			return !slices.Contains(args, "--build") && !slices.Contains(args, "-P")
+		case !isBuildTool(name) && !strings.HasSuffix(name, "sh"):
+			return false
+		}
+	}
+	return false
 }
 
 // ancestors returns the arguments of the processes that this one is a descendant

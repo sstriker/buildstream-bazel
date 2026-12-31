@@ -287,7 +287,8 @@ func (a *attempt) runProgram() error {
 	}
 	command := exec.Command(a.absolute(a.Program), arguments...)
 	command.Dir = a.work
-	if output, err := command.CombinedOutput(); err != nil {
+	output, err := command.CombinedOutput()
+	if err != nil {
 		// It is only of use then.
 		_, _ = a.log.Write(output)
 		if a.Converter == "" && command.ProcessState.ExitCode() == 1 {
@@ -297,7 +298,17 @@ func (a *attempt) runProgram() error {
 		}
 		return fmt.Errorf("%s: %w", filepath.Base(a.Program), err)
 	}
-	return os.RemoveAll(a.work + "/stage")
+	return errors.Join(os.RemoveAll(a.work+"/stage"), a.keepMessages(output))
+}
+
+// keepMessages writes the last ones of a conversion that failed for good. If the element
+// can't be configured separately, others go on without that, so need no such file.
+func (a *attempt) keepMessages(output []byte) error {
+	failure, err := readFailure(a.work + "/result")
+	if err != nil || failure == nil || failure.Code == notConfigured || !a.hasCode {
+		return err
+	}
+	return os.WriteFile(a.work+"/result/messages", output[max(0, len(output)-maximumMessages):], 0o644)
 }
 
 // run returns whether the result is final.
@@ -353,15 +364,31 @@ func (a *attempt) check(needed []string) error {
 
 // needsCode returns whether having all code could solve that the conversion failed.
 func (a *attempt) needsCode() (bool, error) {
-	name := a.work + "/result/failure.json"
-	if a.hasCode || !artifact.Exists(name) {
+	if a.hasCode {
 		return false, nil
 	}
-	var failure struct {
-		Code string `json:"code"`
+	failure, err := readFailure(a.work + "/result")
+	return failure != nil && failure.Code != "compiled-code-used" && failure.Code != notConfigured, err
+}
+
+const (
+	notConfigured = "not-configured-separately"
+	// maximumMessages is how many bytes to show of what a conversion wrote.
+	maximumMessages = 4000
+)
+
+// refused is why a converter doesn't have another result.
+type refused struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// readFailure returns nil if a converter didn't refuse.
+func readFailure(directory string) (*refused, error) {
+	name := directory + "/failure.json"
+	if !artifact.Exists(name) {
+		return nil, nil
 	}
-	if err := pyjson.ReadFile(name, &failure); err != nil {
-		return false, err
-	}
-	return failure.Code != "compiled-code-used" && failure.Code != "not-configured-separately", nil
+	var result refused
+	return &result, pyjson.ReadFile(name, &result)
 }

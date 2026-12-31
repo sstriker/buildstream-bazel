@@ -158,6 +158,18 @@ func (l *linker) install(file *units.Installed) (string, error) {
 	if err := files.CopyContents(paths[0], l.output(name)); err != nil {
 		return "", err
 	}
+	if file.Runpath != nil {
+		data, err := os.ReadFile(l.output(name))
+		if err == nil {
+			data, err = file.Runpath.Apply(data)
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(l.output(name), data, 0o644); err != nil {
+			return "", err
+		}
+	}
 	if len(file.Strip) == 0 {
 		return l.output(name), nil
 	}

@@ -27,6 +27,8 @@ type invocation struct {
 	maps []string
 	// missing has the libraries that don't exist.
 	missing []string
+	// search has the options for where the output looks for libraries.
+	search []string
 	// others are paths that options refer to, if there is a file.
 	others []string
 }
@@ -96,6 +98,10 @@ func parseInvocation(args []string, cwd string) *invocation {
 			static = false
 		case "-soname", "-h":
 			l.soname = value
+		case "-rpath":
+			l.search = append(l.search, a, value)
+		case "-enable-new-dtags", "-disable-new-dtags":
+			l.search = append(l.search, a)
 		case "-Map":
 			l.maps = append(l.maps, value)
 		case "-l", "-library":
@@ -148,7 +154,9 @@ func (s *standIn) link(args []string) error {
 	if err != nil {
 		return err
 	}
-	r := &units.Recipe{Driver: driver, Args: slices.Clone(args), Output: l.output, Directory: cwd, Environment: environment(os.Environ()), Inputs: map[int]*units.Input{}}
+	// The linker compiles with these, for link-time optimization.
+	variables := append(environment(os.Environ()), "COLLECT_GCC="+s.driver, "COLLECT_GCC_OPTIONS="+os.Getenv("COLLECT_GCC_OPTIONS"))
+	r := &units.Recipe{Driver: driver, Args: slices.Clone(args), Output: l.output, Directory: cwd, Environment: variables, Inputs: map[int]*units.Input{}}
 	compiled := false
 	for i, path := range l.files {
 		if !s.isBuilt(path) {
@@ -175,6 +183,13 @@ func (s *standIn) link(args []string) error {
 	if err := s.addOwnPrograms(r, nil); err != nil {
 		return err
 	}
+	template, err := s.template(l)
+	if err != nil {
+		return err
+	}
+	if r.Runpath, err = units.RunpathOf(template); err != nil {
+		return err
+	}
 	content, err := s.store(r)
 	if err != nil {
 		return err
@@ -183,10 +198,6 @@ func (s *standIn) link(args []string) error {
 		if err := os.WriteFile(absolute(cwd, path), nil, 0o644); err != nil {
 			return err
 		}
-	}
-	template, err := s.template(l.shared, l.soname)
-	if err != nil {
-		return err
 	}
 	output := absolute(cwd, args[l.output])
 	// A link to another file, or that is in use.

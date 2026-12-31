@@ -383,8 +383,8 @@ this should first be discussed with those who develop Bonanza.
 
 `bonanza/rules/element_actions.bzl` has these. The repository `@action_sdk` has a package for
 each element, such as `@action_sdk//components/libpng`, that builds its artifact. It covers
-elements that import files, and those whose commands run Autotools, Make or scripts. The
-other types follow.
+elements that import files, and those whose commands run Autotools, CMake, Make, Meson or
+scripts. The ones that Cargo or Python build follow.
 
 | Action | What it does | Command |
 | --- | --- | --- |
@@ -407,6 +407,11 @@ element, only what it lists is an input, and the build fails if that isn't enoug
 Provide waits for all artifacts. So a project without that file can be built, but less of it
 at the same time.
 
+**CMake and Meson.** Their converters create targets, which take a repository rule. Actions
+just need to know what to compile and link, so there is a dry run of Ninja instead, as for Make.
+Both change the RPATH of files while they install these. Placeholders therefore have it as
+well, and Link does the same to the actual files.
+
 **Compilers.** Compile and link actions don't have the whole sandbox of an element as input,
 only its compiler. The key `compilers` of `needed.json` has the elements that each compiler
 consists of. An element uses the last one that is in its sandbox. Without that key, these
@@ -428,8 +433,9 @@ The key `groups` has the number of compile actions of an element, if that isn't 
 **No fallback.** If an element can't be converted, the build fails and tells why. It doesn't
 silently build the element as a whole.
 
-In a local test with 21 elements, among which flex, xz, jq and file, all artifacts are
-identical to those of whole builds. This is what repeats after an edit in xz:
+In a local test with 26 elements, among which flex, xz, jq, file, brotli (CMake) and libsrtp
+(CMake, and Meson with link-time optimization), all artifacts are identical to those of whole
+builds. This is what repeats after an edit in xz:
 
 | Edit | In xz | In `file`, which runs a program that uses the library | In others that link it |
 | --- | --- | --- | --- |

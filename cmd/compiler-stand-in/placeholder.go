@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
@@ -23,8 +24,10 @@ const programAddress = "0x70000000"
 // These are actual ones, as builds process them in ways that require it, like
 // by strip. The loader of programs is this program. Libraries need one that
 // isn't valid, so that no program can use them.
-func (s *standIn) template(shared bool, soname string) ([]byte, error) {
-	return s.cached(fmt.Sprintf("template %t %s", shared, soname), func() ([]byte, error) {
+//
+// They have the directories to search for libraries, as builds change these.
+func (s *standIn) template(l *invocation) ([]byte, error) {
+	return s.cached(fmt.Sprintf("template %t %q %q", l.shared, l.soname, l.search), func() ([]byte, error) {
 		assembler, err := s.actual("as")
 		if err != nil {
 			return nil, err
@@ -40,7 +43,9 @@ func (s *standIn) template(shared bool, soname string) ([]byte, error) {
 		defer os.RemoveAll(directory)
 		code := placeholderCode(emptyMarker) + ".text\n.globl _start\n_start: hlt\n"
 		args := []string{linker, "-o", "output"}
-		if shared {
+		isDynamic := l.shared || slices.Contains(l.search, "-rpath")
+		loader := filepath.Join(s.directory, "stand-in")
+		if isDynamic {
 			library := s.state("loaded")
 			if err := os.WriteFile(filepath.Join(directory, "loaded.s"), []byte(".section .note.GNU-stack,\"\",@progbits\n"), 0o644); err != nil {
 				return nil, err
@@ -53,13 +58,19 @@ func (s *standIn) template(shared bool, soname string) ([]byte, error) {
 					return nil, fmt.Errorf("%w: %s", err, output)
 				}
 			}
-			args = append(args, "-shared", "--no-as-needed", "loaded.so")
-			if soname != "" {
-				args = append(args, "-soname", soname)
+			args = append(append(args, "--no-as-needed", "loaded.so"), l.search...)
+		}
+		if l.shared {
+			args = append(args, "-shared")
+			if l.soname != "" {
+				args = append(args, "-soname", l.soname)
 			}
 		} else {
-			code += fmt.Sprintf(".section .interp,\"a\",@progbits\n.asciz %q\n", filepath.Join(s.directory, "stand-in"))
-			args = append(args, "-Ttext-segment="+programAddress)
+			args = append(args, "-Ttext-segment="+programAddress, "-dynamic-linker", loader)
+		}
+		if !isDynamic {
+			// The linker only adds it to ones that use libraries.
+			code += fmt.Sprintf(".section .interp,\"a\",@progbits\n.asciz %q\n", loader)
 		}
 		if err := os.WriteFile(filepath.Join(directory, "code.s"), []byte(code), 0o644); err != nil {
 			return nil, err

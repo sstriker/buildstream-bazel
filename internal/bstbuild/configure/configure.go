@@ -51,7 +51,8 @@ import (
 
 var (
 	// These differ each time, or aren't of use anymore.
-	unused = patterns.Full(`(?:.*/)?(?:a\.out|autom4te\.cache|config\.log|conftest(?:\.\w+)*|confdefs\.h)(?:/.*)?`)
+	unused = patterns.Full(`(?:.*/)?(?:a\.out|autom4te\.cache|config\.log|conftest(?:\.\w+)*|confdefs\.h` +
+		`|CMakeFiles/(?:CMakeScratch|[\d.]+/CMakeDetermineCompilerABI_\w+\.bin)|meson-(?:logs/[^/]*|private/(?:sanitycheck\w*\.exe|tmp\w+)))(?:/.*)?`)
 	marked = regexp.MustCompile(regexp.QuoteMeta(artifact.Marker) + `(.+)\n`)
 	// Files can have more on the same line, if a command wrote these.
 	integrated = regexp.MustCompile(`\A` + regexp.QuoteMeta(bstbuild.IntegrationPrefix) + `[\w.+-]+`)

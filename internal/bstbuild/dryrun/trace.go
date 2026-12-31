@@ -264,21 +264,54 @@ func (d *dryRun) checkCommands() error {
 			return refusal("A command loads a library that the element builds")
 		}
 	}
-	return d.eachLine(d.checkCommand)
+	extracted, err := d.extractedSymbols()
+	if err != nil {
+		return err
+	}
+	return d.eachLine(func(line []byte) error { return d.checkCommand(line, extracted) })
 }
 
-func (d *dryRun) checkCommand(line []byte) error {
+// commandOf returns the directory and the arguments of a command that a line is about, if any.
+func commandOf(line []byte) (string, []string) {
 	match := executed.FindSubmatch(line)
 	if match == nil {
-		return nil
+		return "", nil
 	}
-	var arguments, options []string
+	var arguments []string
 	for _, a := range argument.FindAllSubmatch(match[2], -1) {
 		arguments = append(arguments, string(a[1]))
 	}
+	return "/" + string(match[1]), arguments
+}
+
+// extractedSymbols returns the libraries that Meson writes the symbols of to a file. It only
+// has these to find out whether to link others again.
+func (d *dryRun) extractedSymbols() (map[string]bool, error) {
+	result := map[string]bool{}
+	return result, d.eachLine(func(line []byte) error {
+		directory, arguments := commandOf(line)
+		// It is followed by the build directory and the library.
+		i := slices.Index(arguments, "symbolextractor")
+		if i > 0 && arguments[i-1] == "--internal" && i+2 < len(arguments) {
+			result[absolute(directory, arguments[i+2])] = true
+		}
+		return nil
+	})
+}
+
+func absolute(directory, name string) string {
+	if path.IsAbs(name) {
+		return path.Clean(name)
+	}
+	return path.Join(directory, name)
+}
+
+func (d *dryRun) checkCommand(line []byte, extracted map[string]bool) error {
+	directory, arguments := commandOf(line)
 	if len(arguments) == 0 {
 		return nil
 	}
+	var options []string
 	tool := inspects.FindStringSubmatch(path.Base(arguments[0]))
 	arguments = arguments[1:]
 	// Libtool uses nm to tell the linker which symbols to export.
@@ -295,12 +328,9 @@ func (d *dryRun) checkCommand(line []byte) error {
 		return nil
 	}
 	for _, a := range arguments {
-		if !path.IsAbs(a) {
-			a = "/" + string(match[1]) + "/" + a
-		}
-		full := path.Clean(a)
+		full := absolute(directory, a)
 		name, ok := strings.CutPrefix(full, d.Element.BuildRoot+"/")
-		if !ok || strings.HasPrefix(path.Base(name), "conftest") {
+		if !ok || extracted[full] || strings.HasPrefix(path.Base(name), "conftest") {
 			continue
 		}
 		isCompiled := compiled.MatchString(path.Base(name))

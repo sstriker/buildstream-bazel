@@ -49,6 +49,8 @@ type Recipe struct {
 	// Programs has what the element itself builds of the programs above, and scripts that these
 	// use, by their path. These are there if a project builds a compiler, and then runs that.
 	Programs map[string]*Input `json:"programs,omitempty"`
+	// Runpath has the directories that the output has to search for libraries.
+	Runpath string `json:"runpath,omitempty"`
 	// Searched has the names of libraries that only the linker itself finds.
 	Searched []string `json:"searched,omitempty"`
 }

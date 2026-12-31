@@ -124,9 +124,9 @@ transition cleanly.
     everything starts from are left. This includes the compilers. GCC compiles its libraries
     with itself, so it needs two conversions, which so far only a small project had. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
-    has the order of steps. `@action_sdk` has the elements that use Autotools, Make or scripts,
-    which so far only got built locally. Next are compilers, starting with Binutils, and
-    elements that combine others.
+    has the order of steps. `@action_sdk` has the elements that use Autotools, CMake, Make,
+    Meson or scripts, most of which so far only got built locally. Next are compilers, starting
+    with Binutils, and elements that use Cargo or Python.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).
