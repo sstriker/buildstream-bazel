@@ -329,7 +329,9 @@ func (r *processRecorder) open(tid int, path string, flags uint64) {
 			r.access(tid, path, accessWrite)
 		}
 	case flags&syscall.O_DIRECTORY != 0:
-		if exists() {
+		// compiler-stand-in does this rather than looking for each file. Programs have no
+		// use for the other flag here.
+		if flags&syscall.O_NOCTTY == 0 && exists() {
 			r.access(tid, path, accessList)
 		}
 	default:

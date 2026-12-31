@@ -212,15 +212,19 @@ func (s *standIn) isBuilt(path string) bool {
 
 // isNarrowed is whether a file lacks its contents.
 func (s *standIn) isNarrowed(path string) bool {
-	return s.isListed(s.narrowedSources(), path)
+	return s.narrowedSources()[s.resolve(path)]
 }
 
-func (s *standIn) isListed(sources map[string]bool, path string) bool {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+// resolve returns the path that lists have for a source, or nothing for other files.
+func (s *standIn) resolve(path string) string {
+	if resolved, err := s.files.resolve(path); err == nil {
 		path = resolved
 	}
 	relative, ok := strings.CutPrefix(path, s.root+"/")
-	return ok && sources[relative]
+	if !ok {
+		return ""
+	}
+	return relative
 }
 
 // narrowedSources returns all sources that lack their contents.

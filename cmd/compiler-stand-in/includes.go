@@ -122,7 +122,7 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 		return nil, nil, err
 	}
 	h := &headerSearch{
-		cwd: cwd, defaults: defaults, directories: c.search.explicit(), queue: []string{source}, root: s.root,
+		cwd: cwd, defaults: defaults, directories: c.search.explicit(), queue: []string{source}, root: s.root, files: &s.files,
 		passed: map[string]bool{}, searched: map[string]bool{},
 	}
 	h.pass(cwd, c.source)
@@ -176,6 +176,7 @@ type headerSearch struct {
 	// through is the directories that have to exist for paths with "..".
 	through          []string
 	passed, searched map[string]bool
+	files            *directories
 }
 
 func (h *headerSearch) pass(directory, name string) {
@@ -192,7 +193,7 @@ func (h *headerSearch) pass(directory, name string) {
 // that differ by just that.
 func (h *headerSearch) locate(directory, name string) string {
 	directory = absolute(h.cwd, directory)
-	if info, err := os.Stat(directory + "/" + name); err != nil || !info.Mode().IsRegular() {
+	if !h.files.isFile(directory, name) {
 		return ""
 	}
 	return filepath.Join(directory, name)
@@ -294,7 +295,7 @@ func parents(directory, name string) []string {
 // in state/opened, and opened in a way that build-tracer ignores. That way, a trace
 // only has the ones that something else reads, which needs the contents.
 func (s *standIn) readCode(path string) ([]byte, error) {
-	if !s.isNarrowed(path) && !s.isListed(s.keptSources(), path) {
+	if resolved := s.resolve(path); !s.narrowedSources()[resolved] && !s.keptSources()[resolved] {
 		return os.ReadFile(path)
 	}
 	if err := appendLines(s.state("opened"), strings.TrimPrefix(path, s.root+"/")); err != nil {

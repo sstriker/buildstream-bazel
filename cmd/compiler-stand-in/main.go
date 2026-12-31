@@ -158,6 +158,8 @@ type standIn struct {
 	driver string
 	// own is the path of the program if the project builds that itself.
 	own string
+	// files is what this knows about directories.
+	files directories
 }
 
 func newStandIn(directory string) *standIn {

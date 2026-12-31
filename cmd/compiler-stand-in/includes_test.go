@@ -18,7 +18,7 @@ main: main.c
 		"built/value.h":  "#define VALUE 1\n",
 		"built/unused.h": "",
 	})
-	h := &headerSearch{cwd: p.root}
+	h := &headerSearch{cwd: p.root, files: &directories{}}
 	if got := h.locate("built", "sub/../value.h"); got != "" {
 		t.Errorf("found %s", got)
 	}
