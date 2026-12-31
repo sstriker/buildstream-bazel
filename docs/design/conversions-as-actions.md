@@ -372,14 +372,53 @@ this should first be discussed with those who develop Bonanza.
 ## Order
 
 1. Run the experiment with groups on Bonanza. Done.
-2. With plain Bazel: have the dry run write `units` as well as BUILD files, and
-   the elements of the local test use these in their own sandbox. Includes the retries for
-   contents of sources.
+2. With plain Bazel: have the dry run write `units` instead of BUILD files, and rules that
+   use these. Done, see [the rules](#the-rules).
 3. Try this for toolchains: Binutils, then glibc, then GCC in two stages. Each toolchain
    consists of what the previous one compiled.
 4. The base chain of freedesktop-sdk, which are the 71 elements above, on a cluster. This also
    tells what groups cost for large elements, and so whether `map_directory()` is worth it.
 5. CMake and Meson, for Python, LLVM and the like.
+
+## The rules
+
+`bonanza/rules/element_actions.bzl` has these. The repository `@action_sdk` has a package for
+each element, such as `@action_sdk//components/libpng`, that builds its artifact. It covers
+elements that import files, and those whose commands run Autotools, Make or scripts. The
+other types follow.
+
+| Action | What it does | Command |
+| --- | --- | --- |
+| Narrow | Stages the sources, with all or some of their contents | `narrow-sources` |
+| Plan | Tells which files integration commands create | `convert-in-steps attempt` |
+| Configure, 3 times | Runs the commands that configure the element | the same |
+| Convert, 4 times | Runs all others, with a stand-in for the compiler | the same |
+| Provide, before each but the first of these | Copies what earlier attempts asked for | `convert-in-steps provide` |
+| Interface | Copies what others use of the last attempt | `convert-in-steps interface` |
+| Distribute, Compile, Libraries, Link | See [groups](#without-map_directory) | `build-units` |
+
+**Attempts.** An action can't ask for more inputs while it runs. So a conversion that turns
+out to need something writes what that is, and the next attempt gets it. Provide has all that
+could be asked for as input: it repeats often, but what uses its output doesn't. Once an
+attempt succeeds, those that follow do nothing.
+
+**Artifacts.** Conversions use interfaces, so don't wait for others to compile. If one needs an
+actual artifact, for example to run a program, there are two cases. If `needed.json` has the
+element, only what it lists is an input, and the build fails if that isn't enough. Otherwise
+Provide waits for all artifacts. So a project without that file can be built, but less of it
+at the same time.
+
+**No fallback.** If an element can't be converted, the build fails and tells why. It doesn't
+silently build the element as a whole.
+
+In a local test with 16 elements, among which flex, xz, jq and file, all artifacts are
+identical to those of whole builds. This is what repeats after an edit in xz:
+
+| Edit | In xz | In `file`, which runs a program that uses the library | In others that link it |
+| --- | --- | --- | --- |
+| A comment at the end of a file | 1 of 8 groups | | |
+| Code, or its columns, which are in debug information | 1 of 8 groups, link | Configure, convert, link | Link |
+| A public header | Convert, compile all, link | The same, and the group that uses it | The same |
 
 ## What the Bazel Central Registry has
 

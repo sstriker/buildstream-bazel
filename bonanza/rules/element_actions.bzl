@@ -1,0 +1,350 @@
+"""Elements of a BuildStream project as targets, of which actions do everything.
+
+The rules in bst_element.bzl convert an element in the loading phase. What that runs can't
+come from targets, so elements like shells and Python get built as a whole for it. Here,
+conversions are actions. These can run what other targets built, so nothing gets built as
+a whole. In return, the files that an element consists of are no targets.
+
+See docs/design/conversions-as-actions.md.
+"""
+
+BstElementInfo = provider(
+    doc = "What others can use of an element.",
+    fields = {
+        "artifact": "Directory with all that it installs, in the format of internal/bstbuild/artifact.",
+        "interface": "The same with placeholders for what needs to be built, or None if there is no such thing.",
+    },
+)
+
+# How often commands can ask for contents of sources that they turn out to need.
+_CONFIGURE_ATTEMPTS = 3
+_CONVERT_ATTEMPTS = 4
+
+def _prebuilt_element_impl(ctx):
+    return [
+        DefaultInfo(files = depset([ctx.file.artifact])),
+        BstElementInfo(artifact = ctx.file.artifact, interface = None),
+    ]
+
+prebuilt_element = rule(
+    implementation = _prebuilt_element_impl,
+    doc = "An element with an artifact() from the loading phase, such as one that imports files.",
+    attrs = {"artifact": attr.label(mandatory = True, allow_single_file = True)},
+)
+
+def _converted_element_impl(ctx):
+    name = ctx.label.name
+    element = json.decode(ctx.attr.element)
+    dependencies = {dependency: target[BstElementInfo] for target, dependency in ctx.attr.deps.items()}
+    rootfs = ctx.file._enter.dirname
+
+    # Those that don't have an interface have been built already.
+    interfaces = [d.interface for d in dependencies.values() if d.interface]
+    prebuilt = [d.artifact for d in dependencies.values() if not d.interface]
+    artifacts = [d.artifact for d in dependencies.values()]
+    known = [dependencies[n].artifact for n in ctx.attr.needed if n in dependencies]
+
+    def directory(kind):
+        return ctx.actions.declare_directory("{}/{}".format(name, kind))
+
+    def options(kind, value):
+        file = ctx.actions.declare_file("{}/{}.json".format(name, kind))
+        ctx.actions.write(file, json.encode(value))
+        return file
+
+    def run(mnemonic, program, arguments, inputs, outputs, tools = [], environment = {}):
+        ctx.actions.run(
+            mnemonic = mnemonic,
+            arguments = arguments,
+            env = environment,
+            executable = program,
+            inputs = inputs,
+            outputs = outputs,
+            progress_message = "{} {}".format(mnemonic, ctx.attr.element_name),
+            tools = tools,
+        )
+
+    # What conversions use of the sources is less than all of them, so that they don't run
+    # again after most edits.
+    def narrow(kind, **settings):
+        output = directory(kind)
+        file = options(kind + "_options", {"element": json.decode(ctx.attr.staging), "list_links": True} | settings)
+        program = [p for p in ctx.files._narrow_sources if p.basename == "narrow-sources"][0]
+        stand_in = [p for p in ctx.files._narrow_sources if p.basename == "git-stand-in"][0]
+        arguments = ["-git-stand-in", stand_in.path]
+        for module in ctx.files.source_programs:
+            arguments += ["-source-programs", module.dirname]
+        run(
+            "Narrow",
+            program,
+            arguments + [file.path, ctx.file.sources.path if ctx.file.sources else "none", rootfs, output.path],
+            [file] + ctx.files.sources + ctx.files._rootfs,
+            [output],
+            tools = ctx.files._narrow_sources + ctx.files.source_programs,
+            environment = ctx.attr.environment,
+        )
+        return output
+
+    complete = narrow("complete", keep_code = True)
+    narrowed = narrow("narrowed", list_code = True, run_tools = True)
+    git = [narrow("git_" + kind, git = kind) for kind in ["description", "repository"]] if ctx.attr.has_git else []
+
+    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = []):
+        """Runs a program until it has what it needs."""
+        result = []
+        for i in range(count):
+            given = []
+            if i:
+                given = [directory("{}_given_{}".format(kind, i))]
+                file = options("{}_requests_{}".format(kind, i), {
+                    "artifacts": {n: d.artifact.path for n, d in dependencies.items() if d.interface} if ctx.attr.discover else {},
+                    "complete": complete.path,
+                    "everything": bool(sources) and i == count - 1,
+                    "git_description": git[0].path if git else "",
+                    "git_repository": git[1].path if git else "",
+                    "previous": [r.path for r in result],
+                })
+                run(
+                    "Provide",
+                    ctx.file._convert_in_steps,
+                    ["provide", file.path, given[0].path],
+                    [file, complete] + git + result + (artifacts if ctx.attr.discover else []),
+                    given,
+                )
+            output = directory("{}_{}".format(kind, i))
+            file = options("{}_inputs_{}".format(kind, i), {
+                "configured": [c.path for c in configured],
+                "converter": converter.path if converter else "",
+                "dependencies": {
+                    n: {
+                        "artifact": d.artifact.path if not d.interface or n in ctx.attr.needed else "",
+                        "interface": d.interface.path if d.interface else "",
+                    }
+                    for n, d in dependencies.items()
+                },
+                "discover": ctx.attr.discover,
+                "git_stand_in": ctx.file._git.path,
+                "given": given[0].path if given else "",
+                "integration_plan": [p.path for p in plan],
+                "integration_tools": integration[0].dirname if integration else "",
+                "known": ctx.attr.needed,
+                "options": settings,
+                "previous": [r.path for r in result],
+                "program": program.path,
+                "rootfs": rootfs,
+                "sources": sources.path if sources else "",
+            })
+            run(
+                kind.capitalize(),
+                ctx.file._convert_in_steps,
+                ["attempt", file.path, output.path],
+                [file] + ([sources] if sources else []) + given + result + configured + plan + interfaces + prebuilt + known + ctx.files._rootfs,
+                [output],
+                tools = [program, ctx.file._git] + tools + integration,
+                environment = ctx.attr.environment,
+            )
+            result.append(output)
+        return result
+
+    integration = {}
+    if ctx.attr.integrates:
+        integration = {
+            "integration": ctx.files._replay_tools,
+            "plan": attempts(
+                "plan",
+                2 if ctx.attr.discover else 1,
+                ctx.file._plan_integration,
+                None,
+                None,
+                {"element": {"layout": element["layout"]}},
+                [],
+                integration = ctx.files._plan_tools,
+            ),
+        }
+    settings = {"element": element, "repositories": {n: n for n in dependencies}}
+    configured = []
+    if element.get("configure"):
+        configured = attempts(
+            "configure",
+            _CONFIGURE_ATTEMPTS,
+            [f for f in ctx.files._configure_tools if f.basename == "configure-element"][0],
+            [f for f in ctx.files._configure_tools if f.basename == "build-tracer"][0],
+            narrow("configure_sources", for_configure = True),
+            # An edit of other commands doesn't repeat it.
+            settings | {"element": element | {"commands": element["commands"][:element["configure"]]}},
+            ctx.files._configure_tools,
+            **integration
+        )
+    converted = attempts(
+        "convert",
+        _CONVERT_ATTEMPTS,
+        ctx.file._dry_run,
+        [f for f in ctx.files._convert_tools if f.basename == "compiler-stand-in"][0],
+        narrowed,
+        settings | {"units": True},
+        ctx.files._convert_tools,
+        configured,
+        **integration
+    )
+    interface = directory("interface")
+    run("Interface", ctx.file._convert_in_steps, ["interface", interface.path] + [c.path for c in converted], converted, [interface])
+
+    # The compiler is that of the element, and only actions that use it have it in their sandbox.
+    sandbox = options("sandbox", {
+        "artifacts": {n: dependencies[n].artifact.path for n in ctx.attr.compiler},
+        "environment": {},
+        "layout": [[location, [n for n in names if n in ctx.attr.compiler]] for location, names in element["layout"]],
+    })
+    compiler = [dependencies[n].artifact for n in ctx.attr.compiler] + [sandbox] + ctx.files._rootfs
+
+    # Headers are in interfaces, unless conversions needed more of an element.
+    def has_artifact(name):
+        return ctx.attr.discover or name in ctx.attr.needed or not dependencies[name].interface
+
+    installed, libraries = directory("installed"), directory("libraries")
+    groups = [directory("group_{}".format(i)) for i in range(ctx.attr.groups)]
+    common = {"attempts": [c.path for c in converted], "layout": element["layout"], "sources": complete.path + "/tree", "staged": ctx.attr.compiler}
+    file = options("distribute_options", common | {
+        "artifacts": {n: (d.artifact if has_artifact(n) else d.interface).path for n, d in dependencies.items()},
+    })
+    run(
+        "Distribute",
+        ctx.file._build_units,
+        ["distribute", file.path, installed.path] + [g.path for g in groups],
+        [file, complete] + converted + [d.artifact if has_artifact(n) else d.interface for n, d in dependencies.items()],
+        [installed] + groups,
+    )
+    objects = []
+    compile_options = options("compile_options", {"sandbox": sandbox.path})
+    for i, group in enumerate(groups):
+        objects.append(directory("objects_{}".format(i)))
+        run(
+            "Compile",
+            ctx.file._build_units,
+            ["compile", compile_options.path, rootfs, group.path, objects[-1].path],
+            [compile_options, group] + compiler,
+            [objects[-1]],
+            environment = ctx.attr.environment,
+        )
+
+    # This has all artifacts as input. Linking only repeats if what it uses of these changes.
+    file = options("libraries_options", common | {"artifacts": {n: d.artifact.path for n, d in dependencies.items()}})
+    run("Libraries", ctx.file._build_units, ["libraries", file.path, libraries.path], [file] + converted + artifacts, [libraries])
+    file = options("link_options", {
+        "attempts": common["attempts"],
+        "installed": installed.path,
+        "libraries": libraries.path,
+        "objects": [o.path for o in objects],
+        "sandbox": sandbox.path,
+    })
+    artifact = directory("artifact")
+    run(
+        "Link",
+        ctx.file._build_units,
+        ["link", file.path, rootfs, artifact.path],
+        [file, installed, libraries] + converted + objects + compiler,
+        [artifact],
+        environment = ctx.attr.environment,
+    )
+    return [
+        DefaultInfo(files = depset([artifact])),
+        BstElementInfo(artifact = artifact, interface = interface),
+        OutputGroupInfo(interface = depset([interface])),
+    ]
+
+def _tool(repository, **kwargs):
+    return attr.label(cfg = "exec", default = repository, **kwargs)
+
+converted_element = rule(
+    implementation = _converted_element_impl,
+    doc = "An element of which the commands run with stand-ins for the compiler. Others then compile and link each file.",
+    attrs = {
+        "compiler": attr.string_list(doc = "Names of the elements in deps that compiling and linking has in its sandbox."),
+        "deps": attr.label_keyed_string_dict(providers = [BstElementInfo], doc = "The elements in its sandbox, with their names."),
+        "discover": attr.bool(doc = "Whether needed isn't known. Later attempts then get what the first turns out to need, once all of deps are built."),
+        "element": attr.string(mandatory = True, doc = "The element without its sources, in the format of resolve.py."),
+        "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
+        "environment": attr.string_dict(doc = "The action_environment() of the element."),
+        "groups": attr.int(default = 8, doc = "The number of actions that compile it."),
+        "has_git": attr.bool(doc = "Whether the sources have Git repositories."),
+        "integrates": attr.bool(doc = "Whether integration commands run in its sandbox."),
+        "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
+        "source_programs": attr.label_list(allow_files = True, doc = "Programs that stage kinds of sources."),
+        "sources": attr.label(allow_single_file = True, doc = "The directory of the element_sources(), if there are any."),
+        "staging": attr.string(mandatory = True, doc = "The parts of the element about its sources."),
+        "_build_units": _tool("@converter_tools//:bin/build-units", allow_single_file = True),
+        "_configure_tools": _tool("//:configure_tools"),
+        "_convert_in_steps": _tool("@converter_tools//:bin/convert-in-steps", allow_single_file = True),
+        "_convert_tools": _tool("//:convert_tools"),
+        "_dry_run": _tool("@converter_tools//:bin/dry-run-element", allow_single_file = True),
+        "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh", allow_single_file = True),
+        "_git": _tool("@converter_tools//:bin/git-stand-in", allow_single_file = True),
+        "_narrow_sources": _tool("//:narrow_tools"),
+        "_plan_integration": _tool("@converter_tools//:bin/plan-integration", allow_single_file = True),
+        "_plan_tools": _tool("//:plan_tools"),
+        "_replay_tools": _tool("//:replay_tools"),
+        "_rootfs": attr.label(default = "@ubuntu_rootfs//:rootfs"),
+    },
+)
+
+def _action_elements_impl(rctx):
+    for name, build_file in rctx.attr.build_files.items():
+        rctx.file(name + "/BUILD.bazel", build_file)
+    rctx.file("BUILD.bazel", "")
+
+action_elements = repository_rule(
+    implementation = _action_elements_impl,
+    doc = "A package for each element, in which a target of the same name has its artifact.",
+    attrs = {"build_files": attr.string_dict(mandatory = True, doc = "Contents of BUILD files, by package.")},
+)
+
+def _call(rule, attributes):
+    return "{}(\n{})\n".format(rule, "".join([
+        "    {} = {},\n".format(name, json.encode(value) if type(value) == "string" else repr(value))
+        for name, value in attributes.items()
+        if value
+    ]))
+
+def _package(name):
+    return name.removesuffix(".bst").replace(":", "/")
+
+def _target(name):
+    return "//{}:{}".format(_package(name), _package(name).rpartition("/")[2])
+
+def action_build_file(name, element, base, artifact, sources, modules, needed, environment, integrates, prebuilt):
+    """Returns the BUILD file of an element for action_elements().
+
+    Args:
+      name: Its name, such as components/libpng.bst.
+      element: The element, in the format of resolve.py.
+      base: What canonical labels of repositories of the project start with.
+      artifact: Label of the BUILD file of its artifact().
+      sources: Name of the repository with its sources.
+      modules: Names of repositories with programs that stage these.
+      needed: Which elements it needs the artifact of, or None if that isn't known.
+      environment: Its action_environment().
+      integrates: Whether integration commands run in its sandbox.
+      prebuilt: The names of elements that have a prebuilt_element().
+    """
+    attributes = {"name": _package(name).rpartition("/")[2], "visibility": ["//visibility:public"]}
+    rule = "prebuilt_element"
+    if name in prebuilt:
+        attributes["artifact"] = artifact.replace("//:BUILD.bazel", "//:artifact")
+    else:
+        rule = "converted_element"
+        dependencies = {d: None for _, names in element["layout"] for d in names}
+        attributes |= {
+            "compiler": [d for d in dependencies if d in prebuilt],
+            "deps": {_target(d): d for d in dependencies},
+            "discover": needed == None,
+            "element": json.encode({key: value for key, value in element.items() if key != "sources"}),
+            "element_name": name,
+            "environment": environment,
+            "has_git": bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]]),
+            "integrates": integrates,
+            "needed": needed or [],
+            "source_programs": ["{}{}//:{}".format(base, m, m.replace("_", "-")) for m in modules],
+            "sources": "{}{}//:sources".format(base, sources) if element["sources"] else "",
+            "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
+        }
+    return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))

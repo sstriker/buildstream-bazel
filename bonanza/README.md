@@ -223,6 +223,10 @@ as glibc has a directory for each architecture built in. Nothing uses these acti
 come from repository rules, that run all commands. See
 [the design](../docs/design/artifacts-from-targets.md).
 
+`@action_sdk` has elements of which conversions are actions as well, instead of repository
+rules. These can run programs that other targets build, so don't need any whole builds. See
+[the design](../docs/design/conversions-as-actions.md#the-rules).
+
 `@assembled_sdk` has what each element installs, put together from its converted targets, for
 example `@assembled_sdk//bootstrap/base-sdk/flex`. If something that an element installs has no
 target, `not_built_by_targets` in `conversion/report.json` lists it, and this is the output of a

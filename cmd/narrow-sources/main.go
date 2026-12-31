@@ -97,7 +97,13 @@ func main() {
 		}
 		defer os.RemoveAll(temporary)
 		tools := &sandbox.Proot{Rootfs: rootfs, Temporary: temporary, Output: log}
-		root, err := stage(&o, &source.Stager{Sources: sources, Programs: programs, Tools: tools})
+		// The output gets moved from there, so it has to be in the same file system.
+		staging, err := os.MkdirTemp(filepath.Dir(output), ".stage-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(staging)
+		root, err := stage(&o, staging, &source.Stager{Sources: sources, Programs: programs, Tools: tools})
 		if err != nil {
 			return err
 		}
@@ -109,12 +115,8 @@ func main() {
 }
 
 // stage puts the sources in the directory that commands have these in.
-func stage(o *options, stager *source.Stager) (string, error) {
-	here, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	tree, err := artifact.NewTree(here + "/stage")
+func stage(o *options, staging string, stager *source.Stager) (string, error) {
+	tree, err := artifact.NewTree(staging)
 	if err != nil {
 		return "", err
 	}

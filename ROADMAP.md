@@ -124,8 +124,9 @@ transition cleanly.
     everything starts from are left. This includes the compilers. GCC compiles its libraries
     with itself, so it needs a conversion in two steps. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
-    has the order of steps, and an experiment that works on Bonanza. The next step is to have
-    dry runs write what the rules of that experiment need, for actual elements.
+    has the order of steps. `@action_sdk` has the elements that use Autotools, Make or scripts,
+    which so far only got built locally. Next are compilers, starting with Binutils, and
+    elements that combine others.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).

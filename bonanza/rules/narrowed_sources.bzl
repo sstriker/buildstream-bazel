@@ -43,7 +43,6 @@ def _narrowed_sources_impl(rctx):
     if result.return_code != 0:
         fail("Failed to stage the sources of {}:\n{}".format(rctx.name, result.stderr[-4000:]))
     rctx.delete("options.json")
-    rctx.delete("stage")
     rctx.file("BUILD.bazel", "")
 
 narrowed_sources = repository_rule(

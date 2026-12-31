@@ -1,0 +1,45 @@
+# Programs that expect others in the same directory, for element_actions.bzl.
+filegroup(
+    name = "configure_tools",
+    srcs = [
+        "@converter_tools//:bin/build-tracer",
+        "@converter_tools//:bin/configure-element",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "convert_tools",
+    srcs = [
+        "@converter_tools//:bin/build-tracer",
+        "@converter_tools//:bin/compiler-stand-in",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "narrow_tools",
+    srcs = [
+        "@converter_tools//:bin/git-stand-in",
+        "@converter_tools//:bin/narrow-sources",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "plan_tools",
+    srcs = [
+        "@converter_tools//:bin/build-tracer",
+        "@converter_tools//:bin/integration-stand-in",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "replay_tools",
+    srcs = [
+        "@converter_tools//:bin/build-tracer",
+        "@converter_tools//:bin/integration-replay",
+    ],
+    visibility = ["//visibility:public"],
+)

@@ -1,0 +1,139 @@
+package units
+
+import (
+	"os"
+	"os/exec"
+	"slices"
+	"testing"
+)
+
+func run(t *testing.T, command ...string) {
+	t.Helper()
+	if output, err := exec.Command(command[0], command[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("%q: %v: %s", command, err, output)
+	}
+}
+
+func read(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func write(t *testing.T, name, contents string) {
+	t.Helper()
+	if err := os.WriteFile(name, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStripOptions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "a.s", RemovableSections+"\t.text\n\t.globl\t_start\n_start:\thlt\n")
+	run(t, "as", "-o", "a.o", "a.s")
+	run(t, "ld", "-o", "program", "a.o")
+	for _, test := range []struct{ file, options []string }{
+		{[]string{"a.o"}, nil},
+		{[]string{"program"}, nil},
+		{[]string{"a.o", "--strip-debug"}, []string{"--strip-debug"}},
+		{[]string{"program", "--strip-all"}, []string{"--strip-unneeded"}},
+		{[]string{"program", "--strip-unneeded", "--remove-section=.comment"}, []string{"--strip-unneeded", "--remove-section=.comment"}},
+	} {
+		name := test.file[0]
+		if len(test.file) > 1 {
+			run(t, append([]string{"strip", "-o", "stripped", name}, test.file[1:]...)...)
+			name = "stripped"
+		}
+		options, err := StripOptions(read(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(options, test.options) {
+			t.Errorf("%q yields %q instead of %q", test.file, options, test.options)
+		}
+	}
+}
+
+func TestArchiveMembers(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const long = "a_name_that_does_not_fit.o"
+	write(t, "a.o", "odd")
+	write(t, long, "even")
+	for _, options := range []string{"rc", "rcT"} {
+		run(t, "ar", options, options+".a", "a.o", long)
+		data := read(t, options+".a")
+		if !IsArchive(data) {
+			t.Errorf("%s isn't an archive", options)
+		}
+		members, err := ArchiveMembers(options+".a", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(members) != 2 || members[0].Name != "a.o" || string(members[0].Data) != "odd" || members[1].Name != long || string(members[1].Data) != "even" {
+			t.Errorf("%s has %q", options, members)
+		}
+	}
+}
+
+func TestWriter(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, directory := range []string{"state", "state/recipes", "state/headers", "state/contents"} {
+		if err := os.Mkdir(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two builds of the same differ in names that are chosen at random.
+	recipe := func(random string) string {
+		return `{"driver": "/usr/bin/gcc", "compiler": "/usr/libexec/cc1", "args": ["/build/a.c", "-o", "/tmp/cc` + random + `.s"], "output": 2,
+			"directory": "/build", "environment": ["PATH=/usr/bin", "MAKELEVEL=1"], "source": "/build/a.c", "headers": "h", "files": {"a.ver": "old"}}`
+	}
+	write(t, "state/recipes/1", recipe("AbCdEf"))
+	write(t, "state/recipes/2", recipe("123456"))
+	write(t, "state/headers/h", "/usr/include/\n/usr/include/a.h\n")
+	write(t, "state/contents/old", "")
+	var located []string
+	w, err := NewWriter("units", "state", "/build", func(name string) (File, error) {
+		located = append(located, name)
+		return File{Source: name}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Replaced = map[string][]byte{"/build/a.ver": []byte("new")}
+	var ids []string
+	for _, name := range []string{"1", "2"} {
+		id, err := w.addRecipe(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ids[0] != ids[1] {
+		t.Error("recipes that do the same differ")
+	}
+	if !slices.Equal(located, []string{"/build/a.c", "/usr/include/a.h"}) {
+		t.Errorf("located %q", located)
+	}
+	recipes, err := LoadRecipes("units")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := recipes[ids[0]]
+	if len(recipes) != 1 || !slices.Equal(r.Environment, []string{"PATH=/usr/bin"}) {
+		t.Errorf("unexpected recipes: %v", recipes)
+	}
+	if got := string(read(t, "units/contents/"+r.Files["a.ver"])); got != "new" {
+		t.Errorf("a.ver has %q", got)
+	}
+	w.Replaced["/build/a.ver"] = nil
+	w.ids = map[string]string{}
+	if _, err := w.addRecipe("1"); err == nil {
+		t.Error("a recipe refers to a file that is gone")
+	}
+}

@@ -1,0 +1,145 @@
+package steps
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+)
+
+// program is a converter that asks for a source, then for an artifact, and is done once it
+// has both. With REFUSES as content of a.c, it only converts complete sources.
+const program = `#!/bin/sh
+sources=$3 output=$5 dependency=${6#dep.bst=}
+mkdir -p "$output"
+kept=$(sed -n 's/.*"kept": *"\([^"]*\)".*/\1/p' options.json)
+if [ -e "$sources/tree/full" ]; then
+	kept=$sources/tree
+elif [ ! -e "$kept/a.c" ]; then
+	echo '["a.c"]' > "$output/needed_sources.json"
+	exit
+elif grep -q REFUSES "$kept/a.c"; then
+	echo '{"code": "introspection-error", "message": "", "tier": 2}' > "$output/failure.json"
+	exit
+fi
+if [ ! -e "$dependency/actual" ]; then
+	echo '["dep.bst"]' > "$output/needed.json"
+	exit
+fi
+mkdir -p "$output/interface"
+touch "$output/interface/complete"
+cp "$kept/a.c" "$output/interface/"
+`
+
+type fixture struct {
+	t        *testing.T
+	attempts []string
+	in       AttemptInputs
+	provide  ProvideInputs
+}
+
+func newFixture(t *testing.T, source string) *fixture {
+	t.Chdir(t.TempDir())
+	f := &fixture{t: t}
+	f.write("program", program)
+	f.write("complete/tree/a.c", source)
+	f.write("complete/tree/full", "")
+	f.write("narrowed/tree/a.c", "")
+	f.write("interface/placeholder", "")
+	f.write("artifact/actual", "")
+	f.in = AttemptInputs{
+		Program: "program", Converter: "converter", Rootfs: "/", Sources: "narrowed", Discover: true,
+		Dependencies: map[string]Dependency{"dep.bst": {Interface: "interface"}},
+	}
+	f.provide = ProvideInputs{Complete: "complete", Artifacts: map[string]string{"dep.bst": "artifact"}}
+	return f
+}
+
+func (f *fixture) write(name, contents string) {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(contents), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// attempt does what the actions of one do.
+func (f *fixture) attempt() error {
+	in, i := f.in, len(f.attempts)
+	in.Options, in.Previous = map[string]any{}, f.attempts
+	if i > 0 {
+		in.Given = fmt.Sprintf("given%d", i)
+		f.provide.Previous = f.attempts
+		if err := Provide(&f.provide, in.Given); err != nil {
+			return err
+		}
+	}
+	f.attempts = append(f.attempts, fmt.Sprintf("attempt%d", i))
+	return Attempt(&in, f.attempts[i], os.Stderr)
+}
+
+func (f *fixture) check(expected string) {
+	f.t.Helper()
+	for range 4 {
+		if err := f.attempt(); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	if final := Final(f.attempts); final != expected {
+		f.t.Fatalf("%q is final instead of %s", final, expected)
+	}
+	if !artifact.Exists("attempt3/skipped") || !artifact.Exists("given3/skipped") {
+		f.t.Error("the last attempt did something")
+	}
+	if err := Interface(f.attempts, "result"); err != nil || !artifact.Exists("result/a.c") {
+		f.t.Errorf("no interface: %v", err)
+	}
+}
+
+func TestAttempts(t *testing.T) {
+	f := newFixture(t, "code")
+	f.check("attempt2")
+	if artifact.Exists("given1/artifacts") || !artifact.Exists("given2/artifacts/dep.bst/actual") || artifact.Exists("given2/complete") {
+		t.Error("attempts got something else than what these asked for")
+	}
+}
+
+func TestKnownNeeds(t *testing.T) {
+	f := newFixture(t, "code")
+	f.in.Known = []string{"dep.bst"}
+	f.in.Dependencies["dep.bst"] = Dependency{Interface: "interface", Artifact: "artifact"}
+	f.check("attempt1")
+
+	f = newFixture(t, "code")
+	f.in.Discover = false
+	if err := f.attempt(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.attempt(); err == nil || !strings.Contains(err.Error(), "dep.bst") {
+		t.Errorf("this doesn't tell what needed.json lacks: %v", err)
+	}
+}
+
+func TestCompleteSources(t *testing.T) {
+	f := newFixture(t, "REFUSES")
+	f.in.Known = []string{"dep.bst"}
+	f.in.Dependencies["dep.bst"] = Dependency{Interface: "interface", Artifact: "artifact"}
+	f.check("attempt2")
+	if !artifact.Exists("attempt1/needs_code") || !artifact.Exists("given2/complete/tree/full") {
+		t.Error("the last attempt didn't get all sources")
+	}
+}
+
+func TestUnfinished(t *testing.T) {
+	f := newFixture(t, "code")
+	if err := f.attempt(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Interface(f.attempts, "result"); err == nil || !strings.Contains(err.Error(), "a.c") {
+		t.Errorf("this doesn't tell what is missing: %v", err)
+	}
+}

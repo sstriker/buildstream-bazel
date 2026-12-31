@@ -639,6 +639,7 @@ register_execution_platforms("//stages:all")
 elements = use_extension("@bonanza_rules//:extensions.bzl", "elements")
 use_repo(
     elements,
+    "action_sdk",
     "analyzed_sdk",
     "assembled_sdk",
     "bst_bootstrap_bzip2",

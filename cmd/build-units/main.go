@@ -9,13 +9,13 @@
 //
 // The options are a JSON object with these keys, as far as a command needs them:
 //
-//	units      the directory that dry-run-element wrote, below its output
+//	attempts   the outputs of attempts to convert the element, see internal/bstbuild/steps
 //	sources    the sources of the element, with their contents
 //	layout     of the sandbox of the element, in the format of resolve.py
 //	artifacts  the paths of artifacts, by the name of their element
 //	staged     the names of elements that the compiler consists of
 //	sandbox    a file with the layout and artifacts of just those, as for run-in-sandbox
-//	interface, installed, libraries, objects   what link gets from the others
+//	installed, libraries, objects   what link gets from the others
 //
 // Paths are relative to the current directory.
 package main
@@ -30,25 +30,30 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/actionbox"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/steps"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/unitbuild"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
 type options struct {
-	Units     string              `json:"units"`
+	Attempts  []string            `json:"attempts"`
 	Sources   string              `json:"sources"`
 	Layout    []bstbuild.Location `json:"layout"`
 	Artifacts map[string]string   `json:"artifacts"`
 	Staged    []string            `json:"staged"`
 	Sandbox   string              `json:"sandbox"`
-	Interface string              `json:"interface"`
 	Installed string              `json:"installed"`
 	Libraries string              `json:"libraries"`
 	Objects   []string            `json:"objects"`
 }
 
+// result returns the output of dry-run-element.
+func (o *options) result() string {
+	return steps.Final(o.Attempts) + "/result"
+}
+
 func (o *options) inputs() (*unitbuild.Inputs, error) {
-	result := &unitbuild.Inputs{Units: o.Units, Sources: o.Sources, Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
+	result := &unitbuild.Inputs{Units: o.result() + "/units", Sources: o.Sources, Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
 	for name, directory := range o.Artifacts {
 		a, err := artifact.Load(directory)
 		if err != nil {
@@ -62,7 +67,7 @@ func (o *options) inputs() (*unitbuild.Inputs, error) {
 	return result, nil
 }
 
-var errUsage = errors.New("usage: build-units distribute|compile|libraries|link <options.json> <argument>...")
+var errUsage = errors.New("usage: build-units (distribute|compile|libraries|link) options.json arguments")
 
 func (o *options) run(command string, arguments []string) error {
 	root, err := os.Getwd()
@@ -98,7 +103,7 @@ func (o *options) run(command string, arguments []string) error {
 		return unitbuild.Compile(box, root, rootfs, arguments[1], arguments[2])
 	}
 	return unitbuild.Link(box, root, rootfs, &unitbuild.LinkInputs{
-		Units: o.Units, Interface: o.Interface, Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects,
+		Units: o.result() + "/units", Interface: o.result() + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects,
 	}, arguments[1])
 }
 
