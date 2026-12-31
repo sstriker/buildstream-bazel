@@ -55,7 +55,7 @@ var (
 		`|(?:GNU)?[Mm]akefile.*|configure.*|[^.]*`)
 
 	// What configuring commonly reads. If it needs others, it only takes another attempt.
-	configures = patterns.Full(`.*\.(?:ac|am|awk|guess|in|m4|mak|mk|pl|PL|sed|sh|sub)|(?:GNU)?[Mm]akefile.*|configure.*|[^.]*|\.[^.]*`)
+	configures = patterns.Full(`.*\.(?:ac|am|awk|cmake|guess|in|m4|mak|mk|pl|PL|sed|sh|sub)|CMakeLists\.txt|meson\.build|meson\.options|meson_options\.txt|(?:GNU)?[Mm]akefile.*|configure.*|[^.]*|\.[^.]*`)
 
 	// Generated matches the start of files by Cython. It only replaces files that start
 	// with this, and projects look for it.
@@ -65,7 +65,7 @@ var (
 	// Calls that compile, run or read a file while configuring.
 	check = regexp.MustCompile(`(?i)\b(?:compiles|links|run|preprocess|try_compile|try_run|check_\w+|file|configure_file|run_command|read|hash|execute_process|open)\s*\(`)
 	// Including names that consist of variables, such as check_${name}.c.
-	name     = regexp.MustCompile(`(?:[\w.+-]|\$\{\w+\}|@\w+@)+\.(?:c|cc|cpp|cxx|C|m|mm|s|S|asm)\b`)
+	name     = regexp.MustCompile(`(?:[\w.+-]|\$\{\w+\}|@\w+@)+\.(?:c|cc|cpp|cxx|C|m|mm|s|S|asm|h|hh|hpp|hxx|py)\b`)
 	variable = regexp.MustCompile(`\$\{\w+\}|@\w+@`)
 	// Reads a file of which only a variable has the name. It can be any of those that
 	// the build file mentions.
@@ -236,11 +236,15 @@ func IsExecutable(file string) bool {
 
 // ForConfigure leaves the path of each file that configuring doesn't tend to read, instead
 // of its contents. That way build-tracer notices if anything reads them, whereas the path
-// tells what they are a copy of.
+// tells what they are a copy of. Files that CMake and Meson run or read by name remain.
 func ForConfigure(root string) error {
+	keep, err := findConfiguredSources(root)
+	if err != nil {
+		return err
+	}
 	return artifact.Walk(root, func(file string, entry fs.DirEntry) error {
 		// Commands may look at whether files are empty, or run them.
-		if !entry.Type().IsRegular() || configures.MatchString(entry.Name()) || strings.Contains(file, "\n") || IsExecutable(root+"/"+file) {
+		if !entry.Type().IsRegular() || configures.MatchString(entry.Name()) || keep.match(entry.Name()) || strings.Contains(file, "\n") || IsExecutable(root+"/"+file) {
 			return nil
 		}
 		info, err := entry.Info()
