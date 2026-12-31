@@ -204,6 +204,11 @@ as glibc has a directory for each architecture built in. Nothing uses these acti
 come from repository rules, that run all commands. See
 [the design](../docs/design/artifacts-from-targets.md).
 
+`@assembled_sdk` has what each element installs, put together from its converted targets, for
+example `@assembled_sdk//bootstrap/base-sdk/flex`. If something that an element installs has no
+target, `not_built_by_targets` in `conversion/report.json` lists it, and this is the output of a
+whole build instead. Images don't use this yet.
+
 Elements that a converter refuses, which `conversion/report.json` states, need to be
 built to find out how. So do the compilers themselves, which mostly use what they build:
 

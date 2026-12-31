@@ -595,6 +595,7 @@ elements = use_extension("@bonanza_rules//:extensions.bzl", "elements")
 use_repo(
     elements,
     "analyzed_sdk",
+    "assembled_sdk",
     "bst_bootstrap_bzip2",
     "bst_bootstrap_zlib-ng",
     "bst_components__private_freetype-stage1",

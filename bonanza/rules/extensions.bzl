@@ -448,6 +448,11 @@ def _elements_impl(module_ctx):
         repositories = {name: repository_name(name) for name in elements},
     )
     _elements_hub(
+        name = "assembled_sdk",
+        repositories = {name: repository_name(name) for name in elements},
+        target = "artifact",
+    )
+    _elements_hub(
         name = "profiled_sdk",
         repositories = {name: profiled_name(repository) for name, repository in profiled.items()},
         target = "profile.json",
