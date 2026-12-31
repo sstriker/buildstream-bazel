@@ -391,7 +391,7 @@ Meson, Python or scripts.
 | Narrow | Stages the sources, with all or some of their contents | `narrow-sources` |
 | Plan | Tells which files integration commands create | `convert-in-steps attempt` |
 | Configure, 3 times | Runs the commands that configure the element | the same |
-| Convert, 4 times, or 8 for `runs_programs` | Runs all others, with a stand-in for the compiler | the same |
+| Convert, 4 times, or 12 for `runs_programs` | Runs all others, with a stand-in for the compiler | the same |
 | Provide, before each but the first of these | Copies what earlier attempts asked for | `convert-in-steps provide` |
 | Interface | Copies what others use of the last attempt | `convert-in-steps interface` |
 | Distribute, Compile, Libraries, Link | See [groups](#without-map_directory) | `build-units` |

@@ -22,7 +22,7 @@ _CONVERT_ATTEMPTS = 4
 
 # Elements like GCC run many programs, some of which run others in turn. Each of these can
 # take another attempt.
-_CONVERT_ATTEMPTS_OF_COMPILERS = 8
+_CONVERT_ATTEMPTS_OF_COMPILERS = 12
 
 # These programs create a sandbox of their own. That of Bazel has symlinks instead of the
 # inputs, which don't work in there. Bonanza has no use for this.
