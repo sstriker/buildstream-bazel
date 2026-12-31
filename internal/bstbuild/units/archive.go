@@ -1,4 +1,4 @@
-package main
+package units
 
 import (
 	"bytes"
@@ -9,9 +9,10 @@ import (
 	"strings"
 )
 
-type member struct {
-	name string
-	data []byte
+// Member is a file in an archive.
+type Member struct {
+	Name string
+	Data []byte
 }
 
 const (
@@ -19,16 +20,17 @@ const (
 	thinArchiveMagic = "!<thin>\n"
 )
 
-func isArchive(data []byte) bool {
+// IsArchive returns whether contents are those of an archive.
+func IsArchive(data []byte) bool {
 	return bytes.HasPrefix(data, []byte(archiveMagic)) || bytes.HasPrefix(data, []byte(thinArchiveMagic))
 }
 
-// archiveMembers returns the files in an archive. Thin ones just refer to these.
-func archiveMembers(path string, data []byte) ([]member, error) {
+// ArchiveMembers returns the files in an archive. Thin ones just refer to these.
+func ArchiveMembers(path string, data []byte) ([]Member, error) {
 	thin := bytes.HasPrefix(data, []byte(thinArchiveMagic))
 	data = data[len(archiveMagic):]
 	var names string
-	var result []member
+	var result []Member
 	for len(data) > 0 {
 		if len(data) < 60 {
 			return nil, fmt.Errorf("%s is incomplete", path)
@@ -44,12 +46,15 @@ func archiveMembers(path string, data []byte) ([]member, error) {
 			if name, err = longName(name, names); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
-			file := absolute(filepath.Dir(path), name)
+			file := name
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(filepath.Dir(path), file)
+			}
 			contents, err := os.ReadFile(file)
 			if err != nil {
 				return nil, err
 			}
-			result = append(result, member{name: file, data: contents})
+			result = append(result, Member{Name: file, Data: contents})
 			continue
 		}
 		if size < 0 || size > len(data) {
@@ -64,7 +69,7 @@ func archiveMembers(path string, data []byte) ([]member, error) {
 			if name, err = longName(name, names); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
-			result = append(result, member{name: name, data: contents})
+			result = append(result, Member{Name: name, Data: contents})
 		}
 	}
 	return result, nil

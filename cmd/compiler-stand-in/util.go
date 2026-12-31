@@ -1,18 +1,10 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 )
-
-// digest identifies contents by 32 characters.
-func digest(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:16])
-}
 
 func trimNewline(s string) string {
 	return strings.TrimRight(s, "\r\n")
@@ -76,4 +68,56 @@ func appendLines(path string, lines ...string) error {
 		err = closeErr
 	}
 	return err
+}
+
+// expandArguments replaces those that refer to a file with others, like GCC does.
+func expandArguments(args []string) []string {
+	var result []string
+	for _, a := range args {
+		name, ok := strings.CutPrefix(a, "@")
+		if !ok {
+			result = append(result, a)
+			continue
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			result = append(result, a)
+			continue
+		}
+		result = append(result, expandArguments(splitArguments(string(data)))...)
+	}
+	return result
+}
+
+// splitArguments splits text at white space that isn't in quotes.
+func splitArguments(text string) []string {
+	var result []string
+	var word strings.Builder
+	var quote byte
+	started := false
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '\\' && i+1 < len(text):
+			i++
+			word.WriteByte(text[i])
+			started = true
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0 && (c == '"' || c == '\''):
+			quote, started = c, true
+		case quote == 0 && strings.IndexByte(" \t\r\n\v\f", c) >= 0:
+			if started {
+				result = append(result, word.String())
+				word.Reset()
+				started = false
+			}
+		default:
+			word.WriteByte(c)
+			started = true
+		}
+	}
+	if started {
+		result = append(result, word.String())
+	}
+	return result
 }

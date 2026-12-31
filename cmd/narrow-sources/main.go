@@ -4,7 +4,8 @@
 //	narrow-sources [options] <options.json> <sources> <rootfs> <output>
 //
 // The output has the directory tree, and links.json with links to outside of it. If
-// options.json has keep_code, all code remains, and the file has_code exists.
+// options.json has list_links, that has all links instead, for actions whose output can't
+// have any. If it has keep_code, all code remains, and the file has_code exists.
 //
 // Git repositories go as well. Their paths are in repositories.json, as builds may look
 // if there is one. Those that ask Git something get what the option git writes instead
@@ -16,6 +17,7 @@
 // includes, so all of that remains. In return, this also leaves input of tools like
 // Bison without its code, as compiler-stand-in takes the place of these. The same goes
 // for data of tests and documentation, as dry-run-element notices if anything reads that.
+// If those tools do run, which the option run_tools tells, their input remains.
 //
 // For configure-element, the option for_configure leaves out much more, as it takes few
 // files to find out what the system supports. All others consist of a line with a marker
@@ -46,6 +48,18 @@ type options struct {
 	Git          string `json:"git"`
 	KeepCode     bool   `json:"keep_code"`
 	ListCode     bool   `json:"list_code"`
+	RunTools     bool   `json:"run_tools"`
+	ListLinks    bool   `json:"list_links"`
+}
+
+func (o *options) purpose() narrow.Purpose {
+	switch {
+	case !o.ListCode:
+		return narrow.ForConverter
+	case o.RunTools:
+		return narrow.ForCompilerStandIn
+	}
+	return narrow.ForStandIns
 }
 
 func main() {
@@ -129,7 +143,7 @@ func write(o *options, root, output string) error {
 	if o.ForConfigure {
 		err = narrow.ForConfigure(root)
 	} else if !o.KeepCode {
-		narrowed, err = narrow.Narrow(root, o.ListCode)
+		narrowed, err = narrow.Narrow(root, o.purpose())
 	}
 	if err != nil {
 		return err
@@ -144,7 +158,7 @@ func write(o *options, root, output string) error {
 			return err
 		}
 	}
-	links, err := narrow.RemoveOutsideLinks(root)
+	links, err := narrow.RemoveOutsideLinks(root, o.ListLinks)
 	if err != nil {
 		return err
 	}

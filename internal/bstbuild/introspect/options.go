@@ -109,7 +109,9 @@ type Options struct {
 	Profile        bool     `json:"profile"`
 	Repository     string   `json:"repository"`
 	ToolchainCopts []string `json:"toolchain_copts"`
-	WithoutLibc    bool     `json:"without_libc"`
+	// Units has it write how to compile and link each file, instead of BUILD files.
+	Units       bool `json:"units"`
+	WithoutLibc bool `json:"without_libc"`
 }
 
 // Failure is why an element can't be converted.

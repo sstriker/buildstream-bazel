@@ -8,10 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
 // emptyMarker is what templates have in the place of an actual marker.
-const emptyMarker = marker + "00000000000000000000000000000000"
+const emptyMarker = units.Marker + "00000000000000000000000000000000"
 
 // Where programs get loaded. It should differ from where this one is.
 const programAddress = "0x70000000"
@@ -36,7 +38,7 @@ func (s *standIn) template(shared bool, soname string) ([]byte, error) {
 			return nil, err
 		}
 		defer os.RemoveAll(directory)
-		code := fmt.Sprintf(".section .stand_in,\"a\",@progbits\n.asciz %q\n.section .note.GNU-stack,\"\",@progbits\n.text\n.globl _start\n_start: hlt\n", emptyMarker)
+		code := placeholderCode(emptyMarker) + ".text\n.globl _start\n_start: hlt\n"
 		args := []string{linker, "-o", "output"}
 		if shared {
 			library := s.state("loaded")
@@ -69,6 +71,12 @@ func (s *standIn) template(shared bool, soname string) ([]byte, error) {
 		}
 		return os.ReadFile(filepath.Join(directory, "output"))
 	})
+}
+
+// placeholderCode returns assembly code that refers to a recipe. The section with that is an
+// allocated one, as strip retains these.
+func placeholderCode(content string) string {
+	return fmt.Sprintf("\t.section\t.stand_in,\"a\",@progbits\n\t.asciz\t%q\n"+units.RemovableSections+"\t.section\t.note.GNU-stack,\"\",@progbits\n", content)
 }
 
 // runTool runs a program, and returns all that it writes.

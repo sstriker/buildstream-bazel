@@ -183,7 +183,8 @@ transition cleanly.
   and grpc. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit.
 - **Bonanza: run the whole survey, with big projects in full.**
   `scripts/run-survey-bonanza.sh` has the lenses for convertibility, the build and tests, but
-  has not run on a cluster yet. What it needs after that:
+  has not run on a cluster as a whole yet. This comes after building freedesktop-sdk without
+  whole builds, and tests for Autotools and Make. What it needs then:
   - Build what is left out because it wouldn't fit on one computer: `llvm-full` (every
     backend and program, with Clang and LLD), the other groups of bde, all of buildbox, and
     the tests of protobuf, re2, mbedtls, grpc, eigen and LLVM.

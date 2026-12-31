@@ -1,0 +1,288 @@
+package unitbuild
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"slices"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/actionbox"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/assemble"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
+	"github.com/sstriker/buildstream-bazel/internal/pyjson"
+)
+
+// LinkInputs are the outputs of the other steps, and what these started with.
+type LinkInputs struct {
+	Units string
+	// Interface is that of the element.
+	Interface string
+	// Installed has sources that get installed.
+	Installed string
+	// Libraries has those of other elements.
+	Libraries string
+	// Objects has the output of each group.
+	Objects []string
+}
+
+type linker struct {
+	*box
+	units   string
+	recipes map[string]*units.Recipe
+	index   *units.Index
+	// created has the paths outside of the sandbox of what recipes yield.
+	created map[string]string
+	// placed tells what is at a path in the sandbox, for as far as this put it there.
+	placed map[string]string
+	count  int
+}
+
+// Link links everything that the element installs, and creates its artifact.
+func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output string) error {
+	l := &linker{units: in.Units, created: map[string]string{}, placed: map[string]string{}}
+	var err error
+	if l.index, err = units.LoadIndex(in.Units); err != nil {
+		return err
+	}
+	if l.recipes, err = units.LoadRecipes(in.Units); err != nil {
+		return err
+	}
+	if l.box, err = newBox(s, root, rootfs); err != nil {
+		return err
+	}
+	if err := l.stageLibraries(in.Libraries); err != nil {
+		return err
+	}
+	for id, r := range l.recipes {
+		if r.Compiler == "" {
+			continue
+		}
+		l.created[id] = in.Objects[groupOf(id, len(in.Objects))] + "/" + id + ".o"
+	}
+	built := map[string]string{}
+	for _, name := range artifact.SortedKeys(l.index.Installed) {
+		file := l.index.Installed[name]
+		if file.Source != "" {
+			built[name] = in.Installed + "/" + file.Source
+			continue
+		}
+		if built[name], err = l.install(&file); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return assemble.Assemble(in.Interface, built, output)
+}
+
+func (l *linker) stageLibraries(directory string) error {
+	if err := l.overlay(directory + "/root"); err != nil {
+		return err
+	}
+	var links map[string]string
+	if err := pyjson.ReadFile(directory+"/links.json", &links); err != nil {
+		return err
+	}
+	for name, target := range links {
+		full, err := l.replace(name)
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(target, full); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// new returns the name of another output.
+func (l *linker) new(suffix string) string {
+	l.count++
+	return fmt.Sprintf("%d%s", l.count, suffix)
+}
+
+// driver returns a recipe whose compiler driver tells which other programs to use.
+func (l *linker) driver(i *units.Input) (*units.Recipe, error) {
+	for _, id := range i.Recipes {
+		if r := l.recipes[id]; r != nil {
+			return r, nil
+		}
+	}
+	for _, m := range i.Members {
+		if r, err := l.driver(m); err == nil {
+			return r, nil
+		}
+	}
+	return nil, fmt.Errorf("nothing compiles any of %s", i.Path)
+}
+
+// install returns the path of what gets installed, given what it consists of.
+func (l *linker) install(file *units.Installed) (string, error) {
+	paths, err := l.create(file.Input)
+	if err != nil {
+		return "", err
+	}
+	if len(paths) != 1 {
+		return "", errors.New("consists of several objects")
+	}
+	name := l.new("")
+	if err := files.CopyContents(paths[0], l.output(name)); err != nil {
+		return "", err
+	}
+	if len(file.Strip) == 0 {
+		return l.output(name), nil
+	}
+	r, err := l.driver(file.Input)
+	if err != nil {
+		return "", err
+	}
+	strip, err := l.tool(r.Driver, r.Environment, "strip")
+	if err != nil {
+		return "", err
+	}
+	_, err = l.run("/", r.Environment, slices.Concat([]string{strip, "--enable-deterministic-archives"}, file.Strip, []string{outputs + "/" + name})...)
+	return l.output(name), err
+}
+
+// create returns the paths outside of the sandbox of what an input consists of. An object
+// that others got merged into is several.
+func (l *linker) create(i *units.Input) ([]string, error) {
+	switch {
+	case i.Contents != "":
+		return []string{l.units + "/contents/" + i.Contents}, nil
+	case i.Archive:
+		name, err := l.archive(i)
+		return []string{name}, err
+	}
+	var result []string
+	for _, id := range i.Recipes {
+		if l.created[id] == "" {
+			name, err := l.link(l.recipes[id])
+			if err != nil {
+				return nil, err
+			}
+			l.created[id] = name
+		}
+		result = append(result, l.created[id])
+	}
+	return result, nil
+}
+
+// archive creates one with the names that members have. There can be several of the same.
+func (l *linker) archive(i *units.Input) (string, error) {
+	r, err := l.driver(i)
+	if err != nil {
+		return "", err
+	}
+	archiver, err := l.tool(r.Driver, r.Environment, "ar")
+	if err != nil {
+		return "", err
+	}
+	directory := l.new("-members")
+	var members []string
+	for number, m := range i.Members {
+		paths, err := l.create(m)
+		if err != nil {
+			return "", err
+		}
+		for part, from := range paths {
+			member := fmt.Sprintf("%s/%d.%d/%s", directory, number, part, path.Base(m.Path))
+			if err := files.CopyContents(from, l.output(member)); err != nil {
+				return "", err
+			}
+			members = append(members, outputs+"/"+member)
+		}
+	}
+	list, output := directory+"/list", l.new(".a")
+	if err := os.WriteFile(l.output(list), quoteList(members), 0o644); err != nil {
+		return "", err
+	}
+	_, err = l.run("/", r.Environment, archiver, "qcsD", outputs+"/"+output, "@"+outputs+"/"+list)
+	return l.output(output), err
+}
+
+// quoteList returns the contents of a file with arguments.
+func quoteList(names []string) []byte {
+	var result []byte
+	for _, name := range names {
+		for _, c := range []byte(name) {
+			if c == ' ' || c == '\\' || c == '"' || c == '\'' || c == '\t' {
+				result = append(result, '\\')
+			}
+			result = append(result, c)
+		}
+		result = append(result, '\n')
+	}
+	return result
+}
+
+// place has a file be at the path that it had during the build. If that is in use for
+// another one, it returns the path of a copy.
+func (l *linker) place(from, name, key string) (string, error) {
+	if l.placed[name] == key {
+		return name, nil
+	}
+	if l.placed[name] != "" {
+		name = outputs + "/" + l.new("-other") + "/" + path.Base(name)
+	}
+	l.placed[name] = key
+	return name, l.copy(from, name)
+}
+
+func key(i *units.Input) (string, error) {
+	data, err := json.Marshal(i)
+	return units.Digest(data), err
+}
+
+// link creates what a recipe is for, with its inputs at their original paths.
+func (l *linker) link(r *units.Recipe) (string, error) {
+	if r == nil || r.Linker == "" {
+		return "", errors.New("there is no recipe")
+	}
+	if err := l.directories([]string{r.Directory}); err != nil {
+		return "", err
+	}
+	args := slices.Clone(r.Args)
+	var others []string
+	for _, index := range slices.Sorted(maps.Keys(r.Inputs)) {
+		i := r.Inputs[index]
+		if i.IsExternal() {
+			continue
+		}
+		paths, err := l.create(i)
+		if err != nil {
+			return "", err
+		}
+		id, err := key(i)
+		if err != nil {
+			return "", err
+		}
+		for part, from := range paths {
+			original := i.Path
+			if part > 0 {
+				original = fmt.Sprintf("%s.%d.o", i.Path, part)
+			}
+			name, err := l.place(from, original, fmt.Sprint(id, part))
+			switch {
+			case err != nil:
+				return "", err
+			case part > 0:
+				others = append(others, name)
+			case name != original:
+				args[index] = name
+			}
+		}
+	}
+	for name, digest := range r.Files {
+		if _, err := l.place(l.units+"/contents/"+digest, name, digest); err != nil {
+			return "", err
+		}
+	}
+	output := l.new("")
+	args[r.Output] = outputs + "/" + output
+	_, err := l.run(r.Directory, r.Environment, slices.Concat([]string{r.Linker}, args, others)...)
+	return l.output(output), err
+}

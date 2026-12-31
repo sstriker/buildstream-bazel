@@ -13,6 +13,7 @@ package narrow
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -42,6 +43,9 @@ var (
 	grammar = patterns.Full(`.*\.(?:gperf|l|y)`)
 	// What tells which files these write.
 	directive = regexp.MustCompile(`(?m)^%(?:defines|define|file-prefix|header|language|name-prefix|option|output|skeleton|verbose)\b.*$`)
+
+	// What tools generate files from while the dry run waits for that.
+	generatorInput = patterns.Full(`.*\.(?:gperf|l|ll|lex|texi|texinfo|txi|y|yy)`)
 
 	// Data of tests and documentation, unless it could be a part of the build system. Of the
 	// builds that profiles exist of, hardly any reads such files, other than to install them.
@@ -148,9 +152,22 @@ func rewrite(file string, contents []byte) error {
 	return os.Chtimes(file, files.SourceTime, files.SourceTime)
 }
 
+// Purpose is what sources get narrowed for.
+type Purpose int
+
+const (
+	// ForConverter is for those that ask the build system.
+	ForConverter Purpose = iota
+	// ForStandIns is for a dry run in which stand-ins take the place of the compiler, and of
+	// tools like Bison. This keeps assembly code but leaves out other files.
+	ForStandIns
+	// ForCompilerStandIn is for one in which such tools do run.
+	ForCompilerStandIn
+)
+
 // Narrow leaves out code, and returns the names of files that are left without it.
-// For compiler-stand-in, it can keep assembly code but leave out other files.
-func Narrow(root string, forStandIn bool) ([]string, error) {
+func Narrow(root string, purpose Purpose) ([]string, error) {
+	forStandIn := purpose != ForConverter
 	keep, err := findConfiguredSources(root)
 	if err != nil {
 		return nil, err
@@ -167,7 +184,7 @@ func Narrow(root string, forStandIn bool) ([]string, error) {
 		}
 		isCode, isGrammar, isData := Code.MatchString(base), false, false
 		if forStandIn {
-			if assembly.MatchString(base) {
+			if assembly.MatchString(base) || purpose == ForCompilerStandIn && generatorInput.MatchString(base) {
 				return nil
 			}
 			isGrammar = grammar.MatchString(base)
@@ -186,6 +203,9 @@ func Narrow(root string, forStandIn bool) ([]string, error) {
 			contents = []byte(artifact.Marker + file + "\n")
 		} else {
 			contents = remaining(contents, isGrammar)
+			if forStandIn {
+				contents = fmt.Appendf(contents, "/* %s%s */\n", artifact.Marker, file)
+			}
 		}
 		return rewrite(root+"/"+file, contents)
 	})
@@ -231,9 +251,9 @@ func ForConfigure(root string) error {
 	})
 }
 
-// RemoveOutsideLinks removes links to what isn't in the project, and returns these.
-// Bonanza would look for that on the worker.
-func RemoveOutsideLinks(root string) (map[string]string, error) {
+// RemoveOutsideLinks removes links to what isn't in the project, or all of them, and returns
+// these. Bonanza would look for that on the worker.
+func RemoveOutsideLinks(root string, all bool) (map[string]string, error) {
 	result := map[string]string{}
 	return result, artifact.Walk(root, func(file string, entry fs.DirEntry) error {
 		if entry.Type()&fs.ModeSymlink == 0 {
@@ -243,7 +263,7 @@ func RemoveOutsideLinks(root string) (map[string]string, error) {
 		if err != nil {
 			return err
 		}
-		if !path.IsAbs(target) && strings.HasPrefix(path.Join(root, path.Dir(file), target)+"/", root+"/") {
+		if !all && !path.IsAbs(target) && strings.HasPrefix(path.Join(root, path.Dir(file), target)+"/", root+"/") {
 			return nil
 		}
 		result[file] = target

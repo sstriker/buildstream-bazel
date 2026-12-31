@@ -1,0 +1,153 @@
+// Package unitbuild creates the artifact of an element from its units: see the package units.
+//
+// It does so in several steps, that are separate actions. [Distribute] divides what needs to
+// be compiled over groups, of which each only gets the files that it uses. [Compile] compiles
+// those of one group. [Libraries] selects what linking needs from other elements. [Link] then
+// links everything, and replaces the placeholders of the interface. An edit of a source
+// therefore compiles the groups that use that file, and links if this changes any object.
+package unitbuild
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"os"
+	"strings"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
+	"github.com/sstriker/buildstream-bazel/internal/pyjson"
+)
+
+// Inputs are what the units of an element refer to.
+type Inputs struct {
+	// Units is the directory that has them.
+	Units string
+	// Sources has the sources of the element, with their contents.
+	Sources string
+	// Artifacts has those of other elements, or their interfaces, by name.
+	Artifacts map[string]*artifact.Artifact
+	// Staged has the names of elements that other actions have in their sandbox anyway.
+	Staged map[string]bool
+	index  *units.Index
+}
+
+func (in *Inputs) load() error {
+	if in.index != nil {
+		return nil
+	}
+	var err error
+	in.index, err = units.LoadIndex(in.Units)
+	return err
+}
+
+// find returns the path of a file that recipes refer to. It is empty if it is there anyway.
+func (in *Inputs) find(name string) (string, error) {
+	file, ok := in.index.Files[name]
+	switch {
+	case !ok:
+		return "", fmt.Errorf("nothing tells where %s is from", name)
+	case file.Source != "":
+		return in.Sources + "/" + file.Source, nil
+	case file.Generated != "":
+		return in.Units + "/generated/" + file.Generated, nil
+	case file.Contents != "":
+		return in.Units + "/contents/" + file.Contents, nil
+	case in.Staged[file.Element]:
+		return "", nil
+	}
+	a := in.Artifacts[file.Element]
+	if a == nil {
+		return "", fmt.Errorf("%s is from %s, which isn't an input", name, file.Element)
+	}
+	if a.Interface != nil && a.Interface.Placeholders[file.Path] != "" {
+		return "", fmt.Errorf("%s is a placeholder", name)
+	}
+	return a.Path + "/files/" + file.Path, nil
+}
+
+// groupOf returns which group compiles an object. It only depends on the object itself, so
+// that others remain in the same group if some get added or removed.
+func groupOf(id string, count int) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return int(h.Sum32() % uint32(count))
+}
+
+// Distribute divides what needs to be compiled over directories. Each only has what this
+// takes, so an edit just affects the ones that use the edited file:
+//
+//	recipes/<id>.json
+//	root/<path>        files of the sandbox, other than those of the elements that are in it
+//	directories.json   directories that have to exist in addition
+//
+// Another directory gets sources that the element installs without compiling them.
+func Distribute(in *Inputs, installed string, groups []string) error {
+	if err := in.load(); err != nil {
+		return err
+	}
+	recipes, err := units.LoadRecipes(in.Units)
+	if err != nil {
+		return err
+	}
+	directories := make([]map[string]bool, len(groups))
+	for i, group := range groups {
+		directories[i] = map[string]bool{}
+		if err := errors.Join(os.MkdirAll(group+"/recipes", 0o755), os.MkdirAll(group+"/root", 0o755)); err != nil {
+			return err
+		}
+	}
+	for _, id := range artifact.SortedKeys(recipes) {
+		r := recipes[id]
+		if r.Compiler == "" {
+			continue
+		}
+		i := groupOf(id, len(groups))
+		directories[i][r.Directory] = true
+		if err := in.addTo(groups[i], id, r, directories[i]); err != nil {
+			return err
+		}
+	}
+	for i, group := range groups {
+		if err := pyjson.WriteFile(group+"/directories.json", artifact.SortedKeys(directories[i])); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(installed, 0o755); err != nil {
+		return err
+	}
+	for _, file := range in.index.Installed {
+		if file.Source == "" {
+			continue
+		}
+		if err := files.CopyContents(in.Sources+"/"+file.Source, installed+"/"+file.Source); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (in *Inputs) addTo(group, id string, r *units.Recipe, directories map[string]bool) error {
+	if err := files.CopyContents(in.Units+"/recipes/"+id+".json", group+"/recipes/"+id+".json"); err != nil {
+		return err
+	}
+	for _, name := range append([]string{r.Source}, in.index.Headers[r.Headers]...) {
+		if directory, ok := strings.CutSuffix(name, "/"); ok {
+			directories[directory] = true
+			continue
+		}
+		source, err := in.find(name)
+		if err != nil {
+			return err
+		}
+		target := group + "/root" + name
+		if source == "" || artifact.Exists(target) {
+			continue
+		}
+		if err := files.CopyContents(source, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}

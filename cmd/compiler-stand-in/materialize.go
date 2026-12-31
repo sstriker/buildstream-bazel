@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
 // runPlaceholder replaces a program that is a placeholder, and runs it.
@@ -20,7 +22,7 @@ func (s *standIn) runPlaceholder(path string) error {
 	if err != nil {
 		return err
 	}
-	match := markers.FindSubmatch(data)
+	match := units.Markers.FindSubmatch(data)
 	if match == nil {
 		return fmt.Errorf("%s is not a placeholder", path)
 	}
@@ -53,11 +55,11 @@ func (s *standIn) runPlaceholder(path string) error {
 
 // compilations returns the recipes of all objects that a program consists of,
 // including those of the libraries that it uses.
-func (s *standIn) compilations(name string) (map[string]*recipe, error) {
-	result, seen := map[string]*recipe{}, map[string]bool{}
+func (s *standIn) compilations(name string) (map[string]*units.Recipe, error) {
+	result, seen := map[string]*units.Recipe{}, map[string]bool{}
 	var visit func(name string) error
-	var visitInput func(i *input) error
-	visitInput = func(i *input) error {
+	var visitInput func(i *units.Input) error
+	visitInput = func(i *units.Input) error {
 		for _, name := range i.Recipes {
 			if err := visit(name); err != nil {
 				return err
@@ -101,10 +103,10 @@ func (s *standIn) compileFor(name string) error {
 	}
 	var failures []error
 	for _, r := range recipes {
-		if err := s.needSource(r.source()); err != nil {
+		if err := s.needSource(r.Source); err != nil {
 			failures = append(failures, err)
-		} else if body, err := s.readCode(r.source()); err == nil && bytes.Contains(body, []byte(generatedMarker)) {
-			failures = append(failures, fmt.Errorf("%s is the output of a stand-in", r.source()), s.needGenerated(body))
+		} else if body, err := s.readCode(r.Source); err == nil && bytes.Contains(body, []byte(generatedMarker)) {
+			failures = append(failures, fmt.Errorf("%s is the output of a stand-in", r.Source), s.needGenerated(body))
 		}
 	}
 	if len(failures) > 0 {
@@ -127,11 +129,6 @@ func (s *standIn) compileFor(name string) error {
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
-}
-
-// source returns the path of what a recipe compiles.
-func (r *recipe) source() string {
-	return absolute(r.Directory, parseCompilation(r.Args, nil).source)
 }
 
 func withLibraryPath(variables, directories []string) []string {
@@ -195,7 +192,7 @@ func replaceContents(path, name, actual string) error {
 	if err != nil {
 		return err
 	}
-	if match := markers.FindSubmatch(current); match == nil || string(match[1]) != name {
+	if match := units.Markers.FindSubmatch(current); match == nil || string(match[1]) != name {
 		return nil
 	}
 	data, err := os.ReadFile(actual)
@@ -222,7 +219,7 @@ func (s *standIn) create(name string) (string, error) {
 	}
 	output := filepath.Join(directory, "object.o")
 	if r.Linker != "" {
-		output = filepath.Join(directory, r.outputName())
+		output = filepath.Join(directory, outputName(r))
 	}
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return "", err
@@ -243,7 +240,7 @@ func (s *standIn) create(name string) (string, error) {
 	// Look for the assembler and archiver that the driver uses.
 	s = &standIn{directory: s.directory, root: s.root, driver: r.Driver}
 	if r.Linker != "" {
-		err = s.linkActual(r, directory, temporary)
+		err = s.linkActual(r, name, directory, temporary)
 	} else {
 		err = s.compileActual(r, directory, temporary)
 	}
@@ -254,15 +251,15 @@ func (s *standIn) create(name string) (string, error) {
 }
 
 // outputName is the name by which programs that use a library look for it.
-func (r *recipe) outputName() string {
+func outputName(r *units.Recipe) string {
 	if l := parseInvocation(r.Args, r.Directory); l.shared && l.soname != "" {
 		return filepath.Base(l.soname)
 	}
 	return "program"
 }
 
-func (s *standIn) compileActual(r *recipe, directory, output string) error {
-	source := r.source()
+func (s *standIn) compileActual(r *units.Recipe, directory, output string) error {
+	source := r.Source
 	assembly := filepath.Join(directory, "assembly.s")
 	args := slices.Clone(r.Args)
 	args[r.Output] = assembly
@@ -280,10 +277,16 @@ func (s *standIn) compileActual(r *recipe, directory, output string) error {
 	return nil
 }
 
-func (s *standIn) linkActual(r *recipe, directory, output string) error {
+// linkActual links what a recipe is for. The output has a marker as well. So if the build
+// installs it, that still tells which recipe this is.
+func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) error {
 	args := slices.Clone(r.Args)
 	args[r.Output] = output
-	var objects []string
+	marker, err := s.markerObject(r, name, directory)
+	if err != nil {
+		return err
+	}
+	objects := []string{marker}
 	for _, i := range slices.Sorted(maps.Keys(r.Inputs)) {
 		paths, err := s.inputFiles(r.Inputs[i], filepath.Join(directory, fmt.Sprintf("input-%d", i)))
 		if err != nil {
@@ -305,14 +308,34 @@ func (s *standIn) linkActual(r *recipe, directory, output string) error {
 	return nil
 }
 
+func (s *standIn) markerObject(r *units.Recipe, name, directory string) (string, error) {
+	assembler, err := s.actual("as")
+	if err != nil {
+		return "", err
+	}
+	machine := "--64"
+	if slices.Contains(r.Args, "elf_i386") {
+		machine = "--32"
+	}
+	object := filepath.Join(directory, "marker.o")
+	source := strings.TrimSuffix(object, ".o") + ".s"
+	if err := os.WriteFile(source, []byte(placeholderCode(units.Marker+name)), 0o644); err != nil {
+		return "", err
+	}
+	if messages, err := runTool(directory, nil, assembler, machine, "-o", object, source); err != nil {
+		return "", fmt.Errorf("%w: %s", err, messages)
+	}
+	return object, nil
+}
+
 // inputFiles creates the actual files for an input of the linker. An object that
 // consists of others can be several.
-func (s *standIn) inputFiles(i *input, path string) ([]string, error) {
+func (s *standIn) inputFiles(i *units.Input, path string) ([]string, error) {
 	switch {
 	case i.Contents != "":
 		// Linker scripts can refer to files next to them, so use the original
 		// for anything that still is the same.
-		if data, err := os.ReadFile(i.Path); err == nil && digest(data) == i.Contents {
+		if data, err := os.ReadFile(i.Path); err == nil && units.Digest(data) == i.Contents {
 			return []string{i.Path}, nil
 		}
 		return []string{s.state("contents", i.Contents)}, nil
@@ -333,7 +356,7 @@ func (s *standIn) inputFiles(i *input, path string) ([]string, error) {
 	return result, nil
 }
 
-func (s *standIn) createArchive(i *input, path string) (string, error) {
+func (s *standIn) createArchive(i *units.Input, path string) (string, error) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return "", err
 	}

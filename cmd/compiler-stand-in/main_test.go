@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
 func expectList(t *testing.T, what string, got []string, want ...string) {
@@ -40,6 +42,16 @@ func TestIncludedNames(t *testing.T) {
 		got = append(got, n.name)
 	}
 	expectList(t, "names", got, "a.h", "b.h", "c.h")
+}
+
+func TestSplitArguments(t *testing.T) {
+	expectList(t, "arguments", splitArguments("-o a\\ b\n\"c d\" 'e\"f' ''\t-lg "), "-o", "a b", "c d", `e"f`, "", "-lg")
+}
+
+func TestParents(t *testing.T) {
+	expectList(t, "parents", parents("/src/build", "../lib/../include"), "/src/build", "/src/lib")
+	expectList(t, "parents of an absolute path", parents("/src", "/a/b/../c"), "/a/b")
+	expectList(t, "parents of a name", parents("/src", "a/b.h"))
 }
 
 func TestBuildTool(t *testing.T) {
@@ -140,7 +152,7 @@ func (p *project) run(name string, args ...string) (string, error) {
 }
 
 func (p *project) isPlaceholder(name string) bool {
-	return markers.MatchString(p.read(name))
+	return units.Markers.MatchString(p.read(name))
 }
 
 var sources = map[string]string{
@@ -176,8 +188,9 @@ func TestBuild(t *testing.T) {
 	if got := p.read("out.h"); got != "#define VALUE 42\n" {
 		t.Errorf("out.h = %q", got)
 	}
-	if p.isPlaceholder("gen") {
-		t.Error("gen is a placeholder still")
+	// It still tells which recipe it is, for if the build installs it.
+	if !p.isPlaceholder("gen") || !strings.Contains(p.read("gen"), "#define VALUE") {
+		t.Error("gen isn't the actual program, or lacks its marker")
 	}
 	// Neither of these could have been compiled.
 	for _, name := range []string{"main.o", "main", "libx.so"} {

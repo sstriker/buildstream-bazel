@@ -1,0 +1,33 @@
+# Survey with Bonanza: only the lenses for convertibility, all projects at the same time (8 minutes)
+# Produced by: bonanza_bazel build @corpus_survey//print:all   Date: 2026-12-31   Converter: 2eb9972
+
+project           rejections    blocking      idioms    coverage       todos  status
+abseil                     0           0           0           0         210  ok
+bde                        1           1         746           7          14  ok
+boost-core                 0           0           0           0           0  ok
+brotli                     0           0          23           0           1  ok
+catch2                     0           0           0           0           0  ok
+cryptoauthlib              3           0           5           0         378  ok
+curl                       0           0          64           0           2  ok
+eigen                      0           0         380           0           1  ok
+fmt                        0           0          50           0           0  ok
+glm                        0           0         185           0           1  ok
+glog                       1           0          42           0           7  ok
+googletest                 0           0           0           0           0  ok
+grpc                       0           0         626           0           1  ok
+libevent                   0           0         128           0           2  ok
+libpng                     0           0          58           0          12  ok
+libxml2                    0           0          26           0           1  ok
+llvm                       0           0         282           1           6  ok
+llvm-full                  0           0        1578           1         265  ok
+mbedtls                    0           0           0           0           1  ok
+nlohmann-json              0           0           0           0           0  ok
+openblas                   0           0          25           0           2  ok
+openblas-clapack           0           0          11           0           1  ok
+protobuf                   0           0         250           0           0  ok
+re2                        0           0           1           0           1  ok
+sdl                        0           0           9           0           5  ok
+spdlog                     0           0           2           0           0  ok
+vtk                        0           0         371           2         877  ok
+zlib                       0           0           0           0           0  ok
+zstd                       1           0           7           0           3  ok

@@ -47,12 +47,14 @@ _project = tag_class(attrs = _ARCHIVE_ATTRS | {
     "split_packages": attr.bool(default = True),
 })
 
-def _prefixes(tag):
+def _build_file(repository):
     # Repos of this extension are not visible to the module that declares it,
     # so form canonical labels.
-    marker = str(Label("@corpus_marker//:BUILD.bazel"))
+    return str(Label("@corpus_marker//:BUILD.bazel")).replace("corpus_marker//", repository + "//")
+
+def _prefixes(tag):
     return {
-        marker.replace("corpus_marker//", name + "_install//"): destination
+        _build_file(name + "_install"): destination
         for name, destination in tag.prefixes.items()
     }
 
@@ -94,7 +96,7 @@ def _corpus_impl(module_ctx):
                 name = "survey_" + repository,
                 **(attributes | ({"convert_flags": []} if tag.diagnose_defaults else {}))
             )
-            surveys["@survey_{}//:BUILD.bazel".format(repository)] = tag.name
+            surveys[_build_file("survey_" + repository)] = tag.name
     survey_summary(name = "corpus_survey", surveys = surveys)
 
 corpus = module_extension(

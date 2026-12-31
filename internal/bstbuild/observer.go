@@ -172,6 +172,12 @@ func (b *Build) Placeholders(visit func(element, path, kind string)) error {
 	})
 }
 
+// Origin returns which dependency has a file, given its path in the sandbox without symlinks,
+// and the path in there. The name is empty for what integration commands wrote.
+func (o *Observer) Origin(resolved string) (element, file string) {
+	return o.origin(resolved)
+}
+
 // Libraries returns the elements with libraries that are placeholders, by file name.
 func (o *Observer) Libraries() (map[string][]string, error) {
 	result := map[string][]string{}

@@ -20,6 +20,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
@@ -30,7 +31,7 @@ const generated = "compiler-stand-in needs the contents of"
 var (
 	target  = regexp.MustCompile(`(?m)^cc_\w+\(\n    name = "([^"]+)"`)
 	objects = regexp.MustCompile(`_objects_\d+\z`)
-	recipe  = regexp.MustCompile(`compiler-stand-in recipe ([0-9a-f]{32})`)
+	recipe  = units.Markers
 )
 
 // convertRecording runs convert-element-trace.
@@ -38,7 +39,10 @@ func (d *dryRun) convertRecording() error {
 	if err := d.restoreRecorded(); err != nil {
 		return err
 	}
-	if err := errors.Join(d.addExportedSymbols(), d.findWanted()); err != nil {
+	if _, err := d.addExportedSymbols(); err != nil {
+		return err
+	}
+	if err := d.findWanted(); err != nil {
 		return err
 	}
 	if err := d.writeTrace(); err != nil {
@@ -393,15 +397,21 @@ func (d *dryRun) addCompiled(result *introspect.Interface, inputs map[string][]s
 	if err != nil {
 		return err
 	}
-	result.Placeholders[name] = "library"
-	if strings.Contains(name, "/debug/") {
-		result.Placeholders[name] = "file"
-	} else if bstbuild.LibraryName(name) == "" && binaries.IsProgram(data) {
-		// Libraries that can be executed as well have a name that tells what they are.
-		result.Placeholders[name] = "program"
-	}
+	result.Placeholders[name] = kindOf(name, data)
 	inputs[name], err = d.inputs(data)
 	return err
+}
+
+// kindOf returns the kind of a placeholder for compiled code.
+func kindOf(name string, data []byte) string {
+	if strings.Contains(name, "/debug/") {
+		return "file"
+	}
+	// Libraries that can be executed as well have a name that tells what they are.
+	if bstbuild.LibraryName(name) == "" && binaries.IsProgram(data) {
+		return "program"
+	}
+	return "library"
 }
 
 // addNeeded determines which libraries of the element others use, given the path of

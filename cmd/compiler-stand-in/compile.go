@@ -6,56 +6,43 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
-// recipe tells how to create what a placeholder is for. It is stored by its
-// digest, which the placeholder contains.
-type recipe struct {
-	// Driver is the path of the compiler driver.
-	Driver string `json:"driver"`
-	// Compiler is the path of the program that compiles, if it is an object.
-	Compiler string `json:"compiler,omitempty"`
-	// Machine has options of the driver that the assembler needs as well.
-	Machine []string `json:"machine,omitempty"`
-	// Linker is the path of the one that links, if it is anything else.
-	Linker string `json:"linker,omitempty"`
-	// Args has empty strings in the place of paths of outputs, and of Inputs.
-	Args        []string `json:"args"`
-	Output      int      `json:"output"`
-	Directory   string   `json:"directory"`
-	Environment []string `json:"environment"`
-	// Inputs are files that the linker uses, by their index in Args.
-	Inputs map[int]*input `json:"inputs,omitempty"`
-}
-
-// The marker is what placeholders contain, followed by the digest of a recipe.
-const marker = "compiler-stand-in recipe "
-
-var markers = regexp.MustCompile(marker + "([0-9a-f]{32})")
-
 // store writes a recipe, and returns what placeholders contain to refer to it.
-func (s *standIn) store(r *recipe) (string, error) {
+func (s *standIn) store(r *units.Recipe) (string, error) {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return "", err
 	}
-	name := digest(data)
+	name := units.Digest(data)
 	path := s.state("recipes", name)
 	if _, err := os.Stat(path); err == nil {
-		return marker + name, nil
+		return units.Marker + name, nil
 	}
-	return marker + name, writeAtomically(path, data, 0o644)
+	return units.Marker + name, writeAtomically(path, data, 0o644)
 }
 
-func (s *standIn) load(name string) (*recipe, error) {
+// storeList writes the names of files that a recipe refers to, and returns the digest.
+func (s *standIn) storeList(names []string) (string, error) {
+	data := []byte(strings.Join(names, "\n"))
+	name := units.Digest(data)
+	path := s.state("headers", name)
+	if _, err := os.Stat(path); err == nil {
+		return name, nil
+	}
+	return name, writeAtomically(path, data, 0o644)
+}
+
+func (s *standIn) load(name string) (*units.Recipe, error) {
 	data, err := os.ReadFile(s.state("recipes", name))
 	if err != nil {
 		return nil, err
 	}
-	r := &recipe{}
+	r := &units.Recipe{}
 	return r, json.Unmarshal(data, r)
 }
 
@@ -190,6 +177,11 @@ func (s *standIn) isSource(path string) bool {
 	return s.root != "" && strings.HasPrefix(path, s.root+"/")
 }
 
+// isBuilt is whether a file can be one that the build created.
+func (s *standIn) isBuilt(path string) bool {
+	return s.isSource(path) || s.installRoot != "" && strings.HasPrefix(path, s.installRoot+"/") || temporaryObject.MatchString(filepath.Base(path))
+}
+
 // isNarrowed is whether a file lacks its contents.
 func (s *standIn) isNarrowed(path string) bool {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
@@ -235,7 +227,11 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 	if err != nil {
 		return err
 	}
-	headers, err := s.headers(c, cwd, source)
+	headers, directories, err := s.headers(c, cwd, source)
+	if err != nil {
+		return err
+	}
+	list, err := s.storeList(append(directories, headers...))
 	if err != nil {
 		return err
 	}
@@ -243,9 +239,9 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 	if err != nil {
 		return err
 	}
-	r := &recipe{
+	r := &units.Recipe{
 		Driver: driver, Compiler: compiler, Args: slices.Clone(c.args), Output: c.output, Directory: cwd,
-		Environment: environment(os.Environ()),
+		Environment: environment(os.Environ()), Source: source, Headers: list,
 	}
 	for _, a := range c.driver {
 		if hasAnyPrefix(a, "-m", "-Wa,", "--target=") {
@@ -273,8 +269,7 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 			return err
 		}
 	}
-	// Allocated sections are what strip retains.
-	code := fmt.Sprintf("\t.section\t.stand_in,\"a\",@progbits\n\t.asciz\t%q\n\t.section\t.note.GNU-stack,\"\",@progbits\n", content)
+	code := placeholderCode(content)
 	if c.args[c.output] == "-" {
 		_, err = os.Stdout.WriteString(code)
 		return err
@@ -284,7 +279,7 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 
 // listDependencies writes what the preprocessor does for the options -M and -MM.
 func (s *standIn) listDependencies(c *compilation, cwd, source string) error {
-	headers, err := s.headers(c, cwd, source)
+	headers, _, err := s.headers(c, cwd, source)
 	if err != nil {
 		return err
 	}

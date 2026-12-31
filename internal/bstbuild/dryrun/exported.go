@@ -33,8 +33,10 @@ const (
 
 // addExportedSymbols completes the version scripts of libraries for which Libtool got a
 // regular expression. It removes those that it can't write, as these would hide everything.
-func (d *dryRun) addExportedSymbols() error {
-	return d.eachLine(func(line []byte) error {
+// The result has the contents of each script by its path in the sandbox, nil if removed.
+func (d *dryRun) addExportedSymbols() (map[string][]byte, error) {
+	scripts := map[string][]byte{}
+	return scripts, d.eachLine(func(line []byte) error {
 		match := executed.FindSubmatch(line)
 		if match == nil {
 			return nil
@@ -62,7 +64,11 @@ func (d *dryRun) addExportedSymbols() error {
 		if !ok {
 			return nil
 		}
-		return completeScript(d.root+"/"+name, expression)
+		contents, changed, err := completeScript(d.root+"/"+name, expression)
+		if changed {
+			scripts[full] = contents
+		}
+		return err
 	})
 }
 
@@ -71,21 +77,24 @@ func unescape(argument string) string {
 	return strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(argument)
 }
 
-func completeScript(name, expression string) error {
+// completeScript returns the new contents, nil if there is no such script anymore, and
+// whether it changed any.
+func completeScript(name, expression string) ([]byte, bool, error) {
 	data, err := os.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, false, nil
 	}
 	if err != nil || !emptyScript.Match(data) {
-		return err
+		return nil, false, err
 	}
 	patterns, err := linkerPatterns(expression)
 	if errors.Is(err, errNoPattern) {
-		return os.Remove(name)
+		return nil, true, os.Remove(name)
 	} else if err != nil {
-		return err
+		return nil, false, err
 	}
-	return os.WriteFile(name, []byte("{ global:\n"+strings.Join(patterns, ";\n")+";\nlocal: *; };\n"), 0o644)
+	contents := []byte("{ global:\n" + strings.Join(patterns, ";\n") + ";\nlocal: *; };\n")
+	return contents, true, os.WriteFile(name, contents, 0o644)
 }
 
 // linkerPatterns returns the patterns for version scripts that together match the same

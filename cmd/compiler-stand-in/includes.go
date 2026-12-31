@@ -102,14 +102,28 @@ func parseDirective(line []byte) (includedName, bool) {
 // headers returns the files that code may include, directly or by way of others.
 // This does not consider conditions, so it can have more than what gets used. It
 // opens all of them, and the source, for build-tracer to notice.
-func (s *standIn) headers(c *compilation, cwd, source string) ([]string, error) {
+//
+// The other result is the directories that have to exist for paths with "..".
+func (s *standIn) headers(c *compilation, cwd, source string) (result, through []string, err error) {
 	defaults, err := s.defaultDirectories(c.args)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seen := map[string]bool{}
-	var result []string
 	queue := []string{source}
+	passed := map[string]bool{}
+	pass := func(directory, name string) {
+		for _, d := range parents(directory, name) {
+			if !passed[d] {
+				passed[d] = true
+				through = append(through, d+"/")
+			}
+		}
+	}
+	pass(cwd, c.source)
+	for _, d := range c.search.explicit() {
+		pass(cwd, d)
+	}
 	exists := func(path string) bool {
 		info, err := os.Stat(path)
 		return err == nil && info.Mode().IsRegular()
@@ -133,6 +147,7 @@ func (s *standIn) headers(c *compilation, cwd, source string) ([]string, error) 
 		for _, d := range directories {
 			if path := absolute(cwd, filepath.Join(d, name)); exists(path) {
 				queue = append(queue, path)
+				pass(absolute(cwd, d), name)
 			}
 		}
 		for _, d := range defaults {
@@ -145,6 +160,7 @@ func (s *standIn) headers(c *compilation, cwd, source string) ([]string, error) 
 	findNextTo := func(directory, name string) {
 		if path := filepath.Join(directory, name); !filepath.IsAbs(name) && exists(path) {
 			queue = append(queue, path)
+			pass(directory, name)
 		}
 		find(name)
 	}
@@ -161,7 +177,7 @@ func (s *standIn) headers(c *compilation, cwd, source string) ([]string, error) 
 		body, err := s.readCode(path)
 		if err != nil {
 			if path == source {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
@@ -176,7 +192,24 @@ func (s *standIn) headers(c *compilation, cwd, source string) ([]string, error) 
 			}
 		}
 	}
-	return result, nil
+	return result, through, nil
+}
+
+// parents returns the directories that a path goes through and leaves again. They have to
+// exist for the system to find the file.
+func parents(directory, name string) []string {
+	if filepath.IsAbs(name) {
+		directory = "/"
+	}
+	var result []string
+	current := directory
+	for _, part := range strings.Split(name, "/") {
+		if part == ".." {
+			result = append(result, current)
+		}
+		current = filepath.Join(current, part)
+	}
+	return result
 }
 
 // readCode returns the contents of a file. Those that lack them get listed in

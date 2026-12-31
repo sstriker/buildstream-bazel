@@ -214,18 +214,39 @@ func (c *Conversion) FinishInterface(result *Interface, buildFiles map[string]st
 			uses = append(uses, name)
 		}
 	}
-	for name, value := range map[string]any{
-		"placeholders": result.Placeholders, "generated": result.Generated, "needed": result.Needed, "targets": result.Targets, "uses": uses,
-	} {
-		if err := pyjson.WriteFile(result.Directory+"/"+name+".json", value); err != nil {
-			return err
-		}
+	if err := result.writeLists(uses); err != nil {
+		return err
 	}
 	complete, err := result.isComplete(buildFiles["."])
 	if err != nil || !complete {
 		return err
 	}
 	return os.WriteFile(result.Directory+"/complete", nil, 0o644)
+}
+
+func (i *Interface) writeLists(uses []string) error {
+	for name, value := range map[string]any{
+		"placeholders": i.Placeholders, "generated": i.Generated, "needed": i.Needed, "targets": i.Targets, "uses": uses,
+	} {
+		if err := pyjson.WriteFile(i.Directory+"/"+name+".json", value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Write writes what makes the artifact an interface, given the names of elements with
+// libraries that it uses. It is for those whose dependents get to know which files need more.
+func (i *Interface) Write(uses []string) error {
+	if err := i.writeLists(uses); err != nil {
+		return err
+	}
+	for name := range i.Placeholders {
+		if needsHeader.MatchString(name) {
+			return nil
+		}
+	}
+	return os.WriteFile(i.Directory+"/complete", nil, 0o644)
 }
 
 // outputs returns the labels of files that rules write, by path.

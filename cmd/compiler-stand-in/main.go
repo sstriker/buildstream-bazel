@@ -28,6 +28,7 @@
 // The directory that has this program also has:
 //
 //	root       a file with the path of the sources
+//	install_root   one with the path that the build installs files in
 //	narrowed   a list of sources, relative to that, that lack their contents
 //	state/     what this program stores
 //
@@ -53,6 +54,7 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/recognize"
 )
 
@@ -72,7 +74,7 @@ func main() {
 	name := filepath.Base(os.Args[0])
 	s.program = name
 	if name == "collect2" {
-		exitWith(s.link(os.Args[1:]))
+		exitWith(s.link(expandArguments(os.Args[1:])))
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--stand-in-tools" {
 		for _, tool := range slices.Sorted(maps.Keys(recognize.StandInTools())) {
@@ -83,7 +85,7 @@ func main() {
 	if _, ok := recognize.StandInTools()[name]; ok {
 		exitWith(s.tool(os.Args[1:]))
 	}
-	exitWith(s.compile(os.Args[1:]))
+	exitWith(s.compile(expandArguments(os.Args[1:])))
 }
 
 func exitWith(err error) {
@@ -106,6 +108,8 @@ type standIn struct {
 	program string
 	// root is the path of the sources.
 	root string
+	// installRoot is that of what the build installs.
+	installRoot string
 	// narrowed has the files that lack their contents, relative to root. It is
 	// only set once it is needed.
 	narrowed map[string]bool
@@ -117,6 +121,9 @@ func newStandIn(directory string) *standIn {
 	s := &standIn{directory: directory, driver: os.Getenv("COLLECT_GCC")}
 	if root, err := os.ReadFile(filepath.Join(directory, "root")); err == nil {
 		s.root = filepath.Clean(trimNewline(string(root)))
+	}
+	if root, err := os.ReadFile(filepath.Join(directory, "install_root")); err == nil {
+		s.installRoot = filepath.Clean(trimNewline(string(root)))
 	}
 	return s
 }
@@ -174,7 +181,7 @@ func (s *standIn) actual(program string) (string, error) {
 
 // cached returns the result of a function that yields the same for equal keys.
 func (s *standIn) cached(key string, function func() ([]byte, error)) ([]byte, error) {
-	path := s.state("cache", digest([]byte(key)))
+	path := s.state("cache", units.Digest([]byte(key)))
 	if output, err := os.ReadFile(path); err == nil {
 		return output, nil
 	}

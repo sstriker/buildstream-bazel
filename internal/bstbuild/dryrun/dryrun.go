@@ -30,6 +30,10 @@
 // With the option "profile", the output has profile.json, which tells what commands
 // spend their time on. As that differs each time, conversions shouldn't have it.
 //
+// With the option "units", the output has the directory units instead of BUILD files. It has
+// what actions need to compile and link the files that the element installs: see the package
+// units. The interface then doesn't depend on which targets there are.
+//
 // This refuses to convert an element if a command uses compiled code in ways that
 // could affect what gets built: then there has to be some.
 package dryrun
@@ -160,6 +164,9 @@ func (d *dryRun) execute() error {
 	} else if err != nil {
 		return err
 	}
+	if d.Options.Units {
+		return d.convertToUnits()
+	}
 	if err := d.convertRecording(); err != nil {
 		return err
 	}
@@ -231,6 +238,7 @@ func (d *dryRun) stageStandIns() error {
 		os.WriteFile(d.Directory+"/state/loaded", nil, 0o644),
 		files.Copy(d.Converter, d.Directory+"/stand-in"),
 		os.WriteFile(d.Directory+"/root", []byte(d.Element.BuildRoot), 0o644),
+		os.WriteFile(d.Directory+"/install_root", []byte(d.Element.InstallRoot), 0o644),
 		os.WriteFile(d.Directory+"/narrowed", []byte(strings.Join(artifact.SortedKeys(d.narrowed), "\n")), 0o644),
 		os.WriteFile(d.Directory+"/libtool.sh", libtool, 0o644),
 	); err != nil {
@@ -243,6 +251,10 @@ func (d *dryRun) stageStandIns() error {
 	}
 	if err := d.WrapLinkers(); err != nil {
 		return err
+	}
+	if d.Options.Units {
+		// What these write is part of the result.
+		return nil
 	}
 	return d.stageTools()
 }

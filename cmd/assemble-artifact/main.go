@@ -13,23 +13,18 @@
 package main
 
 import (
-	"bytes"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 
-	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/assemble"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
-
-const debugDirectory = "usr/lib/debug"
 
 // isOfBazel returns whether programs only look for libraries in a directory in order to
 // run without being installed.
@@ -73,92 +68,12 @@ func strip(tool, input, output string) error {
 	return os.Chmod(output, mode)
 }
 
-func isDebug(name string) bool {
-	return name == debugDirectory || strings.HasPrefix(name, debugDirectory+"/")
-}
-
-func assemble(interfacePath, list, output string) error {
+func fromList(interfacePath, list, output string) error {
 	var built map[string]string
 	if err := pyjson.ReadFile(list, &built); err != nil {
 		return err
 	}
-	a, err := artifact.Load(interfacePath)
-	if err != nil {
-		return err
-	}
-	if a.Interface == nil {
-		return fmt.Errorf("%s is not an interface", interfacePath)
-	}
-	names, err := a.Files()
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if isDebug(name) {
-			continue
-		}
-		source, isBuilt := built[name]
-		if !isBuilt {
-			if a.Interface.Placeholders[name] != "" {
-				return fmt.Errorf("nothing builds %s", name)
-			}
-			source = a.Path + "/files/" + name
-		}
-		if err := copyFile(source, a.Path+"/files/"+name, output+"/files/"+name); err != nil {
-			return err
-		}
-	}
-	directories := slices.DeleteFunc(append([]string(nil), a.Directories...), isDebug)
-	links := map[string]string{}
-	for name, target := range a.Links {
-		if !isDebug(name) {
-			links[name] = target
-		}
-	}
-	return errors.Join(
-		os.MkdirAll(output+"/files", 0o755),
-		pyjson.WriteFile(output+"/tree.json", map[string]any{"directories": directories, "links": links}),
-		files.CopyContents(a.Path+"/public.json", output+"/public.json"),
-	)
-}
-
-// compress is like gzip --best --no-name.
-func compress(data []byte) ([]byte, error) {
-	var result bytes.Buffer
-	writer, err := gzip.NewWriterLevel(&result, gzip.BestCompression)
-	if err != nil {
-		return nil, err
-	}
-	_, err = writer.Write(data)
-	err = errors.Join(err, writer.Close())
-	return result.Bytes(), err
-}
-
-// copyFile copies the contents of a file, and has it be executable if the one that it
-// replaces is.
-func copyFile(source, original, output string) error {
-	if err := files.CopyContents(source, output); err != nil {
-		return err
-	}
-	if strings.HasSuffix(output, ".gz") && source != original {
-		data, err := os.ReadFile(source)
-		if err != nil {
-			return err
-		}
-		if !bytes.HasPrefix(data, []byte("\x1f\x8b")) {
-			if data, err = compress(data); err != nil {
-				return err
-			}
-			if err := os.WriteFile(output, data, 0o644); err != nil {
-				return err
-			}
-		}
-	}
-	info, err := os.Stat(original)
-	if err != nil {
-		return err
-	}
-	return os.Chmod(output, 0o644|info.Mode()&0o111)
+	return assemble.Assemble(interfacePath, built, output)
 }
 
 func main() {
@@ -167,7 +82,7 @@ func main() {
 		case len(arguments) == 4 && arguments[0] == "strip":
 			return strip(arguments[1], arguments[2], arguments[3])
 		case len(arguments) == 4 && arguments[0] == "assemble":
-			return assemble(arguments[1], arguments[2], arguments[3])
+			return fromList(arguments[1], arguments[2], arguments[3])
 		}
 		return errors.New("usage: assemble-artifact strip <strip> <input> <output> | assemble <interface> <files.json> <output>")
 	})

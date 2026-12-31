@@ -8,22 +8,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-)
 
-// input is a file that the linker uses. Builds may change or delete it later on,
-// so this has what it consists of.
-type input struct {
-	// Path is that of the file. It is the only field for those of the system.
-	Path string `json:"path"`
-	// Recipes are the digests of those of a placeholder. An object that consists
-	// of others has several.
-	Recipes []string `json:"recipes,omitempty"`
-	// Members are what an archive consists of.
-	Members []*input `json:"members,omitempty"`
-	Archive bool     `json:"archive,omitempty"`
-	// Contents is the digest of the contents of any other file.
-	Contents string `json:"contents,omitempty"`
-}
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
+)
 
 // invocation is one of the linker.
 type invocation struct {
@@ -40,6 +27,8 @@ type invocation struct {
 	maps []string
 	// missing has the libraries that don't exist.
 	missing []string
+	// others are paths that options refer to, if there is a file.
+	others []string
 }
 
 // linkerOptions are those that are followed by another argument.
@@ -52,6 +41,11 @@ var linkerOptions = map[string]bool{
 	"-fini": true, "-format": true, "-init": true, "-just-symbols": true, "-library": true, "-library-path": true,
 	"-oformat": true, "-output": true, "-retain-symbols-file": true, "-script": true, "-section-start": true,
 	"-trace-symbol": true, "-undefined": true, "-version-script": true, "-wrap": true,
+}
+
+// namesNoFile has the options whose argument isn't a file that the linker reads.
+var namesNoFile = map[string]bool{
+	"-h": true, "-l": true, "-library": true, "-Map": true, "-o": true, "-output": true, "-soname": true,
 }
 
 func parseInvocation(args []string, cwd string) *invocation {
@@ -85,6 +79,9 @@ func parseInvocation(args []string, cwd string) *invocation {
 		if !joined && linkerOptions[a] && i+1 < len(args) {
 			i++
 			value = args[i]
+		}
+		if value != "" && !namesNoFile[a] {
+			l.others = append(l.others, absolute(cwd, value))
 		}
 		switch a {
 		case "-o", "-output":
@@ -143,7 +140,7 @@ func (s *standIn) link(args []string) error {
 		return err
 	}
 	l := parseInvocation(args, cwd)
-	missing := slices.DeleteFunc(l.missing, func(name string) bool { return !s.isMissing(name) })
+	missing := slices.DeleteFunc(slices.Clone(l.missing), func(name string) bool { return !s.isMissing(name) })
 	if l.output < 0 || l.partial || len(missing) > 0 || !s.isSource(absolute(cwd, args[l.output])) {
 		return s.runActual(args)
 	}
@@ -151,11 +148,11 @@ func (s *standIn) link(args []string) error {
 	if err != nil {
 		return err
 	}
-	r := &recipe{Driver: driver, Args: slices.Clone(args), Output: l.output, Directory: cwd, Environment: environment(os.Environ()), Inputs: map[int]*input{}}
+	r := &units.Recipe{Driver: driver, Args: slices.Clone(args), Output: l.output, Directory: cwd, Environment: environment(os.Environ()), Inputs: map[int]*units.Input{}}
 	compiled := false
 	for i, path := range l.files {
-		if !s.isSource(path) && !temporaryObject.MatchString(filepath.Base(path)) {
-			r.Inputs[i] = &input{Path: path}
+		if !s.isBuilt(path) {
+			r.Inputs[i] = &units.Input{Path: path}
 			continue
 		}
 		if r.Inputs[i], err = s.describe(path); err != nil {
@@ -168,7 +165,10 @@ func (s *standIn) link(args []string) error {
 		// Part of a test, or written in another language.
 		return s.runActual(args)
 	}
-	r.Args[l.output] = ""
+	r.Args[l.output], r.Searched = "", l.missing
+	if r.Files, err = s.storeOthers(l.others); err != nil {
+		return err
+	}
 	if r.Linker, err = s.actual("collect2"); err != nil {
 		return err
 	}
@@ -193,6 +193,28 @@ func (s *standIn) link(args []string) error {
 	return os.WriteFile(output, bytes.Replace(template, []byte(emptyMarker), []byte(content), 1), 0o777)
 }
 
+// storeOthers stores the contents of files of the project, such as version scripts.
+func (s *standIn) storeOthers(paths []string) (map[string]string, error) {
+	var result map[string]string
+	for _, path := range paths {
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || !s.isBuilt(path) {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if result == nil {
+			result = map[string]string{}
+		}
+		result[path] = units.Digest(data)
+		if err := s.storeContents(result[path], data); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
 // isMissing is whether the linker doesn't find a library either. It looks in more
 // directories than those that options specify.
 func (s *standIn) isMissing(name string) bool {
@@ -209,45 +231,18 @@ func (s *standIn) isMissing(name string) bool {
 }
 
 // describe returns what a file consists of.
-func (s *standIn) describe(path string) (*input, error) {
+func (s *standIn) describe(path string) (*units.Input, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return s.describeContents(path, data)
+	return units.Describe(path, data, s.storeContents)
 }
 
-func (s *standIn) describeContents(path string, data []byte) (*input, error) {
-	result := &input{Path: path}
-	if isArchive(data) {
-		result.Archive = true
-		members, err := archiveMembers(path, data)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range members {
-			described, err := s.describeContents(m.name, m.data)
-			if err != nil {
-				return nil, err
-			}
-			result.Members = append(result.Members, described)
-		}
-		return result, nil
-	}
-	if bytes.HasPrefix(data, []byte("\x7fELF")) {
-		for _, match := range markers.FindAllSubmatch(data, -1) {
-			if name := string(match[1]); !slices.Contains(result.Recipes, name) {
-				result.Recipes = append(result.Recipes, name)
-			}
-		}
-	}
-	if len(result.Recipes) > 0 {
-		return result, nil
-	}
-	result.Contents = digest(data)
-	stored := s.state("contents", result.Contents)
+func (s *standIn) storeContents(digest string, data []byte) error {
+	stored := s.state("contents", digest)
 	if _, err := os.Stat(stored); err == nil {
-		return result, nil
+		return nil
 	}
-	return result, writeAtomically(stored, data, 0o644)
+	return writeAtomically(stored, data, 0o644)
 }

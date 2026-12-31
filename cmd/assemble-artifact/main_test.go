@@ -41,7 +41,7 @@ func TestAssemble(t *testing.T) {
 	write(t, root+"/a", "program", 0o644)
 	write(t, root+"/a.1", "manual", 0o644)
 	write(t, root+"/files.json", `{"usr/bin/a": "`+root+`/a", "usr/share/a.1.gz": "`+root+`/a.1"}`, 0o644)
-	if err := assemble(root+"/interface", root+"/files.json", root+"/output"); err != nil {
+	if err := fromList(root+"/interface", root+"/files.json", root+"/output"); err != nil {
 		t.Fatal(err)
 	}
 	a, err := artifact.Load(root + "/output")
@@ -81,7 +81,7 @@ func TestAssemble_Incomplete(t *testing.T) {
 	root := t.TempDir()
 	createInterface(t, root+"/interface", `{"usr/bin/a": "program"}`)
 	write(t, root+"/files.json", "{}", 0o644)
-	if err := assemble(root+"/interface", root+"/files.json", root+"/output"); err == nil || !strings.Contains(err.Error(), "usr/bin/a") {
+	if err := fromList(root+"/interface", root+"/files.json", root+"/output"); err == nil || !strings.Contains(err.Error(), "usr/bin/a") {
 		t.Errorf("got %v", err)
 	}
 }
