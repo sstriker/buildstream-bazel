@@ -10,9 +10,9 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 )
 
-// program is a converter that asks for a source, then for an artifact, and is done once it
+// standInProgram is a converter that asks for a source, then for an artifact, and is done once it
 // has both. With REFUSES as content of a.c, it only converts complete sources.
-const program = `#!/bin/sh
+const standInProgram = `#!/bin/sh
 sources=$3 output=$5 dependency=${6#dep.bst=}
 mkdir -p "$output"
 kept=$(sed -n 's/.*"kept": *"\([^"]*\)".*/\1/p' options.json)
@@ -44,7 +44,7 @@ type fixture struct {
 func newFixture(t *testing.T, source string) *fixture {
 	t.Chdir(t.TempDir())
 	f := &fixture{t: t}
-	f.write("program", program)
+	f.write("program", standInProgram)
 	f.write("complete/tree/a.c", source)
 	f.write("complete/tree/full", "")
 	f.write("narrowed/tree/a.c", "")

@@ -21,6 +21,7 @@
 package steps
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -28,11 +29,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
@@ -323,39 +324,11 @@ func (a *attempt) keepMessages(output []byte) error {
 	return os.WriteFile(a.work+"/result/messages", summarize(output), 0o644)
 }
 
-var (
-	reportsError = regexp.MustCompile(`(?i)(^|[ :])(fatal )?error: |^make.*\*\*\* |needs a program|undefined reference`)
-	// Make mentions these for all that depends on what failed.
-	isConsequence = regexp.MustCompile(`^make.*(\*\*\* Waiting for|not remade because)`)
-)
-
 // summarize returns the last messages of a conversion, after those before that which tell
 // about errors. A dry run goes on after these, so there can be much in between.
 func summarize(output []byte) []byte {
 	start := max(0, len(output)-maximumMessages)
-	var result []byte
-	previous, before := "", ""
-	for line := range strings.Lines(string(output[:start])) {
-		if !reportsError.MatchString(line) || isConsequence.MatchString(line) {
-			before = line
-			continue
-		}
-		// What failed tends to write why right before Make does.
-		for _, l := range []string{before, line} {
-			if l == "" || l == previous {
-				continue
-			}
-			previous = l
-			if len(l) > maximumLine {
-				l = l[:maximumLine] + "[...]\n"
-			}
-			result = append(result, l...)
-		}
-		before = ""
-		if len(result) >= maximumMessages {
-			break
-		}
-	}
+	result := program.Errors(bytes.NewReader(output[:start]), maximumMessages)
 	if len(result) > 0 {
 		result = append(result, "[...]\n"...)
 	}
@@ -468,8 +441,6 @@ const (
 	notConfigured = "not-configured-separately"
 	// maximumMessages is how many bytes to show of what a conversion wrote.
 	maximumMessages = 4000
-	// maximumLine is how many bytes to show of a line that is not among the last ones.
-	maximumLine = 500
 )
 
 // refused is why a converter doesn't have another result.

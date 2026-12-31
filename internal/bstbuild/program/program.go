@@ -14,7 +14,11 @@ import (
 // exceeds a megabyte.
 const maximumOutput = 512 << 10
 
-// Main runs a function that writes to a log, of which it provides the last part.
+// maximumErrors is how much to provide of errors that are before that.
+const maximumErrors = 32 << 10
+
+// Main runs a function that writes to a log, of which it provides the last part. It also
+// provides lines before that which tell about errors.
 func Main(run func(log *os.File) error) {
 	syscall.Umask(0o022)
 	err := func() error {
@@ -46,6 +50,12 @@ func writeEnd(output io.Writer, file *os.File) error {
 	}
 	omitted := max(0, size-maximumOutput)
 	if omitted > 0 {
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := output.Write(Errors(io.LimitReader(file, omitted), maximumErrors)); err != nil {
+			return err
+		}
 		fmt.Fprintf(output, "Omitted the first %d bytes of the output\n", omitted)
 	}
 	if _, err := file.Seek(omitted, io.SeekStart); err != nil {
