@@ -181,6 +181,14 @@ transition cleanly.
 - **Bonanza rules: the rest of the corpus.** `bonanza/README.md` lists what
   builds. `buildbox` needs its wrapper of `protoc` to use the converted protobuf
   and grpc. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit.
+- **Bonanza: run the whole survey, with big projects in full.**
+  `scripts/run-survey-bonanza.sh` has the lenses for convertibility, the build and tests, but
+  has not run on a cluster yet. What it needs after that:
+  - Build what is left out because it wouldn't fit on one computer: `llvm-full` (every
+    backend and program, with Clang and LLD), the other groups of bde, all of buildbox, and
+    the tests of protobuf, re2, mbedtls, grpc, eigen and LLVM.
+  - The lenses for fidelity. `cmake_install()` already builds projects with CMake on a
+    worker, so an action can compare the symbols and ELF files of both.
 - **Bonanza rules: let conversions ask for their inputs.** `bonanza/rules`
   converts a project in a repository rule that gets the project's entire
   source tree, so an edit to any file repeats the conversion. The way that

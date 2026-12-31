@@ -4,7 +4,7 @@ load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artif
 load("@bonanza_freedesktop_sdk//:stages.bzl", "rust_layout", "stages")
 load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
-load(":cmake_project.bzl", "cmake_project")
+load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
 load(":compilers.bzl", "compiler_name")
 load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
@@ -36,6 +36,7 @@ _install = tag_class(attrs = _ARCHIVE_ATTRS | {
 _project = tag_class(attrs = _ARCHIVE_ATTRS | {
     "convert_flags": attr.string_list(),
     "delete": attr.string_list(),
+    "diagnose_defaults": attr.bool(doc = "Whether the survey leaves out convert_flags, as CMake can configure the project without."),
     "extra_archives": attr.string_list_dict(),
     "imports_manifest": attr.label(),
     "install_export": attr.bool(default = True),
@@ -56,6 +57,7 @@ def _prefixes(tag):
     }
 
 def _corpus_impl(module_ctx):
+    surveys = {}
     for module in module_ctx.modules:
         for tag in module.tags.install:
             cmake_install(
@@ -69,8 +71,7 @@ def _corpus_impl(module_ctx):
                 url = tag.url,
             )
         for tag in module.tags.project:
-            cmake_project(
-                name = "corpus_" + tag.name.replace("-", "_"),
+            attributes = dict(
                 convert_flags = tag.convert_flags,
                 delete = tag.delete,
                 element = tag.name,
@@ -87,6 +88,14 @@ def _corpus_impl(module_ctx):
                 strip_prefix = tag.strip_prefix,
                 url = tag.url,
             )
+            repository = tag.name.replace("-", "_")
+            cmake_project(name = "corpus_" + repository, **attributes)
+            cmake_survey(
+                name = "survey_" + repository,
+                **(attributes | ({"convert_flags": []} if tag.diagnose_defaults else {}))
+            )
+            surveys["@survey_{}//:BUILD.bazel".format(repository)] = tag.name
+    survey_summary(name = "corpus_survey", surveys = surveys)
 
 corpus = module_extension(
     implementation = _corpus_impl,

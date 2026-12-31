@@ -4,6 +4,9 @@
 //
 // It runs inside of the rootfs, with the repository as the current directory. This is
 // equivalent to try_bazel_build() in scripts/run-survey.sh.
+//
+// With the option "diagnose" it is equivalent to the lenses for convertibility of that
+// script instead. The reports are in conversion/, and survey.json has how much is in each.
 package main
 
 import (
@@ -23,7 +26,9 @@ import (
 
 type options struct {
 	ConvertFlags []string `json:"convert_flags"`
-	Element      string   `json:"element"`
+	// Diagnose has it only report what the converter can't express, instead of convert.
+	Diagnose bool   `json:"diagnose"`
+	Element  string `json:"element"`
 	// ExternalRoot is what commands of actions refer to the repository by.
 	ExternalRoot  string `json:"external_root"`
 	InstallExport bool   `json:"install_export"`
@@ -100,17 +105,26 @@ func (c *conversion) buildTypes() (string, error) {
 	return "", nil
 }
 
-func (c *conversion) runConverter() error {
+// command returns what a conversion and a diagnosis have in common.
+func (c *conversion) command() ([]string, error) {
 	command := []string{"convert-element-cmake", "--source-root", c.source}
 	types, err := c.buildTypes()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if types != "" {
 		command = append(command, "--build-types="+types)
 	}
 	if c.SplitPackages {
 		command = append(command, "--split-packages")
+	}
+	return command, nil
+}
+
+func (c *conversion) runConverter() error {
+	command, err := c.command()
+	if err != nil {
+		return err
 	}
 	if c.SourceSubdir != "" {
 		command = append(command, "--element-source-root", c.root)
@@ -180,9 +194,13 @@ func convert(log *os.File, arguments []string) error {
 	if err := os.MkdirAll("conversion", 0o755); err != nil {
 		return err
 	}
-	for _, step := range []func() error{
+	steps := []func() error{
 		func() error { return buildfile.DeleteForeign(c.root) }, c.prune, c.runConverter, c.writeUmbrellas, c.adjustBuildFiles,
-	} {
+	}
+	if c.Diagnose {
+		steps = []func() error{c.prune, c.diagnose}
+	}
+	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
 		}

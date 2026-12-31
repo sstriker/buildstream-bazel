@@ -1172,6 +1172,26 @@ per lens: `rejections` / `idioms` / `coverage`). The survey passes
 `--diagnostics` (collect-and-continue) so one run enumerates the whole
 surface instead of aborting on the first refusal.
 
+## With Bonanza
+
+`scripts/run-survey-bonanza.sh` runs the survey on the workers of a
+[Bonanza](../bonanza/README.md) cluster, for all projects at the same time:
+
+```sh
+scripts/run-survey-bonanza.sh                     # the whole corpus
+scripts/run-survey-bonanza.sh fmt zlib            # only the build and tests of these
+BONANZA_BAZEL="bonanza_bazel --bazelrc=x" scripts/run-survey-bonanza.sh
+```
+
+The table has the lenses for convertibility, the build lens for every project, and whether
+tests pass. Nothing needs to be fetched or installed first. Sources, dependencies and the
+toolchain are the ones that `bonanza/MODULE.bazel` declares, so results don't depend on the
+computer that this runs on. Neither its disk nor its number of cores limits what can be
+built, so `llvm-full` has every backend and program of LLVM, Clang and LLD.
+
+The lenses that compare the build to what CMake does (compile database, symbols, ELF files),
+and the ones for intent and narrowing, are only part of `run-survey.sh` so far.
+
 ## Multi-platform survey (platform/arch `select()`)
 
 A single cmake configure sees only the platform it ran on — an

@@ -47,7 +47,7 @@ its workers.
 | libevent | 2.1.12 |  |
 | libpng | 1.6.43 |  |
 | libxml2 | 2.15.3 |  |
-| llvm | 20.1.8 | only LLVM itself |
+| llvm | 20.1.8 | only the libraries of LLVM itself, for x86 |
 | mbedtls | 3.6.2 |  |
 | nlohmann-json | 3.11.3 |  |
 | openblas | 0.3.28 |  |
@@ -64,9 +64,14 @@ Not green, or not included:
 
 | Project | Reason |
 | --- | --- |
+| llvm-full | Not built yet. All of LLVM, Clang and LLD: every backend and program. |
 | bde | The converter refuses it, as `configure` generates code. |
 | buildbox | Not included. Needs to generate code using its own wrapper of `protoc`. |
 | cutlass, cuda-samples | Not included. These need the CUDA toolkit, which `rootfs` lacks. |
+
+`scripts/run-survey-bonanza.sh` runs the [survey](../docs/survey-corpus.md#with-bonanza) for all
+of these, at the same time. `@corpus_survey//print:all` is the part of it that finds out
+what the converter can't express.
 
 Targets that CMake does not build by default have the `manual` tag, so `//...`
 builds what `cmake --build` would. Among those are most tests of curl.
