@@ -121,68 +121,21 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 	if err != nil {
 		return nil, nil, err
 	}
-	seen := map[string]bool{}
-	queue := []string{source}
-	passed := map[string]bool{}
-	pass := func(directory, name string) {
-		for _, d := range parents(directory, name) {
-			if !passed[d] {
-				passed[d] = true
-				through = append(through, d+"/")
-			}
-		}
+	h := &headerSearch{
+		cwd: cwd, defaults: defaults, directories: c.search.explicit(), queue: []string{source}, root: s.root,
+		passed: map[string]bool{}, searched: map[string]bool{},
 	}
-	pass(cwd, c.source)
-	for _, d := range c.search.explicit() {
-		pass(cwd, d)
-	}
-	exists := func(path string) bool {
-		info, err := os.Stat(path)
-		return err == nil && info.Mode().IsRegular()
-	}
-	directories := c.search.explicit()
-	// Any of the directories that the project specifies can be the one: code uses
-	// #include_next for the others, and order depends on the kind of option.
-	searched := map[string]bool{}
-	find := func(name string) {
-		if searched[name] {
-			return
-		}
-		searched[name] = true
-		if filepath.IsAbs(name) {
-			// Macros can also have the path of a device, or one below /proc.
-			if hasAnyPrefix(name, s.root+"/", "/usr/include/") && exists(name) {
-				queue = append(queue, name)
-			}
-			return
-		}
-		for _, d := range directories {
-			if path := absolute(cwd, filepath.Join(d, name)); exists(path) {
-				queue = append(queue, path)
-				pass(absolute(cwd, d), name)
-			}
-		}
-		for _, d := range defaults {
-			if path := absolute(cwd, filepath.Join(d, name)); exists(path) {
-				queue = append(queue, path)
-				return
-			}
-		}
-	}
-	findNextTo := func(directory, name string) {
-		if path := filepath.Join(directory, name); !filepath.IsAbs(name) && exists(path) {
-			queue = append(queue, path)
-			pass(directory, name)
-		}
-		find(name)
+	h.pass(cwd, c.source)
+	for _, d := range h.directories {
+		h.pass(cwd, d)
 	}
 	for _, name := range c.forced {
-		findNextTo(cwd, name)
+		h.findNextTo(cwd, name)
 	}
-	var macros macroIncludes
-	for len(queue) > 0 {
-		path := queue[0]
-		queue = queue[1:]
+	seen := map[string]bool{}
+	for len(h.queue) > 0 {
+		path := h.queue[0]
+		h.queue = h.queue[1:]
 		if seen[path] {
 			continue
 		}
@@ -198,20 +151,89 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 			result = append(result, path)
 		}
 		for _, included := range includedNames(body) {
-			for _, directory := range macros.add(filepath.Dir(path), included) {
-				findNextTo(directory.path, directory.name)
-			}
-			if included.computed {
-				continue
-			}
-			if included.quoted {
-				findNextTo(filepath.Dir(path), included.name)
-			} else {
-				find(included.name)
-			}
+			h.include(filepath.Dir(path), included)
 		}
 	}
-	return result, through, nil
+	return result, h.through, nil
+}
+
+// headerSearch finds the files that code may include.
+type headerSearch struct {
+	cwd, root string
+	// defaults are the directories that the compiler searches by itself.
+	defaults []string
+	// directories are those that the project specifies. Any can be the one: code uses
+	// #include_next for the others, and order depends on the kind of option.
+	directories []string
+	macros      macroIncludes
+	// queue has what got found and still has to be read.
+	queue []string
+	// through is the directories that have to exist for paths with "..".
+	through          []string
+	passed, searched map[string]bool
+}
+
+func (h *headerSearch) pass(directory, name string) {
+	for _, d := range parents(directory, name) {
+		if !h.passed[d] {
+			h.passed[d] = true
+			h.through = append(h.through, d+"/")
+		}
+	}
+}
+
+func (h *headerSearch) exists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// find searches the directories that do not depend on the file that has the name.
+func (h *headerSearch) find(name string) {
+	if h.searched[name] {
+		return
+	}
+	h.searched[name] = true
+	if filepath.IsAbs(name) {
+		// Macros can also have the path of a device, or one below /proc.
+		if hasAnyPrefix(name, h.root+"/", "/usr/include/") && h.exists(name) {
+			h.queue = append(h.queue, name)
+		}
+		return
+	}
+	for _, d := range h.directories {
+		if path := absolute(h.cwd, filepath.Join(d, name)); h.exists(path) {
+			h.queue = append(h.queue, path)
+			h.pass(absolute(h.cwd, d), name)
+		}
+	}
+	for _, d := range h.defaults {
+		if path := absolute(h.cwd, filepath.Join(d, name)); h.exists(path) {
+			h.queue = append(h.queue, path)
+			return
+		}
+	}
+}
+
+func (h *headerSearch) findNextTo(directory, name string) {
+	if path := filepath.Join(directory, name); !filepath.IsAbs(name) && h.exists(path) {
+		h.queue = append(h.queue, path)
+		h.pass(directory, name)
+	}
+	h.find(name)
+}
+
+// include finds what a file in a directory includes.
+func (h *headerSearch) include(directory string, included includedName) {
+	for _, n := range h.macros.add(directory, included) {
+		h.findNextTo(n.path, n.name)
+	}
+	switch {
+	case included.computed:
+	case included.quoted:
+		h.findNextTo(directory, included.name)
+	default:
+		h.find(included.name)
+	}
 }
 
 // macroIncludes has the names that macros stand for, and the directories of files that include
