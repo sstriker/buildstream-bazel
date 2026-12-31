@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
@@ -370,13 +371,10 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 	return nil
 }
 
-// machine32 is the name that the linker has for the other machine.
-const machine32 = "elf_i386"
-
 // machine returns the name of the one that a recipe links for.
 func machine(r *units.Recipe) string {
-	if slices.Contains(r.Args, machine32) {
-		return machine32
+	if slices.Contains(r.Args, binaries.Linker32) {
+		return binaries.Linker32
 	}
 	return ""
 }
@@ -387,7 +385,7 @@ func (s *standIn) markerObject(machine, name, directory string) (string, error) 
 		return "", err
 	}
 	option := "--64"
-	if machine == machine32 {
+	if machine == binaries.Linker32 {
 		option = "--32"
 	}
 	object := filepath.Join(directory, "marker.o")

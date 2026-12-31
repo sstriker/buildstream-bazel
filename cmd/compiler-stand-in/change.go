@@ -1,16 +1,15 @@
 package main
 
 import (
-	"debug/elf"
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
@@ -65,7 +64,7 @@ func (s *standIn) change(args []string) error {
 	}
 	// It tells which linker and assembler to use.
 	s.driver = first.Driver
-	machine, err := machineOf(absolute(cwd, operands[0]))
+	machine, err := binaries.LinkerMachine(absolute(cwd, operands[0]))
 	if err != nil {
 		return err
 	}
@@ -131,17 +130,4 @@ func parseChange(args []string) (options, operands []string) {
 		options = append(options, a)
 	}
 	return options, operands
-}
-
-// machineOf returns what the linker calls the machine that an object is for.
-func machineOf(path string) (string, error) {
-	f, err := elf.Open(filepath.Clean(path))
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	if f.Machine == elf.EM_386 {
-		return machine32, nil
-	}
-	return "elf_x86_64", nil
 }

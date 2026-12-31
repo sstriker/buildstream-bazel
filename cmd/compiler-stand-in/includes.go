@@ -187,9 +187,15 @@ func (h *headerSearch) pass(directory, name string) {
 	}
 }
 
-func (h *headerSearch) exists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
+// locate returns the path of a file, or nothing if there is none. The system only finds one
+// by a path with ".." if the directories before that exist. The C library has different files
+// that differ by just that.
+func (h *headerSearch) locate(directory, name string) string {
+	directory = absolute(h.cwd, directory)
+	if info, err := os.Stat(directory + "/" + name); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return filepath.Join(directory, name)
 }
 
 // find searches the directories that do not depend on the file that has the name.
@@ -200,19 +206,19 @@ func (h *headerSearch) find(name string) {
 	h.searched[name] = true
 	if filepath.IsAbs(name) {
 		// Macros can also have the path of a device, or one below /proc.
-		if hasAnyPrefix(name, h.root+"/", "/usr/include/") && h.exists(name) {
+		if hasAnyPrefix(name, h.root+"/", "/usr/include/") && h.locate("/", name) != "" {
 			h.queue = append(h.queue, name)
 		}
 		return
 	}
 	for _, d := range h.directories {
-		if path := absolute(h.cwd, filepath.Join(d, name)); h.exists(path) {
+		if path := h.locate(d, name); path != "" {
 			h.queue = append(h.queue, path)
 			h.pass(absolute(h.cwd, d), name)
 		}
 	}
 	for _, d := range h.defaults {
-		if path := absolute(h.cwd, filepath.Join(d, name)); h.exists(path) {
+		if path := h.locate(d, name); path != "" {
 			h.queue = append(h.queue, path)
 			return
 		}
@@ -220,7 +226,7 @@ func (h *headerSearch) find(name string) {
 }
 
 func (h *headerSearch) findNextTo(directory, name string) {
-	if path := filepath.Join(directory, name); !filepath.IsAbs(name) && h.exists(path) {
+	if path := h.locate(directory, name); !filepath.IsAbs(name) && path != "" {
 		h.queue = append(h.queue, path)
 		h.pass(directory, name)
 	}

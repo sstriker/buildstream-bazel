@@ -13,6 +13,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/actionbox"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/assemble"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
@@ -208,8 +209,15 @@ func (l *linker) install(file *units.Installed) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(paths) != 1 {
-		return "", errors.New("consists of several objects")
+	if len(paths) > 1 {
+		merged, err := l.merge(file.Input, paths)
+		if err != nil {
+			return "", err
+		}
+		paths = []string{merged}
+	}
+	if len(paths) == 0 {
+		return "", errors.New("doesn't consist of anything")
 	}
 	name := l.new("")
 	if err := files.CopyContents(paths[0], l.output(name)); err != nil {
@@ -282,6 +290,38 @@ func (l *linker) createOne(id string) error {
 	return nil
 }
 
+// merge returns the path of the object that the original link would create of others.
+func (l *linker) merge(i *units.Input, paths []string) (string, error) {
+	r, err := l.driver(i)
+	if err != nil {
+		return "", err
+	}
+	if err := l.placePrograms(r); err != nil {
+		return "", err
+	}
+	program, err := l.tool(r.Driver, r.Environment, "ld")
+	if err != nil {
+		return "", err
+	}
+	machine, err := binaries.LinkerMachine(paths[0])
+	if err != nil {
+		return "", err
+	}
+	output, directory := l.new(".o"), l.new("-parts")
+	command := []string{program, "-m", machine, "-r", "-o", outputs + "/" + output}
+	for part, from := range paths {
+		name := fmt.Sprintf("%s/%d.o", directory, part)
+		if err := share(from, l.output(name)); err != nil {
+			return "", err
+		}
+		command = append(command, outputs+"/"+name)
+	}
+	if _, err := l.run("/", r.Environment, command...); err != nil {
+		return "", err
+	}
+	return l.output(output), os.RemoveAll(l.output(directory))
+}
+
 // archive creates one with the names that members have. There can be several of the same.
 func (l *linker) archive(i *units.Input) (string, error) {
 	id, err := key(i)
@@ -301,6 +341,9 @@ func (l *linker) archive(i *units.Input) (string, error) {
 		return "", err
 	}
 	directory := l.new("-members")
+	if err := os.Mkdir(l.output(directory), 0o755); err != nil {
+		return "", err
+	}
 	var members []string
 	for number, m := range i.Members {
 		paths, err := l.create(m)

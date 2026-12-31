@@ -5,6 +5,7 @@ package binaries
 
 import (
 	"bytes"
+	"debug/elf"
 	"encoding/binary"
 	"io"
 	"os"
@@ -195,4 +196,20 @@ func IsProgram(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// Linker32 is the name that the linker has for the 32-bit machine.
+const Linker32 = "elf_i386"
+
+// LinkerMachine returns what the linker calls the machine that an object is for.
+func LinkerMachine(name string) (string, error) {
+	f, err := elf.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if f.Machine == elf.EM_386 {
+		return Linker32, nil
+	}
+	return "elf_x86_64", nil
 }
