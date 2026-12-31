@@ -177,9 +177,18 @@ func Main(execute func(c *Conversion) error) {
 		if err := errors.Join(os.RemoveAll(c.Output), os.MkdirAll(c.Output, 0o755)); err != nil {
 			return err
 		}
-		message := err.Error()
-		return c.WriteFailure(&Failure{2, "introspection-error", message[max(0, len(message)-1000):]})
+		return c.WriteFailure(&Failure{2, "introspection-error", shorten(err.Error(), 1000)})
 	})
+}
+
+// shorten leaves out the middle of long messages. Those can have a command, with why it
+// failed before that.
+func shorten(message string, size int) string {
+	if len(message) <= size {
+		return message
+	}
+	half := size / 2
+	return strings.ToValidUTF8(message[:half]+"\n[...]\n"+message[len(message)-half:], "")
 }
 
 func load(arguments []string, log *os.File) (*Conversion, error) {
