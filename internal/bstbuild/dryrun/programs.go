@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
@@ -27,14 +26,12 @@ import (
 const ownPrograms = "programs"
 
 // stagePrograms gives the stand-in those that there are, or has it ask for these.
-func (d *dryRun) stagePrograms(environment map[string]string) error {
+func (d *dryRun) stagePrograms() error {
 	programs := d.Options.Programs
 	if programs == nil {
 		return nil
 	}
 	if programs.Identifiers == "" {
-		// Make then builds what doesn't depend on anything that failed.
-		environment["MAKEFLAGS"] = strings.TrimSpace("-k " + environment["MAKEFLAGS"])
 		return os.WriteFile(d.Directory+"/ask", nil, 0o644)
 	}
 	var identifiers map[string]string

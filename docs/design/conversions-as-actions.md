@@ -383,8 +383,8 @@ this should first be discussed with those who develop Bonanza.
 
 `bonanza/rules/element_actions.bzl` has these. The repository `@action_sdk` has a package for
 each element, such as `@action_sdk//components/libpng`, that builds its artifact. It covers
-elements that import files, and those whose commands run Autotools, CMake, Make, Meson or
-scripts. The ones that Cargo or Python build follow.
+elements that import files, and those whose commands run Autotools, CMake, Make, Meson,
+Python or scripts. The ones that Cargo builds follow.
 
 | Action | What it does | Command |
 | --- | --- | --- |

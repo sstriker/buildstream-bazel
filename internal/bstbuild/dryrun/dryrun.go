@@ -221,7 +221,12 @@ func (d *dryRun) runWithoutCompiling() error {
 		return err
 	}
 	environment := introspect.WithLinkers(artifact.Environment(d.Element.Public))
-	if err := d.stagePrograms(environment); err != nil {
+	if len(d.narrowed) > 0 || d.Options.Programs != nil {
+		// Whatever asks for something fails. This has Make go on with all that doesn't depend
+		// on that, which may ask for more.
+		environment["MAKEFLAGS"] = strings.TrimSpace("-k " + environment["MAKEFLAGS"])
+	}
+	if err := d.stagePrograms(); err != nil {
 		return err
 	}
 	return d.Record(d.commands, environment, d.sibling("build-tracer"), d.recording(), d.runTraced)
