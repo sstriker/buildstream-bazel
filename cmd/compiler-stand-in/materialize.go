@@ -327,13 +327,13 @@ func (s *standIn) compileActual(r *units.Recipe, directory, output string) error
 func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) error {
 	args := slices.Clone(r.Args)
 	args[r.Output] = output
-	var objects []string
+	following := map[int][]string{}
 	if !r.Partial {
 		marker, err := s.markerObject(r, name, directory)
 		if err != nil {
 			return err
 		}
-		objects = append(objects, marker)
+		following[len(args)-1] = append(following[len(args)-1], marker)
 	}
 	described := filepath.Join(directory, units.PartMap)
 	if r.Map > 0 {
@@ -350,7 +350,7 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 			continue
 		}
 		if len(paths) > 1 {
-			objects = append(objects, paths[1:]...)
+			following[i] = append(following[i], paths[1:]...)
 		}
 		// Unlike for others, the name matters for a library that has no soname.
 		args[i] = paths[0]
@@ -360,7 +360,7 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 	if err != nil {
 		return err
 	}
-	if messages, err := runTool(r.Directory, r.Environment, append([]string{linker}, append(args, objects...)...)...); err != nil {
+	if messages, err := runTool(r.Directory, r.Environment, append([]string{linker}, units.InsertAfter(args, following)...)...); err != nil {
 		_ = appendLines(s.state("failed_links"), args...)
 		return fmt.Errorf("linking: %w\n%s", err, messages)
 	}

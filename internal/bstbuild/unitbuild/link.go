@@ -371,7 +371,7 @@ func (l *linker) link(id string, r *units.Recipe) (string, error) {
 		return "", err
 	}
 	args := slices.Clone(r.Args)
-	var others []string
+	following := map[int][]string{}
 	for _, index := range slices.Sorted(maps.Keys(r.Inputs)) {
 		i := r.Inputs[index]
 		if i.IsExternal() {
@@ -395,7 +395,7 @@ func (l *linker) link(id string, r *units.Recipe) (string, error) {
 			case err != nil:
 				return "", err
 			case part > 0:
-				others = append(others, name)
+				following[index] = append(following[index], name)
 			case name != original:
 				args[index] = name
 			}
@@ -430,6 +430,6 @@ func (l *linker) link(id string, r *units.Recipe) (string, error) {
 		args[r.Map] += outputs + "/" + name
 		l.maps[id] = l.output(name)
 	}
-	_, err := l.run(r.Directory, r.Environment, slices.Concat([]string{r.Linker}, args, others)...)
+	_, err := l.run(r.Directory, r.Environment, append([]string{r.Linker}, units.InsertAfter(args, following)...)...)
 	return l.output(output), err
 }
