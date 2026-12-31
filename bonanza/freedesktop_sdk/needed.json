@@ -1,4 +1,66 @@
 {
+ "compilers": {
+  "bootstrap/base-sdk/binary-seed.bst": [
+   "bootstrap/base-sdk/binary-seed.bst"
+  ],
+  "bootstrap/build/gcc-stage1.bst": [
+   "bootstrap/base-sdk/binary-seed.bst",
+   "bootstrap/base-sdk/zstd.bst",
+   "bootstrap/build/binutils-stage1.bst",
+   "bootstrap/build/gcc-stage1.bst",
+   "bootstrap/glibc.bst",
+   "bootstrap/linux-headers.bst"
+  ],
+  "bootstrap/build/gcc-stage2.bst": [
+   "bootstrap/base-sdk/binary-seed.bst",
+   "bootstrap/base-sdk/zstd.bst",
+   "bootstrap/build/binutils-stage1.bst",
+   "bootstrap/build/gcc-stage2.bst",
+   "bootstrap/glibc.bst",
+   "bootstrap/linux-headers.bst"
+  ],
+  "bootstrap/gcc.bst": [
+   "bootstrap/binutils.bst",
+   "bootstrap/elfutils.bst",
+   "bootstrap/gcc.bst",
+   "bootstrap/glibc.bst",
+   "bootstrap/linux-headers.bst",
+   "bootstrap/zlib-ng.bst",
+   "bootstrap/zstd.bst"
+  ],
+  "components/gcc.bst": [
+   "bootstrap/binutils.bst",
+   "bootstrap/elfutils.bst",
+   "bootstrap/glibc.bst",
+   "bootstrap/linux-headers.bst",
+   "bootstrap/zlib-ng.bst",
+   "bootstrap/zstd.bst",
+   "components/gcc-libs.bst",
+   "components/gcc.bst"
+  ],
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/binary-seed.bst": [
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/binary-seed.bst"
+  ],
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst": [
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/binary-seed.bst",
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/base-sdk/zstd.bst",
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/binutils-stage1.bst",
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst",
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/glibc.bst",
+   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/linux-headers.bst"
+  ]
+ },
+ "groups": {
+  "bootstrap/build/gcc-stage1.bst": 32,
+  "bootstrap/build/gcc-stage2.bst": 32,
+  "bootstrap/gcc.bst": 32,
+  "bootstrap/glibc.bst": 32,
+  "components/_private/gcc-base.bst": 32,
+  "components/flatpak-minimal-image/bootstrap/glibc.bst": 32,
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst": 32,
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/glibc.bst": 32,
+  "cross-compilers/gcc-i686.bst": 32
+ },
  "needed": {
   "components/_private/apparmor-base.bst": [
    "components/libeconf.bst",
@@ -4336,5 +4398,11 @@
   "extensions/vulkaninfo/volk.bst",
   "extensions/vulkaninfo/vulkan-tools.bst",
   "integration/flatpak-builder-configuration.bst"
+ ],
+ "runs_programs": [
+  "bootstrap/build/gcc-stage1.bst",
+  "bootstrap/build/gcc-stage2.bst",
+  "components/_private/gcc-base.bst",
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/gcc-stage1.bst"
  ]
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -28,13 +29,16 @@ type LinkInputs struct {
 	Libraries string
 	// Objects has the output of each group.
 	Objects []string
+	// Programs has those that the element itself built before, by their identifier.
+	Programs string
 }
 
 type linker struct {
 	*box
-	units   string
-	recipes map[string]*units.Recipe
-	index   *units.Index
+	units    string
+	programs string
+	recipes  map[string]*units.Recipe
+	index    *units.Index
 	// created has the paths outside of the sandbox of what recipes yield.
 	created map[string]string
 	// placed tells what is at a path in the sandbox, for as far as this put it there.
@@ -44,7 +48,7 @@ type linker struct {
 
 // Link links everything that the element installs, and creates its artifact.
 func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output string) error {
-	l := &linker{units: in.Units, created: map[string]string{}, placed: map[string]string{}}
+	l := &linker{units: in.Units, programs: in.Programs, created: map[string]string{}, placed: map[string]string{}}
 	var err error
 	if l.index, err = units.LoadIndex(in.Units); err != nil {
 		return err
@@ -63,6 +67,14 @@ func Link(s *actionbox.Sandbox, root, rootfs string, in *LinkInputs, output stri
 			continue
 		}
 		l.created[id] = in.Objects[groupOf(id, len(in.Objects))] + "/" + id + ".o"
+	}
+	if in.Programs != "" {
+		if err := files.Visit(in.Programs, func(id string, _ fs.DirEntry) error {
+			l.created[id] = in.Programs + "/" + id
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	built := map[string]string{}
 	for _, name := range artifact.SortedKeys(l.index.Installed) {
@@ -104,15 +116,29 @@ func (l *linker) new(suffix string) string {
 	return fmt.Sprintf("%d%s", l.count, suffix)
 }
 
-// driver returns a recipe whose compiler driver tells which other programs to use.
-func (l *linker) driver(i *units.Input) (*units.Recipe, error) {
+func (l *linker) recipeOf(i *units.Input) *units.Recipe {
 	for _, id := range i.Recipes {
 		if r := l.recipes[id]; r != nil {
-			return r, nil
+			return r
 		}
 	}
 	for _, m := range i.Members {
-		if r, err := l.driver(m); err == nil {
+		if r := l.recipeOf(m); r != nil {
+			return r
+		}
+	}
+	return nil
+}
+
+// driver returns a recipe whose compiler driver tells which other programs to use.
+func (l *linker) driver(i *units.Input) (*units.Recipe, error) {
+	if r := l.recipeOf(i); r != nil {
+		return r, nil
+	}
+	// It got created before. Any other one then does, but one of the element may not know
+	// where these programs are.
+	for _, id := range artifact.SortedKeys(l.recipes) {
+		if r := l.recipes[id]; len(r.Programs) == 0 {
 			return r, nil
 		}
 	}
@@ -275,6 +301,22 @@ func (l *linker) link(r *units.Recipe) (string, error) {
 				args[index] = name
 			}
 		}
+	}
+	for name, program := range r.Programs {
+		source, err := programFile(l.units, l.programs, program)
+		if err != nil {
+			return "", err
+		}
+		id, err := key(program)
+		if err != nil {
+			return "", err
+		}
+		if _, err := l.place(source, name, id); err != nil {
+			return "", err
+		}
+	}
+	if err := l.makeExecutable(r); err != nil {
+		return "", err
 	}
 	for name, digest := range r.Files {
 		if _, err := l.place(l.units+"/contents/"+digest, name, digest); err != nil {

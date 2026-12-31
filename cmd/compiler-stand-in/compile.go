@@ -14,6 +14,7 @@ import (
 
 // store writes a recipe, and returns what placeholders contain to refer to it.
 func (s *standIn) store(r *units.Recipe) (string, error) {
+	units.Normalize(r)
 	data, err := json.Marshal(r)
 	if err != nil {
 		return "", err
@@ -223,7 +224,7 @@ func (s *standIn) needSource(path string) error {
 
 // replaceObject writes code for an object that is a placeholder.
 func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
-	compiler, err := s.actual(s.program)
+	compiler, err := s.programPath()
 	if err != nil {
 		return err
 	}
@@ -259,6 +260,9 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 	}
 	for _, d := range slices.Concat(c.search.quote, c.search.normal) {
 		r.Machine = append(r.Machine, "-I", d)
+	}
+	if err := s.addOwnPrograms(r, c.driver); err != nil {
+		return err
 	}
 	content, err := s.store(r)
 	if err != nil {

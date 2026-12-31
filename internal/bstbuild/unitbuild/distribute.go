@@ -30,7 +30,9 @@ type Inputs struct {
 	Artifacts map[string]*artifact.Artifact
 	// Staged has the names of elements that other actions have in their sandbox anyway.
 	Staged map[string]bool
-	index  *units.Index
+	// Programs has those that the element itself built before, by their identifier.
+	Programs string
+	index    *units.Index
 }
 
 func (in *Inputs) load() error {
@@ -149,5 +151,25 @@ func (in *Inputs) addTo(group, id string, r *units.Recipe, directories map[strin
 			return err
 		}
 	}
+	for name, program := range r.Programs {
+		source, err := programFile(in.Units, in.Programs, program)
+		if err != nil {
+			return err
+		}
+		if err := files.CopyContents(source, group+"/root"+name); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// programFile returns the path of a program or script of the element that a recipe runs.
+func programFile(directory, programs string, program *units.Input) (string, error) {
+	if program.Contents != "" {
+		return directory + "/contents/" + program.Contents, nil
+	}
+	if len(program.Recipes) != 1 || !artifact.Exists(programs+"/"+program.Recipes[0]) {
+		return "", fmt.Errorf("the element uses %s to compile, so has to be in the list of those that run their own programs", program.Path)
+	}
+	return programs + "/" + program.Recipes[0], nil
 }

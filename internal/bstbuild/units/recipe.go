@@ -46,6 +46,9 @@ type Recipe struct {
 	Inputs map[int]*Input `json:"inputs,omitempty"`
 	// Files has the digests of others that options of the linker refer to, by their path.
 	Files map[string]string `json:"files,omitempty"`
+	// Programs has what the element itself builds of the programs above, and scripts that these
+	// use, by their path. These are there if a project builds a compiler, and then runs that.
+	Programs map[string]*Input `json:"programs,omitempty"`
 	// Searched has the names of libraries that only the linker itself finds.
 	Searched []string `json:"searched,omitempty"`
 }

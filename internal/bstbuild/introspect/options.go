@@ -112,6 +112,17 @@ type Options struct {
 	// Units has it write how to compile and link each file, instead of BUILD files.
 	Units       bool `json:"units"`
 	WithoutLibc bool `json:"without_libc"`
+	// Programs is for elements that run programs of their own that take long to compile.
+	Programs *Programs `json:"programs"`
+}
+
+// Programs has those of an element that something else created. The first of two dry runs has
+// none, and yields units for what the element links. The second one gets these.
+type Programs struct {
+	// Directory has each, by its identifier in units.
+	Directory string `json:"directory"`
+	// Identifiers is a file with these, by the ones in placeholders.
+	Identifiers string `json:"identifiers"`
 }
 
 // Failure is why an element can't be converted.

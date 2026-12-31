@@ -66,7 +66,10 @@ func main() {
 	program.Main(func(log *os.File) error {
 		var standIn string
 		var programs []string
-		flag.StringVar(&standIn, "git-stand-in", "", "the path of git-stand-in, to describe repositories")
+		flag.Func("git-stand-in", "the path of git-stand-in, to describe repositories", func(value string) (err error) {
+			standIn, err = filepath.Abs(value)
+			return err
+		})
 		flag.Func("source-programs", "a directory with programs for kinds of sources (repeatable)", func(value string) error {
 			value, err := filepath.Abs(value)
 			programs = append(programs, value)

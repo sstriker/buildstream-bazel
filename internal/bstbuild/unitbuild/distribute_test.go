@@ -61,3 +61,27 @@ func TestDistribute(t *testing.T) {
 		t.Error("a placeholder got used as a header")
 	}
 }
+
+// TestDistributePrograms has a recipe that runs a compiler of the element itself.
+func TestDistributePrograms(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "units/recipes/one.json", `{"compiler": "/build/cc1", "directory": "/build", "source": "/build/a.c", "headers": "h", "args": [],
+		"programs": {"/build/cc1": {"path": "/build/cc1", "recipes": ["two"]}, "/build/as": {"path": "/build/as", "contents": "script"}}}`)
+	write(t, "units/units.json", `{"root": "/build", "headers": {"h": []}, "installed": {}, "files": {"/build/a.c": {"source": "a.c"}}}`)
+	write(t, "units/contents/script", "#!/bin/sh")
+	write(t, "sources/a.c", "code")
+	in := &Inputs{Units: "units", Sources: "sources"}
+	if err := Distribute(in, "installed", []string{"without"}); err == nil {
+		t.Error("nothing provides the compiler")
+	}
+	write(t, "programs/two", "compiler")
+	in.Programs = "programs"
+	if err := Distribute(in, "installed2", []string{"group"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{"cc1": "compiler", "as": "#!/bin/sh"} {
+		if data, err := os.ReadFile("group/root/build/" + name); err != nil || string(data) != contents {
+			t.Errorf("%s has %q: %v", name, data, err)
+		}
+	}
+}

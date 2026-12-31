@@ -154,6 +154,9 @@ func (d *dryRun) execute() error {
 	if needed, err := d.ReportNeeded(); needed || needsSources || err != nil {
 		return err
 	}
+	if converted, err := d.convertPrograms(); converted || err != nil {
+		return err
+	}
 	if failure != nil {
 		return failure
 	}
@@ -218,6 +221,9 @@ func (d *dryRun) runWithoutCompiling() error {
 		return err
 	}
 	environment := introspect.WithLinkers(artifact.Environment(d.Element.Public))
+	if err := d.stagePrograms(environment); err != nil {
+		return err
+	}
 	return d.Record(d.commands, environment, d.sibling("build-tracer"), d.recording(), d.runTraced)
 }
 

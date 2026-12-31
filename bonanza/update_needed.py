@@ -40,7 +40,7 @@ def parse(output):
 
 def merge(known, found, elements):
     """Returns the new contents of needed.json, without elements that are gone."""
-    return {
+    return known | {
         "needed": {
             name: [other for other in names if other in elements or other.startswith("integration:")]
             for name, names in sorted((known["needed"] | found).items()) if name in elements},

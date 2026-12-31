@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -249,6 +250,56 @@ func TestCheck(t *testing.T) {
 	p := newProject(t, map[string]string{"x.c": "int main(void) { return y; }\n"})
 	if output, err := p.run("sh", "-c", "gcc -c x.c; exit $?"); err == nil {
 		t.Errorf("this can't be compiled: %s", output)
+	}
+}
+
+// TestOwnCompiler builds a compiler, and then a file with that.
+func TestOwnCompiler(t *testing.T) {
+	files := map[string]string{
+		"Makefile": "b.o: b.c stage/cc1\n\tgcc -Bstage/ -O2 -c b.c\nstage/cc1: cc1.o other.o\n\tmkdir -p stage\n\tgcc -o $@ cc1.o other.o\n",
+		"cc1.c":    "int other(void);\nint main(void) { return other(); }\n",
+		"other.c":  "int other(void) { return 0; }\n",
+		"b.c":      "int b;\n",
+	}
+	p := newProject(t, files)
+	p.write("../ask", "")
+	if output, err := p.run("make"); err == nil {
+		t.Fatalf("it didn't ask for the compiler: %s", output)
+	}
+	first, err := recipeOf(filepath.Join(p.root, "stage/cc1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectList(t, "needed programs", strings.Fields(p.read("../state/needed_programs")), first)
+	if p.isPlaceholder("b.o") {
+		t.Error("this compiled a file without the compiler")
+	}
+	// Something else provides the compiler to another build, which has the same recipe for it.
+	if err := errors.Join(os.RemoveAll(p.directory+"/state"), os.Mkdir(p.directory+"/state", 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	p.write("../programs/"+first, "#!/bin/sh\nexit 0\n")
+	if output, err := p.run("sh", "-c", "rm -r stage *.o; make"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	if !p.isPlaceholder("b.o") {
+		t.Fatal("b.o is not a placeholder")
+	}
+	recipe, err := recipeOf(filepath.Join(p.root, "b.o"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newStandIn(p.directory).load(recipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := r.Programs[filepath.Join(p.root, "stage/cc1")]
+	if own == nil {
+		t.Fatalf("the recipe lacks the compiler: %v", r.Programs)
+	}
+	expectList(t, "recipes of the compiler", own.Recipes, first)
+	if !slices.Contains(r.Machine, "-Bstage/") {
+		t.Errorf("machine options = %q", r.Machine)
 	}
 }
 

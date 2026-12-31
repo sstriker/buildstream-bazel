@@ -13,6 +13,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
+	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
 // marked matches what narrow-sources leaves of a source, which has its name.
@@ -23,18 +24,15 @@ func (d *dryRun) convertToUnits() error {
 	if err := d.restoreRecorded(); err != nil {
 		return err
 	}
-	scripts, err := d.addExportedSymbols()
+	writer, err := d.newWriter()
 	if err != nil {
 		return err
 	}
-	prefix := artifact.Follow(d.Stage.Root, d.Element.BuildRoot) + "/"
-	writer, err := units.NewWriter(d.Output+"/units", d.Directory+"/state", d.Element.BuildRoot, func(name string) (units.File, error) {
-		return d.locateFile(prefix, name)
-	})
-	if err != nil {
-		return err
+	if d.Options.Programs != nil && d.Options.Programs.Identifiers != "" {
+		if err := pyjson.ReadFile(d.Options.Programs.Identifiers, &writer.Known); err != nil {
+			return err
+		}
 	}
-	writer.Replaced = scripts
 	d.Stage.Forget()
 	result, err := d.CollectInstalled()
 	if err != nil {
@@ -56,6 +54,21 @@ func (d *dryRun) convertToUnits() error {
 		}
 	}
 	return errors.Join(writer.Close(), result.Write(artifact.SortedKeys(uses)))
+}
+
+func (d *dryRun) newWriter() (*units.Writer, error) {
+	scripts, err := d.addExportedSymbols()
+	if err != nil {
+		return nil, err
+	}
+	prefix := artifact.Follow(d.Stage.Root, d.Element.BuildRoot) + "/"
+	writer, err := units.NewWriter(d.Output+"/units", d.Directory+"/state", d.Element.BuildRoot, func(name string) (units.File, error) {
+		return d.locateFile(prefix, name)
+	})
+	if err == nil {
+		writer.Replaced = scripts
+	}
+	return writer, err
 }
 
 // addInstalled empties a file if it is a placeholder.

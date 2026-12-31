@@ -1,6 +1,7 @@
 package units
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -50,10 +51,26 @@ type Installed struct {
 	Strip []string `json:"strip,omitempty"`
 }
 
+// Normalize leaves out what differs each time that something else does the same.
+func Normalize(r *Recipe) {
+	r.Environment = slices.DeleteFunc(r.Environment, func(v string) bool {
+		variable, _, _ := strings.Cut(v, "=")
+		return !variables[variable]
+	})
+	slices.Sort(r.Environment)
+	rename := renamer()
+	for i, a := range r.Args {
+		r.Args[i] = rename(a)
+	}
+	for _, i := range slices.Sorted(maps.Keys(r.Inputs)) {
+		r.Inputs[i].Path = rename(r.Inputs[i].Path)
+	}
+}
+
 // variables are those that affect what the compiler and linker do. Others of a build, such
 // as those of make, would only cause recipes to differ.
 var variables = map[string]bool{
-	"C_INCLUDE_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true, "LANG": true, "LC_ALL": true,
+	"C_INCLUDE_PATH": true, "COMPILER_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true, "LANG": true, "LC_ALL": true,
 	"LD_LIBRARY_PATH": true, "LD_RUN_PATH": true, "LIBRARY_PATH": true, "OBJC_INCLUDE_PATH": true, "PATH": true, "SOURCE_DATE_EPOCH": true,
 }
 
@@ -65,13 +82,15 @@ const temporaryPrefix = "/tmp/cc"
 
 // Writer writes units. Load returns a recipe that a placeholder refers to, and Locate where
 // a file is from, given its path in the sandbox. Replaced has other contents for files that
-// options of the linker refer to, or nil if these are missing.
+// options of the linker refer to, or nil if these are missing. Known has the identifiers of
+// recipes that something else already created the output of, by the ones in placeholders.
 type Writer struct {
 	Directory string
 	State     string
 	Locate    func(name string) (File, error)
 	Index     Index
 	Replaced  map[string][]byte
+	Known     map[string]string
 	ids       map[string]string
 }
 
@@ -91,6 +110,15 @@ func (w *Writer) Close() error {
 		return err
 	}
 	return os.WriteFile(w.Directory+"/units.json", data, 0o644)
+}
+
+// AddProgram adds the output of a recipe as if it got installed, and returns its identifier.
+func (w *Writer) AddProgram(directory, recipe string) (string, error) {
+	id, err := w.addRecipe(recipe)
+	if err == nil {
+		w.Index.Installed[directory+"/"+id] = Installed{Input: &Input{Path: id, Recipes: []string{id}}}
+	}
+	return id, err
 }
 
 // AddInstalled adds a file that got installed, given its contents.
@@ -115,7 +143,7 @@ func (w *Writer) AddInstalled(name string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if input, err = w.addInput(input, nil); err != nil {
+	if input, err = w.addInput(input); err != nil {
 		return err
 	}
 	w.Index.Installed[name] = Installed{Input: input, Strip: options}
@@ -130,13 +158,9 @@ func (w *Writer) StoreContents(digest string, data []byte) error {
 	return os.WriteFile(w.Directory+"/contents/"+digest, data, 0o644)
 }
 
-// addInput returns the same with other identifiers. It gets the names that temporary files
-// have.
-func (w *Writer) addInput(input *Input, rename func(string) string) (*Input, error) {
+// addInput returns the same with other identifiers.
+func (w *Writer) addInput(input *Input) (*Input, error) {
 	result := *input
-	if rename != nil {
-		result.Path = rename(input.Path)
-	}
 	if input.IsExternal() {
 		return &result, w.addFile(input.Path)
 	}
@@ -152,7 +176,7 @@ func (w *Writer) addInput(input *Input, rename func(string) string) (*Input, err
 		result.Recipes = append(result.Recipes, id)
 	}
 	for _, member := range input.Members {
-		added, err := w.addInput(member, nil)
+		added, err := w.addInput(member)
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +203,7 @@ func (w *Writer) addFile(name string) error {
 
 // addRecipe writes a recipe that a placeholder refers to, and all that this one does.
 func (w *Writer) addRecipe(name string) (string, error) {
-	if id := w.ids[name]; id != "" {
+	if id := cmp.Or(w.Known[name], w.ids[name]); id != "" {
 		return id, nil
 	}
 	data, err := os.ReadFile(w.State + "/recipes/" + name)
@@ -190,15 +214,7 @@ func (w *Writer) addRecipe(name string) (string, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return "", err
 	}
-	rename := renamer()
-	r.Environment = slices.DeleteFunc(r.Environment, func(v string) bool {
-		variable, _, _ := strings.Cut(v, "=")
-		return !variables[variable]
-	})
-	slices.Sort(r.Environment)
-	for i, a := range r.Args {
-		r.Args[i] = rename(a)
-	}
+	Normalize(&r)
 	if r.Source != "" {
 		if err := w.addFile(r.Source); err != nil {
 			return "", err
@@ -208,7 +224,12 @@ func (w *Writer) addRecipe(name string) (string, error) {
 		return "", err
 	}
 	for _, i := range slices.Sorted(maps.Keys(r.Inputs)) {
-		if r.Inputs[i], err = w.addInput(r.Inputs[i], rename); err != nil {
+		if r.Inputs[i], err = w.addInput(r.Inputs[i]); err != nil {
+			return "", err
+		}
+	}
+	for name, input := range r.Programs {
+		if r.Programs[name], err = w.addInput(input); err != nil {
 			return "", err
 		}
 	}

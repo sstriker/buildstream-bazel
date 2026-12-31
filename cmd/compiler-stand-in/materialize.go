@@ -26,6 +26,9 @@ func (s *standIn) runPlaceholder(path string) error {
 	if match == nil {
 		return fmt.Errorf("%s is not a placeholder", path)
 	}
+	if err := s.askFor(string(match[1]), maximumCompilations); err != nil {
+		return err
+	}
 	libraries := map[string]string{}
 	if err = s.compileFor(string(match[1])); err == nil {
 		err = s.replaceFile(path, string(match[1]), libraries)
@@ -77,6 +80,9 @@ func (s *standIn) compilations(name string) (map[string]*units.Recipe, error) {
 			return nil
 		}
 		seen[name] = true
+		if s.isProvided(name) {
+			return nil
+		}
 		r, err := s.load(name)
 		if err != nil {
 			return err
@@ -101,6 +107,7 @@ func (s *standIn) compileFor(name string) error {
 	if err != nil {
 		return err
 	}
+	maps.DeleteFunc(recipes, func(name string, _ *units.Recipe) bool { return s.isCreated(name) })
 	var failures []error
 	for _, r := range recipes {
 		if err := s.needSource(r.Source); err != nil {
@@ -237,6 +244,12 @@ func (s *standIn) create(name string) (string, error) {
 		return output, nil
 	}
 	temporary := filepath.Join(directory, "temporary")
+	if s.isProvided(name) {
+		if err := copyProgram(s.provided(name), temporary); err != nil {
+			return "", err
+		}
+		return output, os.Rename(temporary, output)
+	}
 	// Look for the assembler and archiver that the driver uses.
 	s = &standIn{directory: s.directory, root: s.root, driver: r.Driver}
 	if r.Linker != "" {
@@ -263,7 +276,11 @@ func (s *standIn) compileActual(r *units.Recipe, directory, output string) error
 	assembly := filepath.Join(directory, "assembly.s")
 	args := slices.Clone(r.Args)
 	args[r.Output] = assembly
-	if messages, err := runTool(r.Directory, r.Environment, append([]string{r.Compiler}, args...)...); err != nil {
+	compiler, err := s.createProgram(r, r.Compiler)
+	if err != nil {
+		return err
+	}
+	if messages, err := runTool(r.Directory, r.Environment, append([]string{compiler}, args...)...); err != nil {
 		if err := s.needGenerated(messages); err != nil {
 			return err
 		}
@@ -301,7 +318,11 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 		// Unlike for others, the name matters for a library that has no soname.
 		args[i] = paths[0]
 	}
-	if messages, err := runTool(r.Directory, r.Environment, append([]string{r.Linker}, append(args, objects...)...)...); err != nil {
+	linker, err := s.createProgram(r, r.Linker)
+	if err != nil {
+		return err
+	}
+	if messages, err := runTool(r.Directory, r.Environment, append([]string{linker}, append(args, objects...)...)...); err != nil {
 		_ = appendLines(s.state("failed_links"), args...)
 		return fmt.Errorf("linking: %w\n%s", err, messages)
 	}

@@ -6,7 +6,7 @@ load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
 load(":compilers.bzl", "compiler_name")
-load(":element_actions.bzl", "action_build_file", "action_elements", "has_actions", "prebuilt_elements")
+load(":element_actions.bzl", "action_build_file", "action_elements", "compiler_parts", "has_actions", "prebuilt_elements")
 load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
@@ -456,6 +456,8 @@ def _elements_impl(module_ctx):
             repository = "needed_{}".format(i),
         )
     prebuilt = prebuilt_elements(elements, lock["order"])
+    compilers = known.get("compilers", {})
+    compilers = {name: compilers[name] for name in lock["order"] if name in compilers}
     action_elements(
         name = "action_sdk",
         build_files = {
@@ -464,12 +466,14 @@ def _elements_impl(module_ctx):
                 element,
                 artifact = artifacts[name],
                 base = base,
-                compiler = known.get("compilers", {}).get(name),
+                compiler = compiler_parts(element, compilers),
                 environment = action_environment(element),
+                groups = known.get("groups", {}).get(name, 8),
                 integrates = element["type"] == "build" and runs_integration(element, elements),
                 modules = source_programs(element),
                 needed = needed.get(name),
                 prebuilt = prebuilt,
+                runs_programs = name in known.get("runs_programs", []),
                 sources = sources_name(name),
             )
             for name, element in elements.items()

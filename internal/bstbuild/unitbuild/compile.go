@@ -35,12 +35,31 @@ func Compile(s *actionbox.Sandbox, root, rootfs, group, output string) error {
 	if err := b.directories(directories); err != nil {
 		return err
 	}
+	for _, r := range recipes {
+		if err := b.makeExecutable(r); err != nil {
+			return err
+		}
+	}
 	return parallel(artifact.SortedKeys(recipes), func(id string) error {
 		if err := b.compile(id, recipes[id]); err != nil {
 			return fmt.Errorf("%s: %w", recipes[id].Source, err)
 		}
 		return files.CopyContents(b.output(id+".o"), output+"/"+id+".o")
 	})
+}
+
+// makeExecutable is for what the element built itself of what a recipe runs.
+func (b *box) makeExecutable(r *units.Recipe) error {
+	for name := range r.Programs {
+		full, err := b.tree.Locate(name)
+		if err != nil {
+			return err
+		}
+		if err := os.Chmod(full, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *box) compile(id string, r *units.Recipe) error {

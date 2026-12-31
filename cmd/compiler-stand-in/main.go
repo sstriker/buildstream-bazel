@@ -29,6 +29,8 @@
 //
 //	root       a file with the path of the sources
 //	install_root   one with the path that the build installs files in
+//	programs/  outputs of recipes that something else created already, if any
+//	ask        exists if this should ask for these, instead of compiling a lot itself
 //	narrowed   a list of sources, relative to that, that lack their contents
 //	state/     what this program stores
 //
@@ -37,6 +39,11 @@
 // to compile a program, state/log and state/failed_links have the messages, and
 // the arguments of the linker, one per line. If the build tries to load a
 // placeholder for a library, it opens the file state/loaded.
+//
+// It does so with the digests of recipes in state/needed_programs as well, for programs that
+// consist of many files, or that are compilers. A project that builds a compiler can use that
+// for its libraries. GCC runs cc1 and the like from the directory of the option -B, if there
+// are any. Such placeholders therefore are never replaced, but do what is described above.
 //
 // Together with build-tracer, this yields the same trace as an actual build. To
 // have that list the headers that code uses, this opens those that it may
@@ -63,6 +70,10 @@ func main() {
 	debug.SetGCPercent(-1)
 	if path, err := os.Readlink("/proc/self/exe"); err == nil {
 		if s := interpreterOf("/proc/self/exe"); s != nil {
+			if name := filepath.Base(os.Args[0]); s.driver != "" && isSubprogram(name) {
+				s.program, s.own = name, path
+				exitWith(s.run())
+			}
 			exitWith(s.runPlaceholder(path))
 		}
 	}
@@ -73,9 +84,6 @@ func main() {
 	s := newStandIn(filepath.Dir(executable))
 	name := filepath.Base(os.Args[0])
 	s.program = name
-	if name == "collect2" {
-		exitWith(s.link(expandArguments(os.Args[1:])))
-	}
 	if len(os.Args) == 2 && os.Args[1] == "--stand-in-tools" {
 		for _, tool := range slices.Sorted(maps.Keys(recognize.StandInTools())) {
 			fmt.Println(tool)
@@ -85,7 +93,16 @@ func main() {
 	if _, ok := recognize.StandInTools()[name]; ok {
 		exitWith(s.tool(os.Args[1:]))
 	}
-	exitWith(s.compile(expandArguments(os.Args[1:])))
+	exitWith(s.run())
+}
+
+// run takes the place of a program that a compiler driver runs.
+func (s *standIn) run() error {
+	arguments := expandArguments(os.Args[1:])
+	if s.program == "collect2" {
+		return s.link(arguments)
+	}
+	return s.compile(arguments)
 }
 
 func exitWith(err error) {
@@ -115,6 +132,8 @@ type standIn struct {
 	narrowed map[string]bool
 	// driver is the compiler driver that runs this.
 	driver string
+	// own is the path of the program if the project builds that itself.
+	own string
 }
 
 func newStandIn(directory string) *standIn {
@@ -164,6 +183,9 @@ func (s *standIn) driverPath() (string, error) {
 
 // actual returns the path of a program that the compiler driver would run.
 func (s *standIn) actual(program string) (string, error) {
+	if s.own != "" && program == s.program {
+		return s.createOwn()
+	}
 	driver, err := s.driverPath()
 	if err != nil {
 		return "", err

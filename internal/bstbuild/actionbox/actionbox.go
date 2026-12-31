@@ -31,6 +31,10 @@ type Sandbox struct {
 	Environment map[string]string   `json:"environment"`
 }
 
+// mounts has the directories of the system that all commands get, by path. Commands can run
+// at the same time, so these have to exist before the first does.
+var mounts = []string{"/proc", "/dev", "/tmp"}
+
 // Load reads one that rules wrote as JSON.
 func Load(name string) (*Sandbox, error) {
 	s := &Sandbox{}
@@ -62,6 +66,11 @@ func (s *Sandbox) Stage(root string) (*artifact.Tree, error) {
 			if err := a.Stage(tree, location.Directory, func(name string) bool { return !unused.MatchString(name) }); err != nil {
 				return nil, fmt.Errorf("staging %s: %w", name, err)
 			}
+		}
+	}
+	for _, target := range mounts {
+		if _, err := tree.Directory(target); err != nil {
+			return nil, err
 		}
 	}
 	return tree, nil

@@ -45,6 +45,15 @@ type options struct {
 	Installed string              `json:"installed"`
 	Libraries string              `json:"libraries"`
 	Objects   []string            `json:"objects"`
+	Programs  string              `json:"programs"`
+}
+
+// programs returns the directory of an artifact that the package dryrun has the programs in.
+func (o *options) programs() string {
+	if o.Programs == "" {
+		return ""
+	}
+	return o.Programs + "/files/programs"
 }
 
 func (o *options) inputs() (*unitbuild.Inputs, error) {
@@ -52,7 +61,7 @@ func (o *options) inputs() (*unitbuild.Inputs, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := &unitbuild.Inputs{Units: converted + "/units", Sources: o.Sources, Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
+	result := &unitbuild.Inputs{Units: converted + "/units", Sources: o.Sources, Programs: o.programs(), Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
 	for name, directory := range o.Artifacts {
 		a, err := artifact.Load(directory)
 		if err != nil {
@@ -106,7 +115,7 @@ func (o *options) run(command string, arguments []string) error {
 		return err
 	}
 	return unitbuild.Link(box, root, rootfs, &unitbuild.LinkInputs{
-		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects,
+		Units: converted + "/units", Interface: converted + "/interface", Installed: o.Installed, Libraries: o.Libraries, Objects: o.Objects, Programs: o.programs(),
 	}, arguments[1])
 }
 

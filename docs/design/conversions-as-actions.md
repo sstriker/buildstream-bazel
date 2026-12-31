@@ -298,9 +298,8 @@ circular dependency. Of the eight:
 - *Glibc* has not been tried. Its makefiles are unusual, but use the same commands.
 - *GCC* (four times) has not been tried either. It uses the compiler that it has just built
   to build its libraries, such as libgcc. In one dry run, that would compile most of it. So
-  it is two stages: the compiler, and the libraries, with a toolchain that has that
-  compiler. Files that both have in common, like those that `configure` creates, are an
-  output of the first.
+  it is two conversions, see [the rules](#the-rules). These work for a small project that
+  does the same.
 
 With all of these, the only thing that isn't built from separate files is the seed.
 
@@ -408,10 +407,28 @@ element, only what it lists is an input, and the build fails if that isn't enoug
 Provide waits for all artifacts. So a project without that file can be built, but less of it
 at the same time.
 
+**Compilers.** Compile and link actions don't have the whole sandbox of an element as input,
+only its compiler. The key `compilers` of `needed.json` has the elements that each compiler
+consists of. An element uses the last one that is in its sandbox. Without that key, these
+actions get the whole sandbox, so repeat more often.
+
+**Elements that run what they build.** Small programs, such as ones that generate code, get
+compiled in passing by the conversion. GCC however builds a compiler, and compiles its
+libraries with that. The key `runs_programs` lists such elements. These have two conversions:
+
+1. The first one goes on without the compiler for as far as it can. Programs that it needs
+   and that consist of many files, and all else that got linked by then, become an artifact
+   that isn't part of the element. The same actions compile and link it: Distribute,
+   Compile, Libraries and Link.
+2. The second one runs these programs. What it finds to compile and link refers to them, so
+   nothing gets compiled twice.
+
+The key `groups` has the number of compile actions of an element, if that isn't 8.
+
 **No fallback.** If an element can't be converted, the build fails and tells why. It doesn't
 silently build the element as a whole.
 
-In a local test with 16 elements, among which flex, xz, jq and file, all artifacts are
+In a local test with 21 elements, among which flex, xz, jq and file, all artifacts are
 identical to those of whole builds. This is what repeats after an edit in xz:
 
 | Edit | In xz | In `file`, which runs a program that uses the library | In others that link it |

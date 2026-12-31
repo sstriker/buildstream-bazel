@@ -169,7 +169,10 @@ func (s *standIn) link(args []string) error {
 	if r.Files, err = s.storeOthers(l.others); err != nil {
 		return err
 	}
-	if r.Linker, err = s.actual("collect2"); err != nil {
+	if r.Linker, err = s.programPath(); err != nil {
+		return err
+	}
+	if err := s.addOwnPrograms(r, nil); err != nil {
 		return err
 	}
 	content, err := s.store(r)
