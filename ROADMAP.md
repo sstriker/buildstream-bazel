@@ -120,12 +120,13 @@ transition cleanly.
   - Run conversions as actions, so that the programs that these run, like Perl and Python,
     come from converted targets as well. Of the 789 elements that get built, 132 still get built
     as a whole because others run them. The goal is that just the downloaded binaries that
-    everything starts from are left. This includes the compilers. GCC compiles its libraries
-    with itself, so it needs two conversions, which so far only a small project had. See
+    everything starts from are left. This includes the compilers. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
     has the order of steps. `@action_sdk` has the elements that use Autotools, Cargo, CMake,
-    Make, Meson, Python or scripts, most of which so far only got built locally. Next are
-    compilers, starting with Binutils. Other languages than C, C++ and Rust take more:
+    Make, Meson, Python or scripts, most of which so far only got built locally. That goes for
+    a GCC as well. What is next on a cluster: `bootstrap/build/gcc-stage1`, `bootstrap/glibc`,
+    `bootstrap/build/gcc-stage2`, and then all up to `components/_private/gcc-base`. Other
+    languages than C, C++ and Rust take more:
     - Conversions of the four elements in Go compile these as a whole. Go could tell what
       it would run (`go build -n`).
     - So do those of projects that run `rustc` without Cargo, such as Mesa with Meson.
