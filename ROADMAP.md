@@ -143,8 +143,8 @@ transition cleanly.
   `bst.project()` loads a project as part of the build. What remains:
   - Measure what it costs on a cluster to find out about the compiler of each element. This has
     only been done for the first few elements of freedesktop-sdk.
-  - Have a stand-in for `git` answer what builds ask it, instead of having a Git repository in
-    sandboxes.
+  - Convert the elements of freedesktop-sdk that ask Git something with `git-stand-in` on a cluster,
+    each in its own sandbox. So far, their questions have been compared outside of these.
   - `inspect-compiler` goes by the names of compilers and what commands mention. An
     element that runs another one than that gets the wrong toolchain, and nothing checks it.
   - `recognize-toolchain` finds out about GCC and Clang only, so a project has to name its

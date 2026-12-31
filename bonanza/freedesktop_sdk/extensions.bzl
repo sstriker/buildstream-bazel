@@ -56,6 +56,10 @@ def _freedesktop_sdk_impl(mctx):
     # Separate, so that a change doesn't repeat the builds that don't use it.
     selected_files(name = "comparison", files = ["//:build_element.py", "//:compare.py", "//:interfaces.py", "//:namespaces.py", "//:narrow.py"])
     selected_files(name = "narrowing", files = ["//:build_element.py", "//:namespaces.py", "//:narrow.py"])
+
+    # What takes the place of Git in conversions, and what describes repositories for that.
+    selected_files(name = "git", files = ["@converter_tools//:bin/git-stand-in"])
+    selected_files(name = "git_description", files = ["//:build_element.py", "//:namespaces.py", "//:narrow.py", "@converter_tools//:bin/git-stand-in"])
     selected_files(name = "converter_cargo", files = ["@converter_tools//:bin/convert-element-cargo"])
     selected_files(name = "converter_cmake", files = ["@converter_tools//:bin/convert-element-cmake"])
     selected_files(name = "converter_meson", files = ["@converter_tools//:bin/convert-element-meson"])

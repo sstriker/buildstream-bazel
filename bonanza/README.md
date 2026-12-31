@@ -129,6 +129,10 @@ converted from a *dry run*. That takes the same steps, with `dry_run.py` as what
   does for elements that were actually built. This is the same for all languages that
   GCC compiles in this way: C, C++, Objective-C and assembly that gets preprocessed.
   Compilers for others just run.
+- `git-stand-in` takes the place of `git`, for all kinds of elements. A conversion only has a
+  description of the Git repository if something asks a question that needs it, so other ones
+  don't depend on the commit. See
+  [the design](../docs/design/buildstream-project-ruleset.md#git-repositories-in-sandboxes).
 - `compiler-stand-in` also takes the place of Bison, Flex, gperf, help2man and
   makeinfo. A [recognizer](../docs/codegen-recognizers.md#stand-ins-for-tools)
   states which files these would write. The result has a `genrule()` that runs the

@@ -33,6 +33,8 @@ import narrow
 LIBRARY = re.compile(r"(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)")
 HEADER = "placeholder of "
 INTEGRATION = "integration:"
+# What precedes either "description" or "repository": see the option git of narrow.py.
+GIT = "git:"
 INTEGRATED = re.compile(re.escape(INTEGRATION) + r"[\w.+-]+")
 
 # In place of programs that need to be built.
@@ -287,6 +289,8 @@ class Build(build_element.Build):
         programs = {
             "%s/%s" % (directory, name.removeprefix(INTEGRATION))
             for directory in self.TOOL_DIRECTORIES for name in elements if name.startswith(INTEGRATION)}
+        if GIT + "repository" in elements:
+            programs |= {directory + "/git" for directory in self.TOOL_DIRECTORIES}
         queue = [name for name, path, _ in self.placeholders() if path in programs]
         elements = set(elements)
         while queue:

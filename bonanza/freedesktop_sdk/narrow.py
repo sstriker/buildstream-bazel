@@ -8,8 +8,12 @@ the options have keep_code, all code remains, and the file has_code exists.
 Converters ask the build system what it would run. That doesn't depend on the
 code in source files, so an edit of one needn't repeat a conversion: see "Edit
 scenarios" in docs/architecture.md. Of these files only the lines that include
-others remain, as converters use these to declare headers. For the same reason
-the Git repository goes, unless the project seems to use that.
+others remain, as converters use these to declare headers.
+
+For the same reason Git repositories go. Their paths are in repositories.json, as
+builds may look if there is one. Those that ask Git something get what the option git
+writes instead of the above: the file descriptions.json for git-stand-in if it is
+"description", or the actual repositories if it is "repository".
 
 For dry_run.py, the option list_code has this write the names of the files that
 are left without their code to narrowed.json. That can't tell what assembly code
@@ -103,7 +107,7 @@ def used_while_configuring(root):
 
 
 def uses_git(root):
-    """Whether what a project builds could depend on its Git repository."""
+    """Whether what a project builds is likely to depend on its Git repository."""
     # Python's build backends may do so without being told to.
     if any(os.path.exists("%s/%s" % (root, name)) for name in ("pyproject.toml", "setup.py")):
         return True
@@ -116,6 +120,16 @@ def uses_git(root):
                     if GIT.search(f.read()):
                         return True
     return False
+
+
+def repositories(root):
+    """Returns the paths of directories with a Git repository."""
+    result = []
+    for directory, directories, _ in os.walk(root):
+        if ".git" in directories:
+            directories.remove(".git")
+            result.append(os.path.relpath(directory, root))
+    return sorted(result)
 
 
 def ignore_changes(index):
@@ -149,16 +163,9 @@ def narrow(root, keep_code=False, keep_assembly=False):
     """Returns the names of files that are left without their code."""
     result = []
     keep = re.compile("|".join(sorted(used_while_configuring(root))) or "(?!)")
-    if not uses_git(root):
-        for directory, directories, _ in os.walk(root):
-            if ".git" in directories:
-                directories.remove(".git")
-                shutil.rmtree(directory + "/.git")
     for directory, directories, names in os.walk(root):
-        if os.path.isfile(directory + "/.git/index"):
-            ignore_changes(directory + "/.git/index")
         # As in internal/shadow/allowlist.go.
-        directories[:] = [d for d in directories if d not in (".git", "cmake", "CMake", "cmake_modules")]
+        directories[:] = [d for d in directories if d not in ("cmake", "CMake", "cmake_modules")]
         for name in names:
             path = os.path.join(directory, name)
             if keep_code or keep_assembly and ASSEMBLY.fullmatch(name):
@@ -182,15 +189,7 @@ def narrow(root, keep_code=False, keep_assembly=False):
 
 def narrow_for_configure(root):
     """Leaves the path of each file that configuring doesn't tend to read, instead of its contents."""
-    if not uses_git(root):
-        for directory, directories, _ in os.walk(root):
-            if ".git" in directories:
-                directories.remove(".git")
-                shutil.rmtree(directory + "/.git")
-    for directory, directories, names in os.walk(root):
-        if os.path.isfile(directory + "/.git/index"):
-            ignore_changes(directory + "/.git/index")
-        directories[:] = [d for d in directories if d != ".git"]
+    for directory, _, names in os.walk(root):
         for name in names:
             path = os.path.join(directory, name)
             relative = os.path.relpath(path, root)
@@ -220,6 +219,22 @@ def remove_outside_links(root):
     return result
 
 
+def write_git(build, kind, root, output):
+    """Writes what conversions that use Git get of its repositories."""
+    if kind == "description":
+        # It can be a link to another repository, which isn't in the sandbox.
+        stand_in = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "git-stand-in"))
+        output = os.path.abspath(output)
+        build.tool(
+            root, stand_in, "--describe", root, output + "/descriptions.json", binds=[os.path.dirname(stand_in), output])
+        return
+    for path in repositories(root):
+        repository = "%s/%s/.git" % (root, path)
+        if os.path.isfile(repository + "/index"):
+            ignore_changes(repository + "/index")
+        shutil.copytree(repository, "%s/repositories/%s/.git" % (output, path), symlinks=True)
+
+
 def main():
     options, sources, rootfs, output = sys.argv[1:]
     with open(options, encoding="utf-8") as f:
@@ -230,6 +245,13 @@ def main():
     build = build_element.Build(element, *map(os.path.abspath, (sources, rootfs, output)), {})
     build.stage_sources(element["build-root"])
     root = build.stage.root + "/" + build.stage.directory(element["build-root"])
+    if options["git"]:
+        write_git(build, options["git"], root, output)
+        return
+    paths = repositories(root)
+    build_element.write(output + "/repositories.json", json.dumps(paths))
+    for path in paths:
+        shutil.rmtree("%s/%s/.git" % (root, path))
     if options["for_configure"]:
         narrow_for_configure(root)
     else:

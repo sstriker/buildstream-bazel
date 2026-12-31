@@ -12,7 +12,7 @@ load(":integrated_element.bzl", "integrated_element", "integrated_name")
 load(":integration_plan.bzl", "integration_plan", "integration_plan_name", "runs_integration")
 load(":introspected_element.bzl", "attempts", "configure_attempts", "configure_headers", "configure_headers_name", "configure_interface", "configure_interface_name", "configured_element", "configured_name", "element_interface", "filtered_interface", "filtered_name", "has_interface", "interface_name", "introspected_element", "introspected_name", "is_configured_separately", "kept_name", "kept_sources", "profiled_name", "source_converter")
 load(":names.bzl", "repository_name")
-load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name", "narrowed_sources")
+load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "git_name", "narrowed_name", "narrowed_sources")
 load(":partially_built_element.bzl", "compared_element", "compared_name", "needed_elements", "partially_built_element")
 load(":sdk_rust_toolchain.bzl", "sdk_rust_toolchain")
 load(":sdk_toolchain.bzl", "sdk_toolchain", "sdk_toolchains", "toolchain_name")
@@ -278,17 +278,28 @@ def _elements_impl(module_ctx):
         conversion = {}
         if converter:
             configures = converter == "make" and is_configured_separately(element)
+            staging = dict(
+                element = json.encode({key: element[key] for key in ["build-root", "sources"]}),
+                environment = action_environment(element),
+                modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_programs(element)],
+                **attributes
+            )
             for sources_repository in [narrowed_name, complete_name] + ([configure_sources_name] if configures else []):
                 narrowed_sources(
                     name = sources_repository(repository_name(name)),
-                    element = json.encode({key: element[key] for key in ["build-root", "sources"]}),
-                    environment = action_environment(element),
                     for_configure = sources_repository == configure_sources_name,
                     keep_code = sources_repository == complete_name,
                     list_code = converter == "make" and sources_repository != configure_sources_name,
-                    modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_programs(element)],
                     script = base + "narrowing//:narrow.py",
-                    **attributes
+                    **staging
+                )
+            has_git = bool([s for s in element["sources"] if s["kind"] in ["git_module", "git_repo"]])
+            for kind in ["description", "repository"] if has_git else []:
+                narrowed_sources(
+                    name = git_name(repository_name(name), kind),
+                    git = kind,
+                    script = base + "git_description//:narrow.py",
+                    **staging
                 )
             count = attempts(converter)
             introspection = dict(
@@ -298,6 +309,8 @@ def _elements_impl(module_ctx):
                 ),
                 dependencies = dependencies,
                 element = json.encode({key: value for key, value in element.items() if key != "sources"}),
+                git = base + "git//:git-stand-in",
+                has_git = has_git,
                 integration = base + "integration_replay//:BUILD.bazel" if plan else None,
                 integration_plan = plan,
                 interfaces = interfaces,
@@ -328,6 +341,8 @@ def _elements_impl(module_ctx):
                     element = json.encode({key: value for key, value in element.items() if key != "sources"} | {
                         "commands": element["commands"][:element["configure"]],
                     }),
+                    git = introspection["git"],
+                    has_git = has_git,
                     integration = introspection["integration"],
                     integration_plan = plan,
                     interfaces = introspection["interfaces"],

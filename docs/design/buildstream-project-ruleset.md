@@ -115,39 +115,39 @@ To find out:
 
 ## Git repositories in sandboxes
 
-Status: a proposal, of which nothing exists.
-
 BuildStream's `git_repo` source puts a Git repository in the sandbox, for `git describe` and
-`git log -1`. An edit of any file is another commit, so that alone repeats what has it as an
-input. `narrow.py` removes the repository for conversions if no file mentions Git, which
-leaves some that never use it. For the 557 elements that have no program `git` in their sandbox,
-only the directory `.git` could remain, without its contents. That is the first step, as it needs no stand-in.
+`git log -1`. Any edit is another commit, so a conversion that has the repository as an input
+runs again for each. Few need it: of the 643 elements of freedesktop-sdk that have a Git source,
+86 have the program `git` in their sandbox.
 
-Of the 643 elements of freedesktop-sdk that have a Git source, 86 have the program `git` in
-their sandbox, and earlier builds of 80 of these opened it. That isn't what they ran: it wasn't
-recorded for all of them. The build files of 77 have been searched instead, so the following is what
-they could run, not all of which happens in a build:
+So conversions get an empty directory `.git`, as scripts look for it, and
+[`git-stand-in`](../../cmd/git-stand-in/main.go) takes the place of `git`. What that has to
+answer questions comes in steps, each of which is a repository of its own:
 
-- 22 are Python projects. Most get their version from `setuptools-scm`, `hatch-vcs` or
-  `calver`, which run Git.
-- Of the others, most have `git describe`. `rev-parse` and `log`, for a commit and its date,
-  come next. `status`, `diff` and `update-index` find out if there are changes.
-- `submodule`, `config` and `archive` are in scripts for developers, for the most part.
-  `ls-files` is in a few.
+| If something asks | The conversion gets | It runs again for |
+|---|---|---|
+| Nothing, or only if there are changes | An empty `.git` | No commit, unless files that it uses differ |
+| For a version, commit, date or list of files | `git_description_<element>`: a file with all commits, tags and names of files | Each commit |
+| Anything else | `git_repository_<element>`, and the actual `git` | Each commit |
 
-So a program could take the place of `git`, with a file that has the answers: the ref of the
-element, which has the output of `git describe`, and the author, dates and message of its commit.
-There are never changes. For anything else it fails, and says what it was asked, so that the
-element gets the actual one.
+To not have to start over, elements that have `git` get the second one right away if their
+sources mention Git.
 
-- **`.git` has to remain, as an empty directory.** Many scripts look for it, and otherwise take
-  their version from elsewhere.
-- **It has to give the same output**, including for `--match`, `--abbrev` and the formats of
-  `git log`. Comparing both for these 80 elements tells.
+- **There are never any changes.** BuildStream applies patches and creates files, which the
+  actual `git` tells about, so versions of whole builds can end in `-dirty`.
+- **It fails for what it doesn't know**, including options, and logs the question. That is why the
+  last step exists. It never guesses.
 - **Git remains necessary to download a commit**, as that is what verifies it.
 
-An edit that keeps the ref then doesn't repeat conversions for the sake of Git. To start: have
-`build-tracer` list all commands that run `git` in one build of these 80.
+To find out what to answer, 77 of the 80 elements whose builds open `git` were built with a program
+that logs what they ask it, as far as that works outside of their own sandbox: 13 asked nothing, and
+many builds ended early for lack of dependencies. It then asked both the actual `git` and
+`git-stand-in`. Of 3034 questions, 3029 had the same answer. For four of the others there were
+changes, in jq and skopeo. The last one is `git describe --contains` in libpulse, which takes the
+third step.
+
+Whole builds still have the repository, and so do recordings. Elements that BuildStream builds
+the same way should have the same output, including for questions that nothing has asked yet.
 
 ## What is specific to a project
 

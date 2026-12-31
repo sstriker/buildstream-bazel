@@ -6,7 +6,7 @@ load("@bonanza_freedesktop_sdk//:stages.bzl", "is_built_whole", "is_toolchain")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS")
 load(":compilers.bzl", "read_compiler")
 load(":names.bzl", "repository_name")
-load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "narrowed_name")
+load(":narrowed_sources.bzl", "complete_name", "configure_sources_name", "git_name", "narrowed_name")
 
 # The same for configure.py, which can also ask for headers of other elements.
 _CONFIGURE_ATTEMPTS = 4
@@ -298,6 +298,22 @@ def _integration(rctx, built):
         "tools": str(rctx.path(rctx.attr.integration).dirname),
     }
 
+def _git(rctx, directory, needed):
+    """Returns the option of the same name of introspect.py, given what doesn't suffice."""
+
+    def path(kind, name):
+        # The repository only gets evaluated if something needs it.
+        if not rctx.attr.has_git or "git:" + kind not in needed:
+            return ""
+        return "{}/narrowed/{}".format(directory(git_name(rctx.attr.repository, kind)), name)
+
+    return {
+        "actual": "git:repository" in needed,
+        "descriptions": path("description", "descriptions.json"),
+        "repositories": path("repository", "repositories"),
+        "stand_in": str(rctx.path(rctx.attr.git)),
+    }
+
 def _configured_element_impl(rctx):
     element = json.decode(rctx.attr.element)
     rootfs = rctx.path(rctx.attr._enter)
@@ -324,8 +340,8 @@ def _configured_element_impl(rctx):
         "repositories": _repositories(compiler, rctx.attr.dependencies),
     }
     sources = directory(configure_sources_name(rctx.attr.repository))
-    for _ in range(len(interfaces) + 2):
-        rctx.file("options.json", json.encode(options | {"integration": _integration(rctx, built)}))
+    for _ in range(len(interfaces) + 4):
+        rctx.file("options.json", json.encode(options | {"git": _git(rctx, directory, built), "integration": _integration(rctx, built)}))
         _run_script(rctx, python, sources, rootfs, "configuration", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("configuration/needed.json")
         if needed.exists:
@@ -350,6 +366,8 @@ of other elements, by way of configure_headers().""",
         "converter": attr.label(mandatory = True, doc = "The program build-tracer."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py, with only the commands that configure it."),
+        "git": attr.label(mandatory = True, doc = "The program git-stand-in."),
+        "has_git": attr.bool(doc = "Whether the sources have Git repositories."),
         "integration": attr.label(doc = "BUILD file of the repository with integration-replay, if there are integration commands."),
         "integration_plan": attr.label(doc = "The plan of the integration_plan() for the element, for that."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),
@@ -425,8 +443,8 @@ def _introspected_element_impl(rctx):
 
     # Some projects read their own code while they build. These get all of it.
     has_code = rctx.attr.profile
-    for _ in range(len(interfaces) + 3):
-        rctx.file("options.json", json.encode(options | {"integration": _integration(rctx, built)}))
+    for _ in range(len(interfaces) + 5):
+        rctx.file("options.json", json.encode(options | {"git": _git(rctx, directory, built), "integration": _integration(rctx, built)}))
         sources = directory((complete_name if has_code else narrowed_name)(rctx.attr.repository))
         _run_script(rctx, python, sources, rootfs, "introspection", action_environment(element), _artifact_paths(rctx, element, interfaces, built))
         needed = rctx.path("introspection/needed.json")
@@ -501,6 +519,8 @@ what configured_element() wrote, if there is one that succeeded.""",
         "converter": attr.label(mandatory = True, doc = "The converter, such as convert-element-cargo."),
         "dependencies": attr.string_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
+        "git": attr.label(mandatory = True, doc = "The program git-stand-in."),
+        "has_git": attr.bool(doc = "Whether the sources have Git repositories."),
         "integration": attr.label(doc = "BUILD file of the repository with integration-replay, if there are integration commands."),
         "integration_plan": attr.label(doc = "The plan of the integration_plan() for the element, for that."),
         "interfaces": attr.string_list(doc = "Names of those that may have an element_interface()."),

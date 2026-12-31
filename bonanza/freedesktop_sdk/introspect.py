@@ -37,6 +37,16 @@ output is just needed.json, with the names of the elements to pass artifacts of.
 that is about something that integration commands create, it has the program that does,
 to list in the option "integration". See interfaces.py.
 
+Another program takes the place of git, which is why the sources lack repositories.
+The option git has these fields:
+
+    stand_in      the program git-stand-in
+    descriptions  what that needs to answer questions about a repository. If it is empty and
+                  something asks one, needed.json has "git:description".
+    repositories  the actual repositories, for questions that it has no answer to. Then
+                  needed.json has "git:repository", and the element that has git.
+    actual        whether to use git itself
+
 Labels refer to dependencies by names that all converted elements provide, so
 none of these need to be converted first: library_<name>, and installed_headers.
 """
@@ -355,6 +365,7 @@ class Introspection(interfaces.Build):
         self.converter = converter
         self.options = options
         self.dependencies = None
+        self.git = self.directory + "/git"
         if options.get("integration"):
             self.use_integration(options["integration"])
 
@@ -373,11 +384,63 @@ class Introspection(interfaces.Build):
                 os.makedirs(os.path.dirname("%s/%s" % (root, path)), exist_ok=True)
                 os.symlink(target, "%s/%s" % (root, path))
         self.add_kept_sources(root)
+        self.stage_git(root)
         for path, directories, files in os.walk(root):
             for name in directories + files:
                 full = os.path.join(path, name)
                 if not os.path.islink(full):
                     os.utime(full, (build_element.SOURCE_TIME, build_element.SOURCE_TIME))
+
+    def stage_git(self, root):
+        """Has directories with a Git repository look like that. They only have one if git needs it."""
+        git = self.options["git"]
+        with open(self.sources + "/repositories.json", encoding="utf-8") as f:
+            for path in json.load(f):
+                os.makedirs("%s/%s/.git" % (root, path), exist_ok=True)
+        if git["repositories"]:
+            shutil.copytree(git["repositories"], root, dirs_exist_ok=True)
+            for path in narrow.repositories(root):
+                # Bonanza does not preserve empty directories.
+                for name in ("refs/heads", "refs/tags", "objects/info", "objects/pack"):
+                    os.makedirs("%s/%s/.git/%s" % (root, path, name), exist_ok=True)
+        elif git["descriptions"]:
+            # Some build systems read this without git.
+            with open(git["descriptions"], encoding="utf-8") as f:
+                for path, repository in json.load(f).items():
+                    build_element.write("%s/%s/.git/HEAD" % (root, path), repository["commits"][0]["hash"] + "\n")
+
+    def use_git_stand_in(self):
+        """Has git-stand-in take the place of git, unless that couldn't answer a question before."""
+        git, replaced = self.options["git"], False
+        if git["actual"]:
+            return
+        os.mkdir(self.git)
+        shutil.copy(git["stand_in"], self.git + "/git-stand-in")
+        build_element.write(self.git + "/sources", self.spec["build-root"])
+        if git["descriptions"]:
+            shutil.copy(git["descriptions"], self.git + "/descriptions.json")
+        for directory in self.TOOL_DIRECTORIES:
+            path = self.stage.locate(directory + "/git")
+            if os.path.lexists(path) and not (os.path.islink(path) and os.readlink(path).startswith(DIRECTORY)):
+                os.unlink(path)
+                os.symlink(DIRECTORY + "/git/git-stand-in", path)
+                replaced = True
+        root = "%s/%s" % (self.stage.root, self.stage.directory(self.spec["build-root"]))
+        if replaced and not git["descriptions"] and narrow.repositories(root) and narrow.uses_git(root):
+            # Don't wait until something does.
+            build_element.write(self.git + "/unanswered", json.dumps({"needs": "description"}) + "\n")
+            sys.exit("The sources mention Git")
+
+    def git_needed(self):
+        """Returns what to report for questions that git-stand-in couldn't answer."""
+        if not os.path.exists(self.git + "/unanswered"):
+            return set()
+        with open(self.git + "/unanswered", encoding="utf-8") as f:
+            questions = [json.loads(line) for line in f]
+        for question in questions:
+            if "argv" in question:
+                build_element.log("git %s: %s" % (shlex.join(question["argv"]), question["reason"]))
+        return {interfaces.GIT + question["needs"] for question in questions}
 
     def add_kept_sources(self, root):
         """For dry_run.py, which can tell which code it needs."""
@@ -412,6 +475,7 @@ class Introspection(interfaces.Build):
             self.stage.directory(path)
         self.stage_sources(spec["build-root"])
         self.stage.directory(spec["directory"])
+        self.use_git_stand_in()
 
     def convert(self, directory):
         spec = self.spec
@@ -454,7 +518,7 @@ class Introspection(interfaces.Build):
 
     def report_needed(self, directory):
         """Writes which elements need to be built, as placeholders don't suffice."""
-        elements, libraries = self.used(), self.libraries()
+        elements, libraries = self.used() | self.git_needed(), self.libraries()
         if os.path.exists(directory + "/failed_links"):
             with open(directory + "/failed_links", encoding="utf-8", errors="replace") as f:
                 for argument in f.read().split("\n"):
