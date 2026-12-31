@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sstriker/buildstream-bazel/converter/internal/testrules"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/testrules"
 )
 
 const unsupportedMesonTest = "unsupported-meson-test"

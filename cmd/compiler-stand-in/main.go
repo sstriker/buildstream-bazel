@@ -98,6 +98,9 @@ func main() {
 	if name == libraryCreator && len(os.Args) == 2 {
 		exitWith(s.createLibrary(os.Args[1]))
 	}
+	if name == testRunner {
+		exitWith(s.runTests())
+	}
 	if name == rustcWrapper {
 		exitWith(s.rustc(os.Args[1:]))
 	}

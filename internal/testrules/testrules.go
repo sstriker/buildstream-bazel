@@ -33,6 +33,7 @@ type Test struct {
 
 // Paths tells what the paths in arguments and variables refer to.
 type Paths struct {
+	// Source and Build are the same if the build doesn't have a directory of its own.
 	Source, Build string
 	// Outputs has labels of what targets create, by path in the build directory.
 	Outputs map[string]string
@@ -211,6 +212,10 @@ func (p Paths) replace(value string, replacement func(rel string, built bool) st
 		return replacement(value, true)
 	}
 	roots := []string{p.Build, p.Source}
+	if p.Build == p.Source {
+		// Only outputs tell which files are of the build.
+		roots = roots[1:]
+	}
 	if len(p.Source) > len(p.Build) {
 		slices.Reverse(roots)
 	}
@@ -234,7 +239,7 @@ func (p Paths) replace(value string, replacement func(rel string, built bool) st
 			// Meson has ones like /build/../source/a.
 			name := path.Join(root, rest)
 			if rel, ok := below(name, root); ok {
-				result.WriteString(replacement(rel, root == p.Build))
+				result.WriteString(replacement(rel, p.Outputs[rel] != "" || root == p.Build && root != p.Source))
 			} else if rel, ok := below(name, p.Source); ok {
 				result.WriteString(replacement(rel, false))
 			} else {

@@ -363,7 +363,7 @@ func (c *conversion) finishBuildFile() error {
 
 var staticLibrary = regexp.MustCompile(`(?ms)^cc_library\(\n.*?^\)\n`)
 
-var stagedRule = regexp.MustCompile(`(?m)^((?:cc_(?:binary|library|shared_library)|assembled_artifact|rust_\w+|cargo_build_script)\(\n    name = .*\n)`)
+var stagedRule = regexp.MustCompile(`(?m)^((?:cc_(?:binary|library|shared_library|test)|assembled_artifact|rust_\w+|cargo_build_script)\(\n    name = .*\n)`)
 
 // useStage has Bazel pick the toolchain of the compiler that builds this element.
 func (c *conversion) useStage(name string) error {

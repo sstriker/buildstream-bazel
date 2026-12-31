@@ -71,7 +71,7 @@ const (
 
 var (
 	// subprograms are what compilers run, and other names of the stand-in.
-	subprograms = []string{"cc1", "cc1plus", "cc1obj", "cc1objplus", "collect2", "create-library", "rustc-wrapper"}
+	subprograms = []string{"cc1", "cc1plus", "cc1obj", "cc1objplus", "collect2", "create-library", "run-tests", "rustc-wrapper"}
 	// runs has the programs that tools for generating code run in turn.
 	runs = map[string][]string{"bison": {"m4"}, "flex": {"m4"}, "help2man": {"perl"}, "lex": {"m4"}, "yacc": {"m4"}}
 
@@ -235,6 +235,9 @@ func (d *dryRun) runWithoutCompiling() error {
 	}
 	if err := d.stagePrograms(); err != nil {
 		return err
+	}
+	if d.Options.Tests {
+		d.commands = append(slices.Clone(d.commands), bstbuild.Tracked+"/ld/run-tests")
 	}
 	return d.Record(d.commands, environment, d.sibling("build-tracer"), d.recording(), d.runTraced)
 }

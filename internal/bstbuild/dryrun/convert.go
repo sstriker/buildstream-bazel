@@ -20,6 +20,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/testrun"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
@@ -80,6 +81,9 @@ func (d *dryRun) convertRecording() error {
 	if d.Options.Profile {
 		arguments = append(arguments, "--out-profile", d.Output+"/profile.json")
 	}
+	if d.Options.Tests {
+		arguments = append(arguments, "--tests", d.Directory+"/state/"+testrun.RunsFile, "--out-tests", d.Directory+"/tests.json")
+	}
 	status, err := d.runConverter(arguments)
 	if err != nil {
 		return err
@@ -124,7 +128,15 @@ func (d *dryRun) writeReport() error {
 	); err != nil {
 		return err
 	}
-	return pyjson.WriteFile(d.Directory+"/report.json", map[string]any{"targets": targets, "refused": refused, "not_idiomatic": idiom})
+	report := map[string]any{"targets": targets, "refused": refused, "not_idiomatic": idiom}
+	if d.Options.Tests {
+		var tests any
+		if err := pyjson.ReadFile(d.Directory+"/tests.json", &tests); err != nil {
+			return err
+		}
+		report["refused_tests"] = tests
+	}
+	return pyjson.WriteFile(d.Directory+"/report.json", report)
 }
 
 // restoreRecorded adds the files that commands deleted, and empties those with compiled code.

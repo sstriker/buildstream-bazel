@@ -396,6 +396,7 @@ def _introspected_element_impl(rctx):
             "profile": rctx.attr.profile,
             "kept": str(directory(kept_name(rctx.attr.repository, attempt))) + "/kept" if attempt else "",
             "repository": rctx.attr.repository,
+            "tests": rctx.attr.tests,
             "toolchain_copts": COMMON_COPTS,
             "without_libc": compiler["without_libc"],
         }
@@ -507,6 +508,7 @@ what configured_element() wrote, if there is one that succeeded.""",
         "profile": attr.bool(doc = "Whether to only write what commands spend their time on. This is with all code, so all tools run."),
         "program": attr.label(mandatory = True, doc = "Either introspect-element or dry-run-element."),
         "repository": attr.string(mandatory = True, doc = "Name of the bst_element()."),
+        "tests": attr.bool(doc = "Whether to have rules for the tests of the project. Only dry-run-element does so."),
         "_enter": attr.label(default = "@ubuntu_rootfs//:enter.sh"),
     },
 )

@@ -618,7 +618,7 @@ func (p *processes) addRules(pkg *ir.Package) []string {
 // sources that are needed instead.
 func (p *processes) addWanted(used map[string]bool) []string {
 	var needed []string
-	for _, name := range p.tree.environment.Wanted {
+	for _, name := range slices.Concat(p.tree.environment.Wanted, p.tree.usedByTests(p.sources)) {
 		if !p.tainted[name] || used[name] {
 			continue
 		}

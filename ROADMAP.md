@@ -95,9 +95,10 @@ transition cleanly.
     at once, Bonanza only reports one failure, even with `--keep_going`, and doesn't
     compile anything if one of them can't be loaded. `@analyzed_sdk` finds the latter
     without compiling.
-  - Convert the tests of Autotools and Make elements to `cc_test()`. A dry run of `make check`
-    would tell how to run them. CMake, Meson and Cargo projects have such targets, except for
-    tests that are scripts, need to fail or need to run in some directory.
+  - Convert tests that are scripts, need to fail, get input or need to run in some directory,
+    for which `cc_test()` doesn't suffice. `refused_tests` in `conversion/report.json` lists
+    them. With Autotools and Make, many projects only have such tests.
+  - Have the elements as actions (`@action_sdk`) run tests.
   - Tag programs of CMake elements that don't get installed as `manual`, as is done for
     other kinds.
   - Have converted targets be more like what a person would write. `not_idiomatic` in
@@ -190,7 +191,7 @@ transition cleanly.
 - **Bonanza: run the whole survey, with big projects in full.**
   `scripts/run-survey-bonanza.sh` has the lenses for convertibility, the build and tests, but
   has not run on a cluster as a whole yet. This comes after building freedesktop-sdk without
-  whole builds, and tests for Autotools and Make. What it needs then:
+  whole builds. What it needs then:
   - Build what is left out because it wouldn't fit on one computer: `llvm-full` (every
     backend and program, with Clang and LLD), the other groups of bde, all of buildbox, and
     the tests of protobuf, re2, mbedtls, grpc, eigen and LLVM.

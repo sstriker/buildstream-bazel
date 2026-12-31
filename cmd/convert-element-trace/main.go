@@ -110,6 +110,8 @@ func main() {
 	outExports := flag.String("out-exports", "", "optional, for --built-tree: path to write an imports manifest to, for elements that depend on this one")
 	outTargets := flag.String("out-targets", "", "for --built-tree: write the labels of targets here, by the path of what the build linked (optional)")
 	outIdiom := flag.String("audit-bazel-idiom-report", "", "for --built-tree: write what isn't idiomatic about the output here, as JSON (optional). It gets printed in any case")
+	tests := flag.String("tests", "", "optional, for --built-tree: path of what compiler-stand-in found out about tests (see package testrun). Programs that these run become tests")
+	outTests := flag.String("out-tests", "", "optional, for --tests: path to write a JSON list to of which tests there can't be a rule for, with reasons")
 	outReport := flag.String("out-report", "", "optional, for --built-tree: path to write a JSON list to of the libraries and programs that can't be converted, with reasons. Without it, any of these is an error.")
 	flag.Parse()
 
@@ -118,7 +120,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *builtRoot != "" {
-		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile, *outIdiom, *outTargets}, &builtTree{
+		if err := convertBuiltTree(*tracePath, *importsPath, *environmentPath, *outBuild, *outExports, *outReport, processOptions{processFiles, *standIns, *original, *outNeeded, *outProfile, *outIdiom, *outTargets, *tests, *outTests}, &builtTree{
 			root:        *builtRoot,
 			packagePath: *bazelPackagePath,
 		}); err != nil {
@@ -264,7 +266,7 @@ func (s *stringsFlag) Set(value string) error {
 type processOptions struct {
 	files                                    []string
 	standIns, sources, outNeeded, outProfile string
-	outIdiom, outTargets                     string
+	outIdiom, outTargets, tests, outTests    string
 }
 
 // convertBuiltTree implements --built-tree.
@@ -292,7 +294,10 @@ func convertBuiltTree(tracePath, importsPath, environmentPath, outBuild, outExpo
 			return err
 		}
 	}
-	pkg := tree.convert(trace)
+	pkg, err := tree.convertWithTests(trace, options)
+	if err != nil {
+		return err
+	}
 	if tree.environment.LocalIncludes {
 		tree.useLocalIncludes(pkg)
 	}

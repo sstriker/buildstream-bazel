@@ -373,6 +373,7 @@ def _elements_impl(module_ctx):
                 introspected_element(
                     name = introspected_name(repository_name(name), attempt),
                     attempt = attempt,
+                    tests = converter == "make" and name in known.get("tests", []),
                     **introspection
                 )
                 if attempt:

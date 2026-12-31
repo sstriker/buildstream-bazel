@@ -26,6 +26,9 @@ func (s *standIn) runPlaceholder(path string) error {
 	if match == nil {
 		return fmt.Errorf("%s is not a placeholder", path)
 	}
+	if recorded, err := s.recordTest(path); recorded || err != nil {
+		return err
+	}
 	if err := s.askFor(string(match[1]), maximumCompilations); err != nil {
 		return err
 	}

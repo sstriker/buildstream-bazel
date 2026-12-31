@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/testrun"
 	"github.com/sstriker/buildstream-bazel/internal/cclang"
 	"github.com/sstriker/buildstream-bazel/internal/manifest"
 	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
@@ -33,6 +34,9 @@ import (
 // Libraries and programs that can't be converted faithfully are left out, and
 // reported as such.
 type builtTree struct {
+	// tests has what a dry run of these found out.
+	tests []testrun.Run
+
 	// root is the absolute path of the tree.
 	root string
 	// packagePath is where compilers find the tree, relative to their

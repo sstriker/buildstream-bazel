@@ -109,6 +109,8 @@ type Options struct {
 	Profile        bool     `json:"profile"`
 	Repository     string   `json:"repository"`
 	ToolchainCopts []string `json:"toolchain_copts"`
+	// Tests has it find out which programs the tests of the project run.
+	Tests bool `json:"tests"`
 	// Units has it write how to compile and link each file, instead of BUILD files.
 	Units       bool `json:"units"`
 	WithoutLibc bool `json:"without_libc"`
