@@ -180,28 +180,6 @@ func newCanonicalizer(opts Options) *canonicalizer {
 // numbers don't trip the match.
 var pidPrefixRE = regexp.MustCompile(`^\d+ +`)
 
-// randomNameRE matches names that tools choose at random, or that contain the
-// id of a process. The second group is the random part.
-var randomNameRE = regexp.MustCompile(strings.Join([]string{
-	// mkstemps() of GCC's driver.
-	`(/tmp/cc)([A-Za-z0-9]{6,})(\.[a-zA-Z]+)`,
-	// Autoconf: its own programs, config.guess, checks for symlinks, and config.status.
-	`(/tmp/cg)([A-Za-z0-9]{6,})()`,
-	`(/tmp/(?:am4t|ah|ar|au)|/am4t|/ah)(\w{6})(\b)`,
-	`(\bconf)([0-9]+)(\.(?:dir|exe|file)\b|subs\.|\*|")`,
-	`(/conf)([A-Za-z0-9]{6})(/(?:conf[a-z]*\.h|defines\.awk|out|stdin|subs1?\.awk)\b)`,
-	`(\["rm", "-fr", "\./conf)([A-Za-z0-9]{6})("\])`,
-	`(/conf)([A-Za-z0-9]{6})(", [A-Z_|]*\|O_DIRECTORY\b)`,
-	// Gettext's autopoint.
-	`(\btmpwrk)([0-9]+)(\b)`,
-	// CMake: checks of the compiler, and files that it replaces atomically.
-	`(\bTryCompile-)([A-Za-z0-9]{6})(\b)`,
-	`(\bcmTC_)([0-9a-f]{5})(\b|_)`,
-	`(\.tmp)([0-9a-f]{5})(\b)`,
-	// The stripper of freedesktop-sdk.
-	`(/tmp/tmpfile)([A-Za-z0-9]{6})(\b)`,
-}, "|"))
-
 // openatLineRE matches strace-format openat lines. Capture
 // groups:
 //
@@ -319,6 +297,9 @@ func (c *canonicalizer) openatLine(s string) (string, bool) {
 // the \\, \", \n, \t, \r, \xNN escapes. Best-effort; embedded
 // invalid escapes pass through as-is.
 func unquoteStrace(s string) string {
+	if strings.IndexByte(s, '\\') < 0 {
+		return s
+	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); i++ {
@@ -397,18 +378,9 @@ func quoteStrace(s string) string {
 // that first mentions them. As opposed to numbering them, this doesn't depend
 // on what else the build runs in parallel.
 func (c *canonicalizer) replaceRandomNames(s string) string {
-	matches := randomNameRE.FindAllStringSubmatchIndex(s, -1)
-	if matches == nil {
+	names := findRandomNames(s)
+	if names == nil {
 		return s
-	}
-	type name struct{ start, end int }
-	var names []name
-	for _, m := range matches {
-		for group := 2; group < len(m); group += 6 {
-			if m[group] >= 0 {
-				names = append(names, name{m[group+2], m[group+3]})
-			}
-		}
 	}
 	replace := func(replacement func(random string) string) string {
 		var b strings.Builder

@@ -78,6 +78,9 @@ type processRecorder struct {
 	order   int64
 	all     []*process
 	current map[int]*process
+	lists   readLists
+	// names has each path that readAll() recorded once.
+	names map[string]string
 	// threads maps the ID of threads, other than the main one, to that of
 	// their process.
 	threads map[int]int
@@ -91,6 +94,7 @@ func newProcessRecorder(sourceRoot string) *processRecorder {
 		started: time.Now(),
 		current: map[int]*process{},
 		threads: map[int]int{},
+		names:   map[string]string{},
 	}
 }
 
@@ -312,6 +316,10 @@ func (r *processRecorder) call(tid int, number int32, args [6]uint64) {
 
 // open gets called before a file gets opened.
 func (r *processRecorder) open(tid int, path string, flags uint64) {
+	if names := r.lists.read(tid, path, flags); names != nil {
+		r.readAll(tid, names)
+		return
+	}
 	if !strings.HasPrefix(path, r.prefix) {
 		return
 	}
@@ -329,15 +337,36 @@ func (r *processRecorder) open(tid int, path string, flags uint64) {
 			r.access(tid, path, accessWrite)
 		}
 	case flags&syscall.O_DIRECTORY != 0:
-		// compiler-stand-in does this rather than looking for each file. Programs have no
-		// use for the other flag here.
-		if flags&syscall.O_NOCTTY == 0 && exists() {
+		if exists() {
 			r.access(tid, path, accessList)
 		}
 	default:
 		if !r.hasRead(tid, path) && exists() {
 			r.access(tid, path, accessRead)
 		}
+	}
+}
+
+// readAll records that a process read several files.
+func (r *processRecorder) readAll(tid int, names []string) {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	p := r.of(tid)
+	for _, name := range names {
+		rel, ok := strings.CutPrefix(name, r.prefix)
+		if !ok || p.opened[rel] {
+			continue
+		}
+		// Processes tend to read the same ones.
+		if known, ok := r.names[rel]; ok {
+			rel = known
+		} else {
+			rel = strings.Clone(rel)
+			r.names[rel] = rel
+		}
+		p.opened[rel] = true
+		r.order++
+		p.Files = append(p.Files, fileAccess{Order: r.order, Path: rel, Kind: accessRead})
 	}
 }
 

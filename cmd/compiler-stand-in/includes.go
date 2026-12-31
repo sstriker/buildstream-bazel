@@ -138,6 +138,7 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 		}
 	}
 	seen := map[string]bool{}
+	var read []string
 	for len(h.queue) > 0 {
 		path := h.queue[0]
 		h.queue = h.queue[1:]
@@ -145,7 +146,10 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 			continue
 		}
 		seen[path] = true
-		body, err := s.readCode(path)
+		body, unlisted, err := s.readHeader(path)
+		if unlisted {
+			read = append(read, path)
+		}
 		if err != nil {
 			if path == source {
 				return nil, nil, err
@@ -159,7 +163,21 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 			h.include(filepath.Dir(path), included)
 		}
 	}
-	return result, h.through, nil
+	return result, h.through, s.reportRead(h.through, read)
+}
+
+// reportRead tells --read-lists of build-tracer which files this read. The list is the one that
+// recipes refer to, unless some lack their contents.
+func (s *standIn) reportRead(through, read []string) error {
+	name, err := s.storeList(append(slices.Clone(through), read...))
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(s.state("headers", name))
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // headerSearch finds the files that code may include.
@@ -295,7 +313,7 @@ func parents(directory, name string) []string {
 // in state/opened, and opened in a way that build-tracer ignores. That way, a trace
 // only has the ones that something else reads, which needs the contents.
 func (s *standIn) readCode(path string) ([]byte, error) {
-	if resolved := s.resolve(path); !s.narrowedSources()[resolved] && !s.keptSources()[resolved] {
+	if !s.canLackContents(path) {
 		return os.ReadFile(path)
 	}
 	if err := appendLines(s.state("opened"), strings.TrimPrefix(path, s.root+"/")); err != nil {
@@ -308,6 +326,27 @@ func (s *standIn) readCode(path string) ([]byte, error) {
 	}
 	defer f.Close()
 	return io.ReadAll(f)
+}
+
+func (s *standIn) canLackContents(path string) bool {
+	resolved := s.resolve(path)
+	return s.narrowedSources()[resolved] || s.keptSources()[resolved]
+}
+
+// readHeader is a readCode() that also returns whether reportRead() has to tell about the file.
+// Compiling a single file takes hundreds.
+func (s *standIn) readHeader(path string) (body []byte, unlisted bool, err error) {
+	if s.canLackContents(path) {
+		body, err = s.readCode(path)
+		return body, false, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DSYNC, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	body, err = io.ReadAll(f)
+	return body, true, err
 }
 
 // defaultDirectories returns where the compiler looks without being told to.

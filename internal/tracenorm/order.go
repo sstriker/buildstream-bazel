@@ -3,7 +3,6 @@ package tracenorm
 import (
 	"container/heap"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -119,14 +118,30 @@ func (h *lineHeap) Pop() any {
 	return i
 }
 
-var quotedRE = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
+// cutQuoted returns the contents of the first quoted string, still escaped, and what
+// comes before and after it.
+func cutQuoted(s string) (before, contents, after string, ok bool) {
+	start := strings.IndexByte(s, '"')
+	if start < 0 {
+		return s, "", "", false
+	}
+	for i := start + 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return s[:start], s[start+1 : i], s[i+1:], true
+		}
+	}
+	return s, "", "", false
+}
 
 // parseExecve returns the working directory and arguments of an execve line.
 func parseExecve(line string) (cwd string, argv []string) {
 	if rest, ok := strings.CutPrefix(line, "cwd:"); ok {
-		if m := quotedRE.FindStringSubmatchIndex(rest); m != nil && m[0] == 0 {
-			cwd = unquoteStrace(rest[m[2]:m[3]])
-			line = rest[m[1]:]
+		if before, name, after, ok := cutQuoted(rest); ok && before == "" {
+			cwd = unquoteStrace(name)
+			line = after
 		}
 	}
 	_, line, ok := strings.Cut(line, "execve(")
@@ -134,12 +149,15 @@ func parseExecve(line string) (cwd string, argv []string) {
 		return cwd, nil
 	}
 	// The first string is the path of the program.
-	for i, m := range quotedRE.FindAllStringSubmatch(line, -1) {
+	for i := 0; ; i++ {
+		var argument string
+		if _, argument, line, ok = cutQuoted(line); !ok {
+			return cwd, argv
+		}
 		if i > 0 {
-			argv = append(argv, unquoteStrace(m[1]))
+			argv = append(argv, unquoteStrace(argument))
 		}
 	}
-	return cwd, argv
 }
 
 // usedFiles returns the files that a command refers to. Not all of these need

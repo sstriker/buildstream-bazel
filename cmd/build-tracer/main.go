@@ -75,6 +75,8 @@ type nativeOptions struct {
 	// stopReads disables the use of notifications, which is what happens
 	// if the kernel doesn't support them.
 	stopReads bool
+	// lists is empty unless there are files that list what a process read.
+	lists readLists
 	// create is nil unless there are files to create once these get opened.
 	create *creator
 }
@@ -87,6 +89,7 @@ func main() {
 	outGenerated := flag.String("out-generated", "", "optional: directory to copy sources below --source-root to that the command generates and reads, as they may no longer exist afterwards. Requires the native backend.")
 	outProcesses := flag.String("out-processes", "", "optional: path to write what each process ran, the files below --source-root that it read and changed, and how long it took, as one JSON object per line. As opposed to the trace, this differs each time. Requires --source-root and the native backend.")
 	createBelow := flag.String("create-below", "", "optional: absolute path of a directory. If the command opens a file in there that doesn't exist or is empty, or a link to one, --create-with first runs with its path. Requires --source-root and the native backend.")
+	lists := flag.String("read-lists", "", "optional: absolute path of a directory. A process that opens a file in there read all files that it lists, one a line. That's for a program that reads many files for each of many processes, as recording each of these takes longer than reading them. It should open the actual ones with O_DSYNC, which has this disregard that.")
 	createWith := flag.String("create-with", "", "with --create-below: the path of a program")
 	marker := flag.String("marker", "", "with --out-marked: what the first line of files that lack their contents starts with. The rest of that line is a name.")
 	outMarked := flag.String("out-marked", "", "path to write the names in such files that get opened by other programs than those that copy or move files, as a JSON list. This is all that gets recorded, which takes hardly any time. Requires --marker and a kernel that supports notifications of system calls.")
@@ -143,7 +146,7 @@ func main() {
 		}
 		exitCode = runStrace(rawPath, args, *sourceRoot != "")
 	} else {
-		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated, outProcesses: *outProcesses, stopReads: os.Getenv("BUILD_TRACER_STOP_READS") != "", create: create})
+		exitCode = runNative(rawPath, args, nativeOptions{sourceRoot: *sourceRoot, outReads: *outReads, outGenerated: *outGenerated, outProcesses: *outProcesses, stopReads: os.Getenv("BUILD_TRACER_STOP_READS") != "", lists: readLists(*lists), create: create})
 	}
 
 	// Canonicalize even on non-zero exit — partial traces from

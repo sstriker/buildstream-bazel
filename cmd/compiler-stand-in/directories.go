@@ -82,8 +82,8 @@ func (d *directories) lookUp(path, name string) (mode fs.FileMode, listed bool) 
 }
 
 func (d *directory) list(path string) {
-	// The other flag tells --out-processes of build-tracer to disregard this.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOCTTY, 0)
+	// The other flag has build-tracer disregard this, see --read-lists.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_DSYNC, 0)
 	if err != nil {
 		d.missing = true
 		return

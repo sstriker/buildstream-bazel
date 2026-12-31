@@ -77,6 +77,8 @@ var (
 	// runs has the programs that tools for generating code run in turn.
 	runs = map[string][]string{"bison": {"m4"}, "flex": {"m4"}, "help2man": {"perl"}, "lex": {"m4"}, "yacc": {"m4"}}
 
+	// readLists has build-tracer look at what the stand-in lists instead of all that it reads.
+	readLists = []string{"--read-lists", bstbuild.Tracked + "/state/headers"}
 	// createLibraries has build-tracer run the stand-in for libraries that commands load.
 	createLibraries = []string{"--create-below", bstbuild.Tracked + "/state/libraries", "--create-with", bstbuild.Tracked + "/ld/create-library"}
 
@@ -335,7 +337,7 @@ func (d *dryRun) replaceTools(directory string, tools []string) ([]string, error
 func (d *dryRun) runTraced(_ *bstbuild.Build, command string, environment map[string]string, directory string, wrapper []string, trace string) error {
 	last := len(wrapper) - 1
 	wrapper = slices.Concat(
-		wrapper[:last], []string{"--out-processes", "/tmp/" + strings.TrimSuffix(trace, ".trace") + ".processes"}, createLibraries, wrapper[last:])
+		wrapper[:last], []string{"--out-processes", "/tmp/" + strings.TrimSuffix(trace, ".trace") + ".processes"}, readLists, createLibraries, wrapper[last:])
 	if err := d.changeLibtool(libtoolSettings, libtoolSettings+libtoolLine); err != nil {
 		return err
 	}

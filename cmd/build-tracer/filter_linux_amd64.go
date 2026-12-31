@@ -145,6 +145,15 @@ func loadFilter(open uint32, changes bool, flags uintptr) (int, syscall.Errno) {
 		unlessEqual(syscall.SYS_EXECVE, 1),
 		ret(seccompRetTrace),
 	)
+	// See readLists.
+	program = append(program,
+		unlessEqual(syscall.SYS_OPENAT, 5),
+		load(32), // args[2]
+		syscall.SockFilter{Code: syscall.BPF_ALU | syscall.BPF_AND | syscall.BPF_K, K: accessMode | syscall.O_DSYNC},
+		unlessEqual(syscall.O_RDONLY|syscall.O_DSYNC, 1),
+		ret(seccompRetAllow),
+		load(0), // nr
+	)
 	if changes {
 		program = append(program, selectChanges(open)...)
 	} else {

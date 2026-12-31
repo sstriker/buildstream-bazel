@@ -69,6 +69,7 @@ type pidState struct {
 // source root. Compilers open the same headers for each source file, of which
 // there are thousands in large projects.
 type readRecorder struct {
+	lists  readLists
 	prefix string
 	// Protects seen.
 	lock sync.Mutex
@@ -166,6 +167,15 @@ func (r *readRecorder) wants(path string, flags uint64) bool {
 	return !seen
 }
 
+// recordAll does what record does, for a list.
+func (r *readRecorder) recordAll(w io.Writer, pid int, names []string) {
+	for _, name := range names {
+		if r.wants(name, syscall.O_RDONLY) {
+			r.record(w, pid, strings.Clone(name), syscall.O_RDONLY|syscall.O_CLOEXEC, 3)
+		}
+	}
+}
+
 // lockedWriter allows multiple threads to write to a file.
 type lockedWriter struct {
 	lock sync.Mutex
@@ -261,6 +271,7 @@ func runNative(out string, args []string, options nativeOptions) int {
 	var processes *processRecorder
 	if options.outProcesses != "" {
 		processes = newProcessRecorder(sourceRoot)
+		processes.lists = options.lists
 	}
 	if sourceRoot != "" || outReads != "" {
 		readMode = readsStop
@@ -295,6 +306,7 @@ func runNative(out string, args []string, options nativeOptions) int {
 	var reads *readRecorder
 	if sourceRoot != "" || outReads != "" {
 		reads = &readRecorder{
+			lists:      options.lists,
 			everything: outReads != "",
 			create:     options.create,
 			seen:       map[string]struct{}{},
@@ -491,6 +503,10 @@ func handleSyscallStop(pid int, st *pidState, w io.Writer, reads *readRecorder, 
 				// headers below `-I.` and `-I..` that way.
 				path := resolveOpenPath(pid, int32(regs.Rdi), readCString(pid, uintptr(regs.Rsi), 4096))
 				reads.create.open(path)
+				if names := reads.lists.read(pid, path, regs.Rdx); names != nil {
+					reads.recordAll(w, pid, names)
+					return
+				}
 				if !reads.wants(path, regs.Rdx) {
 					// Don't stop at the exit.
 					return

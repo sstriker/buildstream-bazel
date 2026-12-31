@@ -32,11 +32,9 @@ const (
 	seccompFilterFlagNewListener        = 1 << 3
 	seccompFilterFlagWaitKillable       = 1 << 5
 	seccompUserNotifFlagContinue        = 1
-	seccompUserNotifFdSyncWakeUp        = 1
 	seccompIoctlNotifRecv               = 0xc0502100
 	seccompIoctlNotifSend               = 0xc0182101
 	seccompIoctlNotifIDValid            = 0x40082102
-	seccompIoctlNotifSetFlags           = 0x40082104
 	resolveInRoot                       = 0x10
 	oPath                               = 0x200000
 	pollIn, pollErr, pollHup      int16 = 0x1, 0x8, 0x10
@@ -127,9 +125,6 @@ func recordNotifications(socket int, w io.Writer, reads *readRecorder, processes
 // continues. It returns once all processes are gone, including ones that outlive
 // the command.
 func handleNotifications(listener int, handle func(n *notification)) {
-	// Continue processes on the processor that handled the notification.
-	// Older kernels don't support this.
-	_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, uintptr(listener), seccompIoctlNotifSetFlags, seccompUserNotifFdSyncWakeUp)
 	// The kernel wakes up all threads that wait for a notification, which is
 	// a waste of time if there are many.
 	var threads sync.WaitGroup
@@ -173,6 +168,10 @@ func handleOpen(listener int, n *notification, w io.Writer, reads *readRecorder)
 	pid, flags := int(n.pid), n.args[2]
 	path := resolveOpenPath(pid, int32(n.args[0]), readCString(pid, uintptr(n.args[1]), 4096))
 	reads.create.open(path)
+	if names := reads.lists.read(pid, path, flags); names != nil {
+		reads.recordAll(w, pid, names)
+		return
+	}
 	if path == "" || !reads.wants(path, flags) || !canOpen(pid, path, flags) {
 		return
 	}

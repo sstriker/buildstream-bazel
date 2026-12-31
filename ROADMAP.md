@@ -123,9 +123,10 @@ transition cleanly.
     everything starts from are left. This includes the compilers. See
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
     has the order of steps. `@action_sdk` has the elements that use Autotools, Cargo, CMake,
-    Make, Meson, Python or scripts, most of which so far only got built locally. That goes for
-    a GCC as well. What is next on a cluster: `bootstrap/build/gcc-stage1`, `bootstrap/glibc`,
-    `bootstrap/build/gcc-stage2`, and then all up to `components/_private/gcc-base`. Other
+    Make, Meson, Python or scripts, most of which so far only got built locally. A
+    cluster built all up to `bootstrap/build/gcc-stage1`. Next are `bootstrap/glibc`, which
+    works locally, `bootstrap/build/gcc-stage2`, and then all up to
+    `components/_private/gcc-base`. Other
     languages than C, C++ and Rust take more:
     - Conversions of the four elements in Go compile these as a whole. Go could tell what
       it would run (`go build -n`).
