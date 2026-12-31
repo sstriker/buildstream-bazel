@@ -143,3 +143,41 @@ func TestUnfinished(t *testing.T) {
 		t.Errorf("this doesn't tell what is missing: %v", err)
 	}
 }
+
+// generator is a converter that asks for one source after the other.
+const generator = `#!/bin/sh
+output=$5
+mkdir -p "$output"
+kept=$(sed -n 's/.*"kept": *"\([^"]*\)".*/\1/p' options.json)
+for name in x/1.c x/2.c y/1.c y/2.c; do
+	if [ ! -e "$kept/$name" ]; then
+		echo "[\"$name\"]" > "$output/needed_sources.json"
+		exit
+	fi
+done
+`
+
+func TestWiden(t *testing.T) {
+	f := newFixture(t, "")
+	f.write("program", generator)
+	f.write("narrowed/narrowed.json", `["x/1.c", "x/2.c", "x/3.c", "y/1.c", "y/2.c", "y/3.c", "y/z/1.c", "y/1.h"]`)
+	for _, name := range []string{"x/1.c", "x/2.c", "x/3.c", "y/1.c", "y/2.c", "y/3.c", "y/z/1.c", "y/1.h"} {
+		f.write("complete/tree/"+name, "")
+	}
+	for range 5 {
+		if err := f.attempt(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if final := Final(f.attempts); final != "attempt3" {
+		t.Errorf("%q is final", final)
+	}
+	for _, name := range []string{"x/3.c", "y/z/1.c", "y/1.h"} {
+		if artifact.Exists("given3/kept/" + name) {
+			t.Errorf("this got %s", name)
+		}
+	}
+	if !artifact.Exists("given3/kept/y/3.c") {
+		t.Error("this only got what it asked for")
+	}
+}

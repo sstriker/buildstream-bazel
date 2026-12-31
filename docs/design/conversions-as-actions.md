@@ -401,7 +401,8 @@ Meson, Python or scripts.
 out to need something writes what that is, and the next attempt gets it. Provide has all that
 could be asked for as input: it repeats often, but what uses its output doesn't. Once an
 attempt succeeds, those that follow do nothing. Programs can run others, each of which takes
-another attempt. If the last one is reached, it gets the artifacts of all dependencies. The
+another attempt. From the third one on, a source that is needed brings along the others of its
+directory for the same language, as GCC compiles dozens of programs that generate code. If the last one is reached, it gets the artifacts of all dependencies. The
 element then gets converted again after more edits than necessary.
 
 **Artifacts.** Conversions use interfaces, so don't wait for others to compile. If one needs an

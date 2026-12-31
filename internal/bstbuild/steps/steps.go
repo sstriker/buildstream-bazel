@@ -26,12 +26,14 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
+	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
 
 const (
@@ -327,7 +329,7 @@ func (a *attempt) run(output string) (bool, error) {
 		needed = slices.DeleteFunc(needed, func(name string) bool { return a.built[name] })
 		a.addBuilt(needed)
 		if artifact.Exists(a.work+"/result/needed_sources.json") || artifact.Exists(a.work+"/result/needed_headers.json") {
-			return false, a.check(needed)
+			return false, errors.Join(a.widen(), a.check(needed))
 		}
 		if !artifact.Exists(a.work + "/result/needed.json") {
 			needsCode, err := a.needsCode()
@@ -350,6 +352,48 @@ func (a *attempt) run(output string) (bool, error) {
 		}
 	}
 }
+
+// widen adds sources that are likely to be needed next, once a few attempts didn't suffice:
+// those in the same directories, for the same language. Builds like the one of GCC compile
+// one program after the other to generate code with, and each only asks for its own sources.
+func (a *attempt) widen() error {
+	if len(a.Previous) < attemptsForExact {
+		return nil
+	}
+	file := a.work + "/result/needed_sources.json"
+	needed, err := readNames(file)
+	if err != nil || len(needed) == 0 {
+		return err
+	}
+	narrowed, err := readNames(a.Sources + "/narrowed.json")
+	if err != nil {
+		return err
+	}
+	kind := func(name string) string { return path.Dir(name) + "/*" + path.Ext(name) }
+	kinds := map[string]bool{}
+	for _, name := range needed {
+		kinds[kind(name)] = true
+	}
+	earlier := map[string]bool{}
+	for _, previous := range a.Previous {
+		names, err := readNames(previous + "/result/needed_sources.json")
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			earlier[name] = true
+		}
+	}
+	for _, name := range narrowed {
+		if kinds[kind(name)] && !earlier[name] {
+			needed = append(needed, name)
+		}
+	}
+	return pyjson.WriteFile(file, sliceutil.SortedUnique(needed))
+}
+
+// attemptsForExact is how many attempts only get the sources that the previous one needed.
+const attemptsForExact = 2
 
 // check fails for artifacts that no attempt gets.
 func (a *attempt) check(needed []string) error {
