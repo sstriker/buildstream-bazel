@@ -22,6 +22,7 @@
 //	earlier    objects of what it built that from
 //	crates     the outputs of the command with that name, by round. For collect, just of earlier ones
 //	rounds     the number of all rounds
+//	compiled   the outputs of attempts of which the objects are part of earlier, if any
 //
 // Paths are relative to the current directory.
 package main
@@ -55,6 +56,7 @@ type options struct {
 	Earlier   []string            `json:"earlier"`
 	Crates    [][]string          `json:"crates"`
 	Rounds    int                 `json:"rounds"`
+	Compiled  []string            `json:"compiled"`
 }
 
 // programs returns the directory of an artifact that the package dryrun has the programs in.
@@ -71,6 +73,13 @@ func (o *options) inputs() (*unitbuild.Inputs, error) {
 		return nil, err
 	}
 	result := &unitbuild.Inputs{Units: converted + "/units", Sources: o.Sources, Programs: o.programs(), Artifacts: map[string]*artifact.Artifact{}, Staged: map[string]bool{}}
+	if len(o.Compiled) > 0 {
+		earlier, err := steps.Converted(o.Compiled)
+		if err != nil {
+			return nil, err
+		}
+		result.Earlier = []string{earlier + "/units"}
+	}
 	for name, directory := range o.Artifacts {
 		a, err := artifact.Load(directory)
 		if err != nil {

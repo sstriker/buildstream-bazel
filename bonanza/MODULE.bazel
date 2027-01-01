@@ -661,6 +661,7 @@ use_repo(
     "profiled_sdk",
     "requested_sdk",
     "sdk_toolchains",
+    "tested_sdk",
 )
 
 register_toolchains(

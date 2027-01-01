@@ -238,7 +238,9 @@ come from repository rules, that run all commands. See
 
 `@action_sdk` has elements of which conversions are actions as well, instead of repository
 rules. These can run programs that other targets build, so don't need any whole builds. See
-[the design](../docs/design/conversions-as-actions.md#the-rules).
+[the design](../docs/design/conversions-as-actions.md#the-rules). `bonanza_bazel test
+@tested_sdk//components/xz` runs `make check` of such an element, without building all of it
+again.
 
 `@assembled_sdk` has what each element installs, put together from its converted targets, for
 example `@assembled_sdk//bootstrap/base-sdk/flex`. If something that an element installs has no

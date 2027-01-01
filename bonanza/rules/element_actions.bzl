@@ -14,6 +14,7 @@ BstElementInfo = provider(
         "artifact": "Directory with all that it installs, in the format of internal/bstbuild/artifact.",
         "attempts": "Outputs of narrow-sources and of all attempts to convert it, or None.",
         "interface": "The same with placeholders for what needs to be built, or None if there is no such thing.",
+        "steps": "What element_tests() uses of a converted_element(), or None.",
     },
 )
 
@@ -32,7 +33,7 @@ _EXECUTION_REQUIREMENTS = {"no-sandbox": "1"}
 def _prebuilt_element_impl(ctx):
     return [
         DefaultInfo(files = depset([ctx.file.artifact])),
-        BstElementInfo(artifact = ctx.file.artifact, attempts = None, interface = None),
+        BstElementInfo(artifact = ctx.file.artifact, attempts = None, interface = None, steps = None),
     ]
 
 prebuilt_element = rule(
@@ -41,7 +42,17 @@ prebuilt_element = rule(
     attrs = {"artifact": attr.label(mandatory = True, allow_single_file = True)},
 )
 
-def _converted_element_impl(ctx):
+def _convert(ctx, tested):
+    """Declares the actions that convert and compile an element.
+
+    Args:
+      ctx: That of a rule with _CONVERTED_ATTRS.
+      tested: The steps of the BstElementInfo of the element if this is for the tree that its
+        tests run in, as opposed to what it installs, or None.
+
+    Returns:
+      The BstElementInfo.
+    """
     name = ctx.label.name
     element = json.decode(ctx.attr.element)
     dependencies = {dependency: target[BstElementInfo] for target, dependency in ctx.attr.deps.items()}
@@ -95,9 +106,12 @@ def _converted_element_impl(ctx):
         )
         return output
 
-    complete = narrow("complete", keep_code = True, list_code = True)
-    narrowed = narrow("narrowed", list_code = True, needed = ctx.attr.needed_sources, run_tools = True)
-    git = [narrow("git_" + kind, git = kind) for kind in ["description", "repository"]] if ctx.attr.has_git else []
+    if tested:
+        complete, narrowed, git = tested.complete, tested.narrowed, tested.git
+    else:
+        complete = narrow("complete", keep_code = True, list_code = True)
+        narrowed = narrow("narrowed", list_code = True, needed = ctx.attr.needed_sources, run_tools = True)
+        git = [narrow("git_" + kind, git = kind) for kind in ["description", "repository"]] if ctx.attr.has_git else []
 
     def inputs_of(programs):
         return programs.attempts + [programs.artifact] if programs and programs.artifact else []
@@ -172,7 +186,7 @@ def _converted_element_impl(ctx):
     if ctx.attr.integrates:
         integration = {
             "integration": ctx.files._replay_tools,
-            "plan": attempts(
+            "plan": tested.plan if tested else attempts(
                 "plan",
                 2 if ctx.attr.discover else 1,
                 ctx.file._plan_integration,
@@ -184,8 +198,8 @@ def _converted_element_impl(ctx):
             ),
         }
     settings = {"element": element, "repositories": {n: n for n in dependencies}}
-    configured = []
-    if element.get("configure"):
+    configured = tested.configured if tested else []
+    if element.get("configure") and not tested:
         configured = attempts(
             "configure",
             _CONFIGURE_ATTEMPTS,
@@ -205,7 +219,7 @@ def _converted_element_impl(ctx):
             ctx.file._dry_run,
             [f for f in ctx.files._convert_tools if f.basename == "compiler-stand-in"][0],
             narrowed,
-            settings | {"units": True},
+            settings | {"tests": bool(tested), "units": True},
             ctx.files._convert_tools,
             configured,
             programs = programs,
@@ -257,12 +271,14 @@ def _converted_element_impl(ctx):
 
     def compile(prefix, compiler, converted, programs):
         """Compiles and links what a conversion found, and returns the artifact with that, and the objects."""
+        compiled = tested.converted if tested else []
         installed, libraries = directory(prefix + "installed"), directory(prefix + "libraries")
         groups = [directory("{}group_{}".format(prefix, i)) for i in range(ctx.attr.groups)]
         own = [programs.artifact] if programs else []
-        earlier = programs.objects if programs else []
+        earlier = (programs.objects if programs else []) + (tested.objects if tested else [])
         common = {
             "attempts": [c.path for c in converted],
+            "compiled": [c.path for c in compiled],
             "layout": element["layout"],
             "programs": own[0].path if own else "",
             "sources": complete.path + "/tree",
@@ -271,7 +287,7 @@ def _converted_element_impl(ctx):
         used = common | {
             "artifacts": {n: (d.artifact if has_artifact(n) else d.interface).path for n, d in dependencies.items()},
         }
-        inputs = [complete] + own + converted + [d.artifact if has_artifact(n) else d.interface for n, d in dependencies.items()]
+        inputs = [complete] + own + converted + compiled + [d.artifact if has_artifact(n) else d.interface for n, d in dependencies.items()]
         file = options(prefix + "distribute_options", used)
         run(
             "Distribute",
@@ -295,7 +311,7 @@ def _converted_element_impl(ctx):
 
         # This has all artifacts as input. Linking only repeats if what it uses of these changes.
         file = options(prefix + "libraries_options", common | {"artifacts": {n: d.artifact.path for n, d in dependencies.items()}})
-        run("Libraries", ctx.file._build_units, ["libraries", file.path, libraries.path], [file] + converted + artifacts, [libraries])
+        run("Libraries", ctx.file._build_units, ["libraries", file.path, libraries.path], [file] + converted + compiled + artifacts, [libraries])
         crates = compile_crates(prefix, compiler, used, libraries, objects, inputs)
         file = options(prefix + "link_options", {
             "attempts": common["attempts"],
@@ -319,24 +335,70 @@ def _converted_element_impl(ctx):
         return struct(artifact = artifact, objects = objects)
 
     compiler = compiler_of("sandbox", ctx.attr.compiler)
-    programs = None
-    if ctx.attr.runs_programs:
+    programs = tested.programs if tested else None
+    if ctx.attr.runs_programs and not tested:
         # It builds a compiler and uses that. So there is a conversion to get to know what the
         # compiler consists of, and one that can run it.
         first = convert("programs", struct(artifact = None, attempts = []))
         built = compile("programs_", compiler, first, None)
         programs = struct(artifact = built.artifact, attempts = first, objects = built.objects)
 
+    if programs:
         # The one that it builds can use others, such as the assembler.
         compiler = compiler_of("own_sandbox", ctx.attr.compiler + ctx.attr.used_by_own_compiler)
     converted = convert("convert", programs)
-    interface = directory("interface")
-    run("Interface", ctx.file._convert_in_steps, ["interface", interface.path] + [c.path for c in converted], converted, [interface])
-    artifact = compile("", compiler, converted, programs).artifact
+    interface = None
+    if not tested:
+        interface = directory("interface")
+        run("Interface", ctx.file._convert_in_steps, ["interface", interface.path] + [c.path for c in converted], converted, [interface])
+    built = compile("", compiler, converted, programs)
+    return BstElementInfo(
+        artifact = built.artifact,
+        attempts = [narrowed] + (programs.attempts if programs else []) + converted,
+        interface = interface,
+        steps = struct(
+            complete = complete,
+            configured = configured,
+            converted = converted,
+            git = git,
+            narrowed = narrowed,
+            objects = built.objects,
+            plan = integration.get("plan"),
+            programs = programs,
+        ),
+    )
+
+def _converted_element_impl(ctx):
+    info = _convert(ctx, None)
     return [
-        DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, attempts = [narrowed] + (programs.attempts if programs else []) + converted, interface = interface),
-        OutputGroupInfo(interface = depset([interface])),
+        DefaultInfo(files = depset([info.artifact])),
+        info,
+        OutputGroupInfo(interface = depset([info.interface])),
+    ]
+
+def _element_tests_impl(ctx):
+    name = ctx.label.name
+    artifact = _convert(ctx, ctx.attr.tested[BstElementInfo].steps).artifact
+    artifacts = {n: d[BstElementInfo].artifact for d, n in ctx.attr.deps.items()}
+    sandbox = ctx.actions.declare_file(name + "/sandbox_of_tests.json")
+    ctx.actions.write(sandbox, json.encode({
+        "artifacts": {n: a.short_path for n, a in artifacts.items()},
+        "environment": {},
+        "layout": json.decode(ctx.attr.element)["layout"],
+    }))
+    executable = ctx.actions.declare_file(name + ".sh")
+    ctx.actions.write(executable, "#!/bin/sh\nexec {} {} {} {}\n".format(
+        ctx.file._test_element.short_path,
+        sandbox.short_path,
+        ctx.file._enter.short_path.rpartition("/")[0],
+        artifact.short_path,
+    ), is_executable = True)
+    return [
+        DefaultInfo(
+            executable = executable,
+            runfiles = ctx.runfiles(files = [artifact, ctx.file._test_element, sandbox] + artifacts.values() + ctx.files._rootfs),
+        ),
+        testing.ExecutionInfo(requirements = _EXECUTION_REQUIREMENTS),
     ]
 
 def _sources(ctx):
@@ -385,7 +447,7 @@ def _combined_element_impl(ctx):
             interface = combine("interface", ctx.file._filter_interface, [filtered], [], interface = filtered.path)
     return [
         DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, attempts = None, interface = interface),
+        BstElementInfo(artifact = artifact, attempts = None, interface = interface, steps = None),
     ]
 
 # What rules for elements have in common.
@@ -411,10 +473,8 @@ combined_element = rule(
     },
 )
 
-converted_element = rule(
-    implementation = _converted_element_impl,
-    doc = "An element of which the commands run with stand-ins for the compiler. Others then compile and link each file.",
-    attrs = _ELEMENT_ATTRS | {
+_CONVERTED_ATTRS = (
+    _ELEMENT_ATTRS | {
         "compiler": attr.string_list(doc = "Names of the elements in deps that compiling and linking has in its sandbox."),
         "crate_rounds": attr.int(doc = "How often to compile a set of crates that others use, if there are any."),
         "discover": attr.bool(doc = "Whether needed isn't known. Later attempts then get what the first turns out to need, once all of deps are built."),
@@ -435,7 +495,26 @@ converted_element = rule(
         "_plan_integration": _tool("@converter_tools//:bin/plan-integration", allow_single_file = True),
         "_plan_tools": _tool("//:plan_tools"),
         "_replay_tools": _tool("//:replay_tools"),
+    }
+)
+
+converted_element = rule(
+    implementation = _converted_element_impl,
+    doc = "An element of which the commands run with stand-ins for the compiler. Others then compile and link each file.",
+    attrs = _CONVERTED_ATTRS,
+)
+
+element_test = rule(
+    implementation = _element_tests_impl,
+    doc = """Runs all tests of an element, in the tree that it got built in.
+
+This only compiles what the element itself doesn't consist of, such as programs that are just
+tests. The other attributes are those of the converted_element().""",
+    attrs = _CONVERTED_ATTRS | {
+        "tested": attr.label(mandatory = True, providers = [BstElementInfo], doc = "The converted_element()."),
+        "_test_element": _tool("@converter_tools//:bin/test-element", allow_single_file = True),
     },
+    test = True,
 )
 
 def _requested_sources_impl(ctx):
@@ -542,7 +621,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_sources, own_compiler, prebuilt, runs_programs, sources):
+def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_sources, own_compiler, prebuilt, runs_programs, sources, tests = False):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -561,6 +640,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
       prebuilt: The names of elements that have a prebuilt_element().
       runs_programs: Whether it runs large programs that it builds itself.
       sources: Name of the repository with its sources.
+      tests: Whether this is for a repository with the tests of elements.
     """
     attributes = {"name": _package(name).rpartition("/")[2], "visibility": ["//visibility:public"]}
     rule = "prebuilt_element"
@@ -593,6 +673,13 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
                 "used_by_own_compiler": [d for d in dependencies if d in own_compiler and d not in compiler] if runs_programs else [],
                 "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
             }
+    if tests and rule == "converted_element":
+        rule = "element_test"
+        attributes |= {
+            "deps": {"@action_sdk" + label: d for label, d in attributes["deps"].items()},
+            "tested": "@action_sdk" + _target(name),
+            "timeout": "eternal",
+        }
     return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))
 
 def requests_build_file(name):

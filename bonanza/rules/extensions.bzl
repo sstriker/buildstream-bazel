@@ -463,9 +463,9 @@ def _elements_impl(module_ctx):
         return {name: compilers[name] for name in lock["order"] if name in compilers}
 
     compilers, rust_compilers = compilers_of("compilers"), compilers_of("rust_compilers")
-    action_elements(
-        name = "action_sdk",
-        build_files = {
+
+    def build_files(**kwargs):
+        return {
             name.removesuffix(".bst").replace(":", "/"): action_build_file(
                 name,
                 element,
@@ -482,9 +482,21 @@ def _elements_impl(module_ctx):
                 prebuilt = prebuilt,
                 runs_programs = name in known.get("runs_programs", []),
                 sources = sources_name(name),
+                **kwargs
             )
             for name, element in elements.items()
             if name in prebuilt or has_actions(element)
+        }
+
+    action_elements(name = "action_sdk", build_files = build_files())
+
+    # A build of all elements shouldn't compile what only tests need, or wait for these.
+    action_elements(
+        name = "tested_sdk",
+        build_files = {
+            package: build_file
+            for package, build_file in build_files(tests = True).items()
+            if "element_test(" in build_file
         },
     )
 

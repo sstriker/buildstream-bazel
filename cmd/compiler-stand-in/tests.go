@@ -46,9 +46,17 @@ func (s *standIn) runTests() error {
 			if err != nil {
 				return err
 			}
-			if !strings.Contains(output, fmt.Sprintf("No rule to make target '%s'.", target)) {
-				break
+			if strings.Contains(output, fmt.Sprintf("No rule to make target '%s'.", target)) {
+				continue
 			}
+			line, err := json.Marshal(testrun.Command{Directory: m.Directory, Arguments: append(slices.Clone(m.Args), target)})
+			if err != nil {
+				return err
+			}
+			if err := appendLines(s.state(testrun.CommandsFile), string(line)); err != nil {
+				return err
+			}
+			break
 		}
 	}
 	return nil

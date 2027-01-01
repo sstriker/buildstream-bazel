@@ -181,11 +181,11 @@ func (d *dryRun) addChanged(needed map[string]bool) error {
 
 // process is part of what build-tracer tells about each one.
 type process struct {
-	Program string `json:"program"`
-	Files   []struct {
-		Path string `json:"path"`
-		Kind string `json:"kind"`
-	} `json:"files"`
+	ID      int          `json:"id"`
+	Parent  int          `json:"parent"`
+	Process int          `json:"pid"`
+	Program string       `json:"program"`
+	Files   []fileAccess `json:"files"`
 }
 
 func (p *process) onlyCopies() bool {

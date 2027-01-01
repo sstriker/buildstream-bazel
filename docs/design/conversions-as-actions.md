@@ -421,6 +421,24 @@ A build can't return files to clients of Bonanza. So this builds the target of t
 `@requested_sdk`, which always fails with an error that has the list. If `needed` doesn't have
 the element yet, this adds the artifacts that its conversion needed as well.
 
+**Tests.** The repository `@tested_sdk` has a test for each of these elements that compiles
+something, such as `@tested_sdk//components/xz`. It is another repository so that a build of
+all elements doesn't compile what only tests need. What files an element consists of isn't
+known in the loading phase, so this has one test for all that an element has:
+
+- A conversion like the ones above runs `make check` after the build, or `make test`. Programs
+  are placeholders, so this only tells what gets built for it.
+- Compile and Link create the programs and shared libraries of the build tree. Objects that the
+  element itself has as well don't get compiled again. In the tree, objects are empty.
+- The test runs the same command in the sandbox of the element, where the tree has its original
+  path. Files got modified in the same order, and what depends on the output of a placeholder
+  isn't there. So Make only runs what tests. With CMake and Meson, this is `ctest` and
+  `meson test --no-rebuild`.
+
+Scripts and anything else that a project has thus run as they do in an actual build. Tests that
+compile something themselves work too, unless they link objects of the project. See
+`internal/bstbuild/builttree`.
+
 **Artifacts.** Conversions use interfaces, so don't wait for others to compile. If one needs an
 actual artifact, for example to run a program, there are two cases. If `needed.json` has the
 element, only what it lists is an input, and the build fails if that isn't enough. Otherwise

@@ -124,7 +124,7 @@ func (d *dryRun) sourceOf(full string) (string, error) {
 		return "", err
 	}
 	if string(original) != string(data) {
-		return "", fmt.Errorf("%s got installed with changes", name)
+		return "", &changedError{name}
 	}
 	return name, nil
 }

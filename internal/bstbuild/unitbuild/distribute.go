@@ -13,6 +13,7 @@ import (
 	"hash/fnv"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
@@ -33,7 +34,9 @@ type Inputs struct {
 	Staged map[string]bool
 	// Programs has those that the element itself built before, by their identifier.
 	Programs string
-	index    *units.Index
+	// Earlier has other units, of which objects exist already.
+	Earlier []string
+	index   *units.Index
 	// added has where files first got copied to.
 	added map[string]string
 }
@@ -105,7 +108,7 @@ func Distribute(in *Inputs, installed string, groups []string) error {
 	}
 	for _, id := range artifact.SortedKeys(recipes) {
 		r := recipes[id]
-		if r.Compiler == "" {
+		if r.Compiler == "" || slices.ContainsFunc(in.Earlier, func(other string) bool { return artifact.Exists(other + "/recipes/" + id + ".json") }) {
 			continue
 		}
 		i := groupOf(id, len(groups))

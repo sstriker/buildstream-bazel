@@ -198,6 +198,12 @@ func IsProgram(data []byte) bool {
 	return false
 }
 
+// IsLoadable returns whether compiled code is a program or shared library, as opposed to an
+// object or anything else.
+func IsLoadable(data []byte) bool {
+	return len(data) >= 64 && bytes.HasPrefix(data, []byte("\x7fELF")) && (data[16] == 2 || data[16] == 3)
+}
+
 // Linker32 is the name that the linker has for the 32-bit machine.
 const Linker32 = "elf_i386"
 

@@ -18,7 +18,15 @@ const (
 	// BaselineFile has a Baseline, and RunsFile a Run on each line.
 	BaselineFile = "tests_baseline"
 	RunsFile     = "tests"
+	// CommandsFile has a Command on each line.
+	CommandsFile = "test_commands"
 )
+
+// Command runs all tests of a project.
+type Command struct {
+	Directory string   `json:"directory"`
+	Arguments []string `json:"arguments"`
+}
 
 // Baseline is what holds for all tests.
 type Baseline struct {

@@ -36,6 +36,9 @@
 // what actions need to compile and link the files that the element installs: see the package
 // units. The interface then doesn't depend on which targets there are.
 //
+// With the option "tests" as well, that isn't about what the element installs, but the tree
+// that its tests run in: see the package builttree.
+//
 // This refuses to convert an element if a command uses compiled code in ways that
 // could affect what gets built: then there has to be some.
 package dryrun
@@ -181,7 +184,9 @@ func (d *dryRun) execute() error {
 	} else if err != nil {
 		return err
 	}
-	if d.Options.Units {
+	if d.Options.Units && d.Options.Tests {
+		return d.convertTests()
+	} else if d.Options.Units {
 		return d.convertToUnits()
 	}
 	if err := d.convertRecording(); err != nil {

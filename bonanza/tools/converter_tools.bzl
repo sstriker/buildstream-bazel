@@ -46,6 +46,7 @@ _TOOLS = {
     "run-in-sandbox": "./cmd/run-in-sandbox",
     "stage-cargo2": "./cmd/stage-cargo2",
     "stage-go-mod-vendor": "./cmd/stage-go-mod-vendor",
+    "test-element": "./cmd/test-element",
 }
 
 def _converter_tools_impl(rctx):

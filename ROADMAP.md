@@ -98,7 +98,6 @@ transition cleanly.
   - Convert tests of CMake projects that are scripts, need to fail or run in some directory.
     `command_test()` can have these, like it does for the other build systems. With Autotools
     and Make, elements still need to be listed in `tests` of `needed.json` to get any tests.
-  - Have the elements as actions (`@action_sdk`) run tests.
   - Have converted targets be more like what a person would write. `not_idiomatic` in
     `conversion.json` lists what the audit finds. What is left:
     - Flags with the path of the repository. rules_cc has `local_includes` instead, and
