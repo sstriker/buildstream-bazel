@@ -145,7 +145,6 @@ for marker in \
     'cc_library(' 'name = "mathlib"' \
     'cc_binary(' 'name = "app"' \
     'cc_binary(' 'name = "helper"' \
-    'deps = [":appcore"]' \
     'copts = ["-Wall"]'; do
     if ! grep -qF -- "$marker" "$build_out"; then
         echo "meta-autotools-multitarget: BUILD.bazel.out missing marker: $marker" >&2
@@ -154,14 +153,26 @@ for marker in \
     fi
 done
 
-# app links both libs. The converter's output is buildifier-formatted,
-# which puts a multi-element list on one line per element, so match
-# against a whitespace-collapsed copy.
-if ! tr -s ' \n' ' ' <"$build_out" | grep -qF -- 'deps = [ ":appcore", ":mathlib", ]'; then
-    echo "meta-autotools-multitarget: BUILD.bazel.out missing app deps on appcore + mathlib" >&2
-    cat "$build_out" >&2
-    exit 1
-fi
+# Link wiring, checked within each rule's own block so swapped deps
+# can't pass. The converter's output is buildifier-formatted (a
+# multi-element list goes one element per line), so each block is
+# flattened to one line before matching.
+rule_block() {
+    awk -v name="$1" '
+        /^cc_[a-z]+\($/ { block = ""; in_rule = 1 }
+        in_rule { sub(/^ +/, ""); block = block $0 " " }
+        /^\)$/ { if (index(block, "name = \"" name "\",")) print block; in_rule = 0 }
+    ' "$build_out"
+}
+check_deps() {
+    if ! rule_block "$1" | grep -qF -- "$2"; then
+        echo "meta-autotools-multitarget: $1 missing $2" >&2
+        cat "$build_out" >&2
+        exit 1
+    fi
+}
+check_deps app 'deps = [ ":appcore", ":mathlib", ]'
+check_deps helper 'deps = [":appcore"]'
 
 # install-mapping.json shape.
 for marker in \
