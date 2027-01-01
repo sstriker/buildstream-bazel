@@ -9937,6 +9937,12 @@ func resolveCodegenHeaderConsumers(pkg *ir.Package, g *ninja.Graph, stand []ir.T
 		}
 		pkg.CodegenHeaderConsumers[name] = hdrs
 	}
+	// The parts of a target that is split by language or flags compile its sources.
+	for part, whole := range cc.SubParent {
+		if hdrs := pkg.CodegenHeaderConsumers[whole]; len(hdrs) > 0 {
+			pkg.CodegenHeaderConsumers[part] = hdrs
+		}
+	}
 }
 
 func collectCodegenHeaders(g *ninja.Graph, deps []fileapi.TargetDependency, utilityIDs map[string]bool, utilityIDToName map[string]string, outToGenrule map[string]string, isTargetName map[string]bool, phonyByName map[string][]string) []string {
