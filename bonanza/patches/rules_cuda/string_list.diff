@@ -1,0 +1,33 @@
+--- cuda/BUILD.bazel
++++ cuda/BUILD.bazel
+@@ -187,17 +187,17 @@
+ # Command line flag for copts to add to cuda_library() compile command.
+ repeatable_string_flag(
+     name = "copts",
+-    build_setting_default = "",
++    build_setting_default = [],
+ )
+ 
+ repeatable_string_flag(
+     name = "host_copts",
+-    build_setting_default = "",
++    build_setting_default = [],
+ )
+ 
+ repeatable_string_flag(
+     name = "cc_host_compile_flags_to_skip",
+-    build_setting_default = "-c",
++    build_setting_default = ["-c"],
+ )
+ 
+ # Command line flag to specify the CUDA runtime. Use this target as CUDA
+--- cuda/private/rules/flags.bzl
++++ cuda/private/rules/flags.bzl
+@@ -62,6 +62,6 @@
+ 
+ repeatable_string_flag = rule(
+     implementation = _repeatable_string_flag_impl,
+-    build_setting = config.string(flag = True, allow_multiple = True),
++    build_setting = config.string_list(flag = True, repeatable = True),
+     provides = [BuildSettingInfo],
+ )

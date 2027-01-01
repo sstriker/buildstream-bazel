@@ -41,7 +41,9 @@ its workers.
 | buildbox | 1.4.8 | with its test programs; uses the converted grpc, protobuf, benchmark and nlohmann-json; without the OCI and FUSE programs |
 | catch2 | 3.5.3 |  |
 | cryptoauthlib | 3.8.0 |  |
+| cuda-samples | 13.3 | with the CUDA toolkit 13.3.0; without `simpleCUFFT_callback` |
 | curl | 8.11.1 |  |
+| cutlass | 4.5.1 | only the headers |
 | eigen | 3.4.1 |  |
 | fmt | 11.0.2 |  |
 | glm | 1.0.1 |  |
@@ -65,11 +67,12 @@ its workers.
 | zlib | 1.3.1 |  |
 | zstd | 1.5.7 |  |
 
-Not included:
-
-| Project | Reason |
-| --- | --- |
-| cutlass, cuda-samples | Not included. These need the CUDA toolkit, which `rootfs` lacks. |
+`cutlass` and `cuda-samples` need NVIDIA's CUDA toolkit. Bonanza downloads its components:
+`corpus.cuda()` puts them in one directory for CMake, and `rules_cuda` compiles with them.
+Samples that need GLUT, Vulkan or other libraries that `rootfs` lacks are left out by their
+own CMake files. `simpleCUFFT_callback` is left out because it links a library that has GPU
+code itself, which `rules_cuda` doesn't support. Running any of the programs takes a GPU, so
+they are only compiled and linked.
 
 `scripts/run-survey-bonanza.sh` runs the [survey](../docs/survey-corpus.md#with-bonanza) for all
 of these, at the same time. `@corpus_survey//print:all` is the part of it that finds out
@@ -424,6 +427,8 @@ Bonanza differs:
 - `BUILD.bazel` files can be 1 MiB at most. Lists move to `.bzl` files if one is
   larger, as is the case for VTK. If that doesn't suffice, targets do as well.
 - `$(GENDIR)` does not exist. `$(BINDIR)` has the same value.
+- A `genrule()` that uses `$(CC)` doesn't get the files of the compiler, unless it has
+  the toolchain in its `srcs`.
 - `tools` of a `genrule()` have to be executable. That is why
   `components/_private/gobject-introspection-base` doesn't build: some of its
   commands load a library of the project itself.

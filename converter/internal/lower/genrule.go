@@ -302,6 +302,10 @@ type codegenContext struct {
 	ARTool      string
 	NMTool      string
 
+	// CudaCompiler is CMAKE_CUDA_COMPILER. Commands that run it get the C++ compiler of the
+	// cc_toolchain as an argument.
+	CudaCompiler string
+
 	// LiftDownload mirrors --lift-download (Options.LiftDownload): when
 	// true, bakeBuildDirFile rewires a recovered file(DOWNLOAD) producer
 	// to a genrule sourcing @<repo>//file from an http_file repo instead

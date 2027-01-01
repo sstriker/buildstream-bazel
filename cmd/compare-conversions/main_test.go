@@ -180,14 +180,14 @@ func TestReport(t *testing.T) {
 func TestNormalize(t *testing.T) {
 	root := t.TempDir()
 	name := filepath.Join(root, buildfile.Name)
-	content := "-DOUTPUT=/tmp/convert-element-build-448901b605/a " + root + "/b install_files__tmp_convert_element_build_b6db642822_bin"
+	content := "-DOUTPUT=/tmp/convert-element-build-448901b605/a " + root + "/b install_files__tmp_convert_element_build_b6db642822_bin r'../../conversion-691101655/a'"
 	if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := normalize(root); err != nil {
 		t.Fatal(err)
 	}
-	want := "-DOUTPUT=/tmp/convert-element-build-0000000000/a /b install_files__tmp_convert_element_build_0000000000_bin"
+	want := "-DOUTPUT=/tmp/convert-element-build-0000000000/a /b install_files__tmp_convert_element_build_0000000000_bin r'../../conversion-0/a'"
 	if got, err := os.ReadFile(name); err != nil || string(got) != want {
 		t.Errorf("got %q, %v, want %q", got, err, want)
 	}

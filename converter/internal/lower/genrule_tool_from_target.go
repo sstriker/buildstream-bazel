@@ -74,6 +74,7 @@ type toolchainToolPaths struct {
 	cxxSibling  bool // dirname(cCompiler) == dirname(cxxCompiler)
 	ar          string
 	nm          string
+	cuda        string // its host compiler is the C compiler, see namesHostCompiler
 }
 
 func (tc toolchainToolPaths) empty() bool {
@@ -92,7 +93,22 @@ func (cc *codegenContext) toolchainTools() toolchainToolPaths {
 		cxxSibling:  cc.CCompiler != "" && cc.CxxCompiler != "" && filepath.Dir(cc.CCompiler) == filepath.Dir(cc.CxxCompiler),
 		ar:          cc.ARTool,
 		nm:          cc.NMTool,
+		cuda:        cc.CudaCompiler,
 	}
+}
+
+// namesHostCompiler tells whether the arguments of nvcc have the C++ compiler to use for the
+// code that isn't for the GPU. Without these it takes gcc from $PATH, which actions that
+// only have the toolchain of Bazel lack.
+func namesHostCompiler(arguments string) bool {
+	return strings.Contains(arguments, "-ccbin") || strings.Contains(arguments, "--compiler-bindir")
+}
+
+// startsCommand tells whether what follows the given part of a shell script is the name of a
+// program to run.
+func startsCommand(before string) bool {
+	before = strings.TrimRight(before, " \t")
+	return before == "" || strings.ContainsRune("&|;(\n", rune(before[len(before)-1]))
 }
 
 // currentCcToolchain is the make-var-supplying toolchain a genrule must declare
@@ -189,6 +205,15 @@ func rewriteToolFromTarget(cmd string, artifactToName map[string]string, execArt
 			return
 		}
 		tok := cmd[tokStart:end]
+		if tok != "" && tok == tc.cuda && tc.cCompiler != "" && startsCommand(cmd[:tokStart]) && !namesHostCompiler(cmd[end:]) {
+			defer func() {
+				b.WriteString(" -ccbin $(CC)")
+				if !seenToolchains[currentCcToolchain] {
+					seenToolchains[currentCcToolchain] = true
+					toolchains = append(toolchains, currentCcToolchain)
+				}
+			}()
+		}
 		// Normalise the leading `./` that cmake's Ninja generator
 		// sometimes prepends to make the tool resolve via the
 		// current working directory (e.g. `./bin/llvm-lit`). The

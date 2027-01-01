@@ -43,7 +43,7 @@ type conversion struct {
 }
 
 // summaryVersion is to change if there is a change in what a conversion has.
-const summaryVersion = "3"
+const summaryVersion = "4"
 
 // converterPrograms are the packages of the programs that make up a version.
 var converterPrograms = []string{"./cmd/convert-cmake-project", "./converter/cmd/convert-element-cmake"}
@@ -234,6 +234,9 @@ func (c *converter) run(v *version, p *project, manifest string) (*conversion, e
 // for each run.
 var buildDirectory = regexp.MustCompile(`(convert[-_]element[-_]build[-_])[0-9a-f]{10}`)
 
+// relativeRoot matches the directory of a conversion in paths that are relative to another.
+var relativeRoot = regexp.MustCompile(`\.\./conversion-[0-9]+/`)
+
 // normalize replaces what differs between two runs of the same converter in the BUILD files
 // of a conversion.
 func normalize(root string) error {
@@ -245,7 +248,8 @@ func normalize(root string) error {
 		if err != nil {
 			return err
 		}
-		normalized := buildDirectory.ReplaceAll(bytes.ReplaceAll(data, []byte(root), nil), []byte("${1}0000000000"))
+		normalized := relativeRoot.ReplaceAll(bytes.ReplaceAll(data, []byte(root), nil), []byte("../conversion-0/"))
+		normalized = buildDirectory.ReplaceAll(normalized, []byte("${1}0000000000"))
 		if bytes.Equal(data, normalized) {
 			return nil
 		}

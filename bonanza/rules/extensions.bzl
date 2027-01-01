@@ -6,6 +6,7 @@ load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
 load(":compilers.bzl", "compiler_name")
+load(":cuda_toolkit.bzl", "cuda_toolkit")
 load(":element_actions.bzl", "action_build_file", "action_elements", "compiler_parts", "has_actions", "prebuilt_elements", "requests_build_file")
 load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
@@ -33,6 +34,18 @@ _install = tag_class(attrs = _ARCHIVE_ATTRS | {
     "defines": attr.string_list(),
     "destination": attr.string(mandatory = True),
 })
+
+_cuda = tag_class(
+    doc = "A CUDA toolkit, which projects can have in prefixes like an install().",
+    attrs = {
+        "components": attr.string_list(mandatory = True),
+        "destination": attr.string(mandatory = True),
+        "empty_libraries": attr.string_list(),
+        "name": attr.string(mandatory = True),
+        "sha256": attr.string(mandatory = True),
+        "url": attr.string(mandatory = True),
+    },
+)
 
 _project = tag_class(attrs = _ARCHIVE_ATTRS | {
     "command_srcs": attr.string_list_dict(),
@@ -64,6 +77,14 @@ def _prefixes(tag):
 def _corpus_impl(module_ctx):
     surveys = {}
     for module in module_ctx.modules:
+        for tag in module.tags.cuda:
+            cuda_toolkit(
+                name = tag.name + "_install",
+                components = tag.components,
+                empty_libraries = tag.empty_libraries,
+                sha256 = tag.sha256,
+                url = tag.url,
+            )
         for tag in module.tags.install:
             cmake_install(
                 name = tag.name + "_install",
@@ -107,6 +128,7 @@ def _corpus_impl(module_ctx):
 corpus = module_extension(
     implementation = _corpus_impl,
     tag_classes = {
+        "cuda": _cuda,
         "install": _install,
         "project": _project,
     },

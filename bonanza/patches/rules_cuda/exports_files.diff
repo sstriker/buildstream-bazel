@@ -1,0 +1,37 @@
+--- cuda/private/templates/BUILD.nvcc
++++ cuda/private/templates/BUILD.nvcc
+@@ -19,16 +19,6 @@
+     "%{component_name}/bin/fatbinary.exe",
+ )
+ 
+-# Export individual executables as simple target names
+-exports_files([
+-    nvcc_bin,
+-    nvlink_bin,
+-    ptxas_bin,
+-    bin2c_bin,
+-    fatbinary_bin,
+-    "%{component_name}/bin/crt/link.stub",
+-], visibility = ["//visibility:public"])
+-
+ # Create aliases with simple names for toolchain compatibility
+ alias(
+     name = "nvcc",
+--- cuda/private/templates/BUILD.nvvm
++++ cuda/private/templates/BUILD.nvvm
+@@ -11,15 +11,6 @@
+     False,
+ )
+ 
+-# Export individual files as simple target names
+-exports_files(
+-    [
+-        cicc_bin,
+-        "%{component_name}/nvvm/libdevice/libdevice.10.bc",
+-    ] if not nvvm_is_dummy else [],
+-    visibility = ["//visibility:public"],
+-)
+-
+ # Create aliases with simple names for toolchain compatibility
+ alias(
+     name = "cicc",

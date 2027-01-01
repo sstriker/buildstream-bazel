@@ -334,3 +334,22 @@ func TestRewriteToolFromTarget_ProducerExecutableExport(t *testing.T) {
 		t.Errorf("tools = %v, want [//elements/toolpkg:gen]", tools)
 	}
 }
+
+func TestRewriteToolFromTarget_CudaCompiler(t *testing.T) {
+	const nvcc = "/usr/local/cuda/bin/nvcc"
+	tc := toolchainToolPaths{cCompiler: "/usr/bin/gcc", cuda: nvcc}
+	for _, c := range []struct {
+		in, want string
+		added    bool
+	}{
+		{nvcc + " -o a.fatbin -fatbin a.cu", nvcc + " -ccbin $(CC) -o a.fatbin -fatbin a.cu", true},
+		{"mkdir a && " + nvcc + " a.cu", "mkdir a && " + nvcc + " -ccbin $(CC) a.cu", true},
+		{nvcc + " -ccbin g++ a.cu", nvcc + " -ccbin g++ a.cu", false},
+		{"python3 a.py --nvcc " + nvcc, "python3 a.py --nvcc " + nvcc, false},
+	} {
+		got, _, toolchains := rewriteToolFromTarget(c.in, nil, nil, nil, "", tc)
+		if got != c.want || (len(toolchains) == 1) != c.added {
+			t.Errorf("%q: got %q, toolchains %v, want %q", c.in, got, toolchains, c.want)
+		}
+	}
+}

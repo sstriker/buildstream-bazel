@@ -80,7 +80,7 @@ func (c *conversion) adjust(lines buildfile.Lines) (buildfile.Lines, error) {
 		}
 	}
 	c.adjustResponseFiles(lines)
-	for _, step := range []func(buildfile.Lines) error{useCMake, useProtobuf, c.addCommandSrcs, c.usePrefixes, buildfile.Lines.UseRootfs, c.replaceLabels, c.preferHeaders} {
+	for _, step := range []func(buildfile.Lines) error{useCMake, useCompiler, useProtobuf, c.addCommandSrcs, c.usePrefixes, buildfile.Lines.UseRootfs, c.replaceLabels, c.preferHeaders} {
 		if err := step(lines); err != nil {
 			return nil, err
 		}
@@ -182,6 +182,18 @@ func useCMake(lines buildfile.Lines) error {
 		})
 		lines.AddTo(begin, end, "tools", "@converter_tools//:cmake/bin/cmake")
 		lines.AddTo(begin, end, "srcs", "@converter_tools//:cmake_modules")
+	})
+}
+
+var compilerVariable = regexp.MustCompile(`\$\((AR|CC|NM)\)`)
+
+// useCompiler has commands that run the compiler depend on its files. Bazel does that for
+// them, but Bonanza only replaces the variable.
+func useCompiler(lines buildfile.Lines) error {
+	return commands(lines, func(line, begin, end int) {
+		if compilerVariable.MatchString(lines[line]) {
+			lines.AddTo(begin, end, "srcs", "@bazel_tools//tools/cpp:current_cc_toolchain")
+		}
 	})
 }
 

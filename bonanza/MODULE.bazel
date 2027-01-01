@@ -12,6 +12,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "protobuf", version = "36.2")
 bazel_dep(name = "rules_buildstream_bazel")
 bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_cuda", version = "0.4.0")
 bazel_dep(name = "rules_rust", version = "0.76.2")
 
 local_path_override(
@@ -79,6 +80,16 @@ single_version_override(
 )
 
 single_version_override(
+    module_name = "rules_cuda",
+    # Bonanza doesn't let a file be exported twice, and only has the function that
+    # replaces config.string(allow_multiple = True).
+    patches = [
+        "//:patches/rules_cuda/exports_files.diff",
+        "//:patches/rules_cuda/string_list.diff",
+    ],
+)
+
+single_version_override(
     module_name = "rules_pkg",
     patches = ["//:patches/rules_pkg/repo_name.diff"],
 )
@@ -96,8 +107,79 @@ single_version_override(
 
 register_execution_platforms("//:worker")
 
+# The toolkit that compiles CUDA code. NVIDIA has an archive of each component.
+cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
+cuda.redist_json(
+    name = "cuda_redist",
+    components = [
+        "cccl",
+        "crt",
+        "cublas",
+        "cudart",
+        "cufft",
+        "culibos",
+        "cupti",
+        "curand",
+        "cusolver",
+        "cusparse",
+        "npp",
+        "nvcc",
+        "nvjitlink",
+        "nvjpeg",
+        "nvml",
+        "nvrtc",
+        "nvtx",
+        "nvvm",
+    ],
+    platforms = ["linux-x86_64"],
+    sha256 = "507eddaab1360336bc0fe17b77552e0b7dfe1e74da888671c3a2f5fad7775db1",
+    version = "13.3.0",
+)
+cuda.toolkit(name = "cuda")
+
 # The projects of docs/survey-corpus.md, with the flags of scripts/build-lens/.
 corpus = use_extension("@bonanza_rules//:extensions.bzl", "corpus")
+
+# The same version as redist_json() above, for CMake.
+corpus.cuda(
+    name = "cuda",
+    components = [
+        "cccl",
+        "cuda_crt",
+        "cuda_cudart",
+        "cuda_culibos",
+        "cuda_cupti",
+        "cuda_nvcc",
+        "cuda_nvml_dev",
+        "cuda_nvrtc",
+        "cuda_nvtx",
+        "cuda_profiler_api",
+        "cuda_tileiras",
+        "libcublas",
+        "libcufft",
+        "libcurand",
+        "libcusolver",
+        "libcusparse",
+        "libnpp",
+        "libnvfatbin",
+        "libnvjitlink",
+        "libnvjpeg",
+        "libnvptxcompiler",
+        "libnvvm",
+    ],
+    destination = "/usr/local/cuda",
+    empty_libraries = [
+        "cublas",
+        "cufft",
+        "curand",
+        "cusolver",
+        "cusparse",
+        "npp",
+        "nvjpeg",
+    ],
+    sha256 = "507eddaab1360336bc0fe17b77552e0b7dfe1e74da888671c3a2f5fad7775db1",
+    url = "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.3.0.json",
+)
 
 # Dependencies that find_package() has to locate during conversion.
 corpus.install(
@@ -338,6 +420,21 @@ corpus.project(
     url = "https://github.com/MicrochipTech/cryptoauthlib/archive/refs/tags/v3.8.0.tar.gz",
 )
 corpus.project(
+    name = "cuda-samples",
+    convert_flags = [
+        "--cmake-define",
+        "CMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc",
+    ],
+    imports_manifest = "@buildstream_bazel//:scripts/build-lens/cuda-samples-imports.json",
+    install_export = False,
+    prefixes = {"cuda": "/usr/local/cuda"},
+    # This links a library that has GPU code itself, which rules_cuda doesn't support.
+    prune_subdirs = ["cpp/4_CUDA_Libraries/CMakeLists.txt:simpleCUFFT_callback"],
+    sha256 = "fab59f405d6c0b87395ce6fc1d46d3f559c380c9a2704ab14d6dc0d3ce1cff16",
+    strip_prefix = "cuda-samples-13.3",
+    url = "https://github.com/NVIDIA/cuda-samples/archive/refs/tags/v13.3.tar.gz",
+)
+corpus.project(
     name = "curl",
     convert_flags = [
         "--cmake-define",
@@ -350,6 +447,28 @@ corpus.project(
     sha256 = "78baef817c33a0a11b990d031a706dc1486f614b581e22949fc101add32c4cc8",
     strip_prefix = "curl-curl-8_11_1",
     url = "https://github.com/curl/curl/archive/refs/tags/curl-8_11_1.tar.gz",
+)
+corpus.project(
+    name = "cutlass",
+    convert_flags = [
+        "--cmake-define",
+        "CMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc",
+        "--cmake-define",
+        "CUTLASS_ENABLE_EXAMPLES=OFF",
+        "--cmake-define",
+        "CUTLASS_ENABLE_LIBRARY=OFF",
+        "--cmake-define",
+        "CUTLASS_ENABLE_PROFILER=OFF",
+        "--cmake-define",
+        "CUTLASS_ENABLE_TESTS=OFF",
+        "--cmake-define",
+        "CUTLASS_ENABLE_TOOLS=OFF",
+    ],
+    install_export = False,
+    prefixes = {"cuda": "/usr/local/cuda"},
+    sha256 = "550a27be6fe92de8bed43101b64f6b52878346409472b3e94e5b82f65b5b58cb",
+    strip_prefix = "cutlass-4.5.1",
+    url = "https://github.com/NVIDIA/cutlass/archive/refs/tags/v4.5.1.tar.gz",
 )
 corpus.project(
     name = "eigen",
@@ -743,7 +862,9 @@ use_repo(
     "corpus_buildbox",
     "corpus_catch2",
     "corpus_cryptoauthlib",
+    "corpus_cuda_samples",
     "corpus_curl",
+    "corpus_cutlass",
     "corpus_eigen",
     "corpus_fmt",
     "corpus_glm",

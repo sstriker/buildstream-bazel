@@ -184,9 +184,13 @@ transition cleanly.
   of workers reports a block size of zero, which OSTree divides by. Fix that in
   Buildbarn.
 - **Bonanza rules: the rest of the corpus.** `bonanza/README.md` lists what
-  builds. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit. The
-  OCI and FUSE programs of `buildbox` need libcurl with the TLS library of grpc, and
-  libfuse.
+  builds. The OCI and FUSE programs of `buildbox` need libcurl with the TLS library of
+  grpc, and libfuse. `simpleCUFFT_callback` of `cuda-samples` needs `rules_cuda` to pass
+  libraries to the linker for GPU code.
+- **Bonanza rules: convert the corpus without proot.** `bonanza/rootfs/enter.sh` traces
+  system calls, which is likely why `cuda-samples` takes over 4 minutes to convert on the
+  cluster and 46 seconds elsewhere. Enter the rootfs with a user namespace where workers
+  permit these, as `internal/bstbuild/sandbox` does for elements. Measure the gain.
 - **Bonanza: run the whole survey, with big projects in full.**
   `scripts/run-survey-bonanza.sh` converts and builds the corpus on a cluster. What is left:
   - Run the tests. These can't start yet, as Bonanza lacks the working directory for
@@ -1321,10 +1325,7 @@ trees, optional-feature deps, codegen instances). Each member's
   a fused-idiom project — decide whether to flip the default (blast radius:
   every such project gains `textual_hdrs`; needs a full render-gate sweep) or
   keep it opt-in; (2) cuda-samples' eigenvalues (`.cuh` → `bisect_util.cu`)
-  stays pruned in `cuda-samples.conf`, unvalidated here because that build
-  can't fetch `rules_cuda` on the sandbox mirror — unprune + confirm once
-  buildable. cc_binary's no-hdrs-slot drop (quasirandomGenerator_nvrtc's
-  `.cuh`) is the same family.
+  builds on Bonanza, but stays pruned in `cuda-samples.conf` — unprune it there.
 
 - **genclass textual-impl includes: angle-include form.** The
   textual-include router now detects a header that textually `#include`s

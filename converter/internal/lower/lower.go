@@ -2174,6 +2174,7 @@ func recoverConfigureTimeArtifacts(r *fileapi.Reply, g *ninja.Graph, opts Option
 	cc.FileWriterTemplates = buildFileWriterTemplates(tf.decodedFileWriters, opts.NonExpandedFileWriters, cmakeBuild)
 	cc.CMakeVars = opts.CMakeVars
 	cc.CCompiler = cacheOrVar(r, opts.CMakeVars, "CMAKE_C_COMPILER")
+	cc.CudaCompiler = cacheOrVar(r, opts.CMakeVars, "CMAKE_CUDA_COMPILER")
 	cc.CxxCompiler = cacheOrVar(r, opts.CMakeVars, "CMAKE_CXX_COMPILER")
 	cc.ARTool = cacheOrVar(r, opts.CMakeVars, "CMAKE_AR")
 	cc.NMTool = cacheOrVar(r, opts.CMakeVars, "CMAKE_NM")
@@ -6625,15 +6626,18 @@ func wireCrossLanguageSubDeps(cc *codegenContext, subStart int, langByName map[s
 // (LLVMSupport's Regex.cpp needs regcomp.c, which Bazel links earlier). Ordering
 // them by having them depend on each other would share their defines as well.
 func linkSplitSubsWhole(cc *codegenContext, subStart int) {
+	isArchive := func(sub ir.Target) bool {
+		return sub.Kind == ir.KindCCLibrary || sub.Kind == ir.KindCudaLibrary
+	}
 	subs := cc.Subs[subStart:]
-	libraries := 0
+	archives := 0
 	for _, sub := range subs {
-		if sub.Kind == ir.KindCCLibrary {
-			libraries++
+		if isArchive(sub) {
+			archives++
 		}
 	}
 	for i := range subs {
-		if libraries > 1 && subs[i].Kind == ir.KindCCLibrary {
+		if archives > 1 && isArchive(subs[i]) {
 			subs[i].Alwayslink = true
 		}
 	}

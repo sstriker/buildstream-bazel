@@ -86,6 +86,16 @@ func TestUseProtobuf(t *testing.T) {
 	}
 }
 
+func TestUseCompiler(t *testing.T) {
+	const label = `srcs = [ "@bazel_tools//tools/cpp:current_cc_toolchain", ]`
+	for command, expected := range map[string]bool{"nvcc -ccbin $(CC) a.cu": true, "$(CCC) a.c": false} {
+		result := adjusted(t, newConversion(), "genrule(\n    name = \"a\",\n    cmd = \""+command+"\",\n)\n")
+		if strings.Contains(strings.Join(strings.Fields(result), " "), label) != expected {
+			t.Errorf("%s: %s", command, result)
+		}
+	}
+}
+
 func TestUsePrefixes(t *testing.T) {
 	c := newConversion()
 	c.Prefixes = map[string]string{"/tmp/tools": "@@x+tools//:BUILD.bazel"}

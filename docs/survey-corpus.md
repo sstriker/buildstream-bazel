@@ -1188,6 +1188,8 @@ tests pass. Nothing needs to be fetched or installed first. Sources, dependencie
 toolchain are the ones that `bonanza/MODULE.bazel` declares, so results don't depend on the
 computer that this runs on. Neither its disk nor its number of cores limits what can be
 built, so `llvm-full` has every backend and program of LLVM, Clang and LLD.
+It also downloads NVIDIA's CUDA toolkit, so it builds all but one of the `cuda-samples` that
+CMake configures. `scripts/build-lens/cuda-samples.conf` has to leave out many more.
 
 The lenses that compare the build to what CMake does (compile database, symbols, ELF files),
 and the ones for intent and narrowing, are only part of `run-survey.sh` so far.

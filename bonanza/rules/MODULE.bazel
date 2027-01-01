@@ -19,6 +19,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
 bazel_dep(name = "rules_buildstream_bazel")
 bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_cuda", version = "0.4.0")
 bazel_dep(name = "rules_pkg", version = "1.0.1")
 bazel_dep(name = "rules_python", version = "1.7.0")
 bazel_dep(name = "rules_rust", version = "0.76.2")
@@ -31,6 +32,9 @@ corpus = use_extension("//:extensions.bzl", "corpus")
 
 # Nothing evaluates it: only its label is of use.
 use_repo(corpus, "corpus_marker")
+
+cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
+use_repo(cuda, "cuda")
 
 elements = use_extension("//:extensions.bzl", "elements")
 use_repo(
