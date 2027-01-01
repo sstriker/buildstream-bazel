@@ -22,6 +22,7 @@ elif [ ! -e "$kept/a.c" ]; then
 	echo '["a.c"]' > "$output/needed_sources.json"
 	exit
 elif grep -q REFUSES "$kept/a.c"; then
+	echo a message
 	echo '{"code": "introspection-error", "message": "", "tier": 2}' > "$output/failure.json"
 	exit
 fi
@@ -131,6 +132,9 @@ func TestCompleteSources(t *testing.T) {
 	f.check("attempt2")
 	if !artifact.Exists("attempt1/needs_code") || !artifact.Exists("given2/complete/tree/full") {
 		t.Error("the last attempt didn't get all sources")
+	}
+	if got, err := os.ReadFile("attempt1/needs_code"); err != nil || !strings.Contains(string(got), "a message") {
+		t.Errorf("needs_code lacks what the program wrote: %q, %v", got, err)
 	}
 }
 

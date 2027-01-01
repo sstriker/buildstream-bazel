@@ -123,6 +123,8 @@ type attempt struct {
 	log     *os.File
 	built   map[string]bool
 	hasCode bool
+	// messages are the last ones of the program.
+	messages []byte
 }
 
 // Attempt runs a program that converts or configures an element.
@@ -324,17 +326,18 @@ func (a *attempt) runProgram() error {
 		}
 		return fmt.Errorf("%s: %w", filepath.Base(a.Program), err)
 	}
-	return errors.Join(os.RemoveAll(a.work+"/stage"), a.keepMessages(output))
+	a.messages = summarize(output)
+	return errors.Join(os.RemoveAll(a.work+"/stage"), a.keepMessages())
 }
 
 // keepMessages writes the last ones of a conversion that failed for good. If the element
 // can't be configured separately, others go on without that, so need no such file.
-func (a *attempt) keepMessages(output []byte) error {
+func (a *attempt) keepMessages() error {
 	failure, err := readFailure(a.work + "/result")
 	if err != nil || failure == nil || failure.Code == notConfigured || !a.hasCode {
 		return err
 	}
-	return os.WriteFile(a.work+"/result/messages", summarize(output), 0o644)
+	return os.WriteFile(a.work+"/result/messages", a.messages, 0o644)
 }
 
 // summarize returns the last messages of a conversion, after those before that which tell
@@ -388,13 +391,13 @@ func (a *attempt) run(output string) (bool, error) {
 	}
 }
 
-// writeReason copies the message of the failure, for [Needed].
+// writeReason has the message of the failure and the last ones of the program, for [Needed].
 func (a *attempt) writeReason(name string) error {
 	failure, err := readFailure(a.work + "/result")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(name, []byte(failure.Message), 0o644)
+	return os.WriteFile(name, append([]byte(failure.Message+"\n"), a.messages...), 0o644)
 }
 
 // widen adds sources that are likely to be needed next, once a few attempts didn't suffice:
