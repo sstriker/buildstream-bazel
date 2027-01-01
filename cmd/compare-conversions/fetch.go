@@ -3,12 +3,15 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -89,12 +92,15 @@ func (f *fetcher) extract(url, checksum, prefix, directory string) error {
 	return nil
 }
 
-// install builds the projects that find_package() of others has to find, unless the
-// directory exists already.
+// install provides what find_package() of projects has to find, unless the directory exists
+// already.
 func (f *fetcher) install(c *corpus, name, program string) error {
+	if t := c.toolkits[name]; t != nil {
+		return f.installToolkit(t)
+	}
 	i := c.installations[name]
 	if i == nil {
-		return fmt.Errorf("there is no corpus.install() of %s", name)
+		return fmt.Errorf("there is neither a corpus.install() nor a corpus.cuda() of %s", name)
 	}
 	if _, err := os.Stat(i.Destination); err == nil {
 		return nil
@@ -127,6 +133,63 @@ func (f *fetcher) install(c *corpus, name, program string) error {
 		return fmt.Errorf("installing %s: %w\n%s", name, err, output)
 	}
 	return os.Rename(i.Destination+".part", i.Destination)
+}
+
+// installToolkit does what cuda_toolkit() does.
+func (f *fetcher) installToolkit(t *toolkit) error {
+	if _, err := os.Stat(t.Destination); err == nil {
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "installing %s to %s\n", t.Name, t.Destination)
+	name, err := f.fetch(t.URL, t.SHA256)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage // Not only components.
+	if err := json.Unmarshal(data, &all); err != nil {
+		return fmt.Errorf("%s: %w", t.URL, err)
+	}
+	part := t.Destination + ".part"
+	if err := os.MkdirAll(filepath.Join(part, "lib"), 0o755); err != nil {
+		return err
+	}
+	if err := os.Symlink("lib", filepath.Join(part, "lib64")); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	for _, component := range t.Components {
+		var platforms struct {
+			Linux struct {
+				Path   string `json:"relative_path"`
+				SHA256 string `json:"sha256"`
+			} `json:"linux-x86_64"`
+		}
+		if err := json.Unmarshal(all[component], &platforms); err != nil {
+			return fmt.Errorf("%s: component %s: %w", t.URL, component, err)
+		}
+		archive := platforms.Linux
+		if err := f.extract(t.URL[:strings.LastIndex(t.URL, "/")+1]+archive.Path, archive.SHA256, strings.TrimSuffix(path.Base(archive.Path), ".tar.xz"), part); err != nil {
+			return err
+		}
+	}
+	for _, library := range t.EmptyLibraries {
+		files, err := filepath.Glob(filepath.Join(part, "lib", "lib"+library+"*"))
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			if err := os.Truncate(file, 0); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Rename(part, t.Destination)
 }
 
 // tail returns the end of the output of a command.

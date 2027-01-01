@@ -2626,6 +2626,8 @@ func assembleLoweredPackage(pkg *ir.Package, r *fileapi.Reply, g *ninja.Graph, o
 	// it only catches WHOLE-target CUDA cases (the split already retagged
 	// mixed-language CUDA sub-libs). See retagCudaTargets.
 	retagCudaTargets(pkg, cudaRdcTargetNames(g))
+	dropCudaRuntimeLinkopts(pkg)
+	addCudaToolkitHeaders(pkg, r.Toolchains, opts.Imports)
 	// HEADER_FILE_ONLY reclassification — walk every target's
 	// srcs and move entries the trace's
 	// set_source_files_properties calls marked
@@ -8027,8 +8029,7 @@ func partitionCudaLinkopts(t *ir.Target) {
 		for _, o := range opts {
 			switch {
 			case o == "-lineinfo": // nvcc's debug-lineinfo flag, NOT -l ineinfo
-			case strings.HasPrefix(o, "-lcudart"), strings.HasPrefix(o, "-lcudadevrt"),
-				strings.HasPrefix(o, "-lculibos"):
+			case isCudaRuntimeLinkopt(o):
 			case strings.HasPrefix(o, "-l"), strings.HasPrefix(o, "-L"),
 				strings.HasPrefix(o, "-Wl,"), o == "-pthread", o == "-fopenmp",
 				o == "-shared", o == "-rdynamic", strings.HasPrefix(o, "-static"):
@@ -8049,6 +8050,102 @@ func partitionCudaLinkopts(t *ir.Target) {
 		delete(t.PerPlatform, "linkopts")
 		if len(hostArms) > 0 {
 			t.PerPlatform["host_linkopts"] = hostArms
+		}
+	}
+}
+
+// isCudaRuntimeLinkopt reports whether o is one of the options by which CMake
+// links to the CUDA runtime, for which rules_cuda's toolchain is responsible.
+// CMake lists the directories of the runtime libraries as "-L-L<directory>".
+func isCudaRuntimeLinkopt(o string) bool {
+	return strings.HasPrefix(o, "-lcudart") || strings.HasPrefix(o, "-lcudadevrt") ||
+		strings.HasPrefix(o, "-lculibos") || strings.HasPrefix(o, "-L-L")
+}
+
+// isCudaKind reports whether k is one of the rules of rules_cuda.
+func isCudaKind(k ir.Kind) bool {
+	return k == ir.KindCudaLibrary || k == ir.KindCudaBinary || k == ir.KindCudaTest
+}
+
+// addCudaToolkitHeaders makes the CUDA rules depend on what the imports manifest
+// has for the headers of the toolkit. nvcc searches that directory by itself,
+// which is why CMake leaves it out of the includes of these sources. Components
+// that rules_cuda's toolchain doesn't consist of, such as NVTX, would be missing.
+func addCudaToolkitHeaders(pkg *ir.Package, toolchains fileapi.Toolchains, imports umbrellaResolver) {
+	if pkg == nil {
+		return
+	}
+	label := ""
+	for _, t := range toolchains.Toolchains {
+		if t.Language == "CUDA" && t.Compiler.Path != "" {
+			label = imports.UmbrellaForIncludeDir(filepath.Join(filepath.Dir(filepath.Dir(t.Compiler.Path)), "include"))
+		}
+	}
+	if label == "" {
+		return
+	}
+	for i := range pkg.Targets {
+		if t := &pkg.Targets[i]; isCudaKind(t.Kind) {
+			t.Deps = appendUnique(t.Deps, label)
+		}
+	}
+}
+
+// dropCudaRuntimeLinkopts removes the options for the CUDA runtime from the
+// cc_* targets that link to a CUDA rule, directly or not. CMake adds these to
+// the link command of every program that contains device code, among which are
+// the ones that got split into a cuda_library and a cc_binary. cuda_library
+// already brings the runtime; a -lcudart_static next to it is not found.
+//
+// A cc_* target without a CUDA rule below it keeps its options: nothing else
+// would provide the library.
+func dropCudaRuntimeLinkopts(pkg *ir.Package) {
+	if pkg == nil {
+		return
+	}
+	byName := make(map[string]*ir.Target, len(pkg.Targets))
+	hasCuda := false
+	for i := range pkg.Targets {
+		t := &pkg.Targets[i]
+		byName[t.Name] = t
+		hasCuda = hasCuda || isCudaKind(t.Kind)
+	}
+	if !hasCuda {
+		return
+	}
+	reaches := map[string]bool{}
+	var visit func(name string) bool
+	visit = func(name string) bool {
+		if r, ok := reaches[name]; ok {
+			return r
+		}
+		t := byName[name]
+		if t == nil {
+			return false
+		}
+		if isCudaKind(t.Kind) {
+			reaches[name] = true
+			return true
+		}
+		reaches[name] = false // ends a cycle
+		for _, deps := range [][]string{t.Deps, t.ImplementationDeps} {
+			for _, dep := range deps {
+				if visit(strings.TrimPrefix(dep, ":")) {
+					reaches[name] = true
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := range pkg.Targets {
+		t := &pkg.Targets[i]
+		if isCudaKind(t.Kind) || !visit(t.Name) {
+			continue
+		}
+		t.LinkOpts = slices.DeleteFunc(t.LinkOpts, isCudaRuntimeLinkopt)
+		for condition, opts := range t.PerPlatform["linkopts"] {
+			t.PerPlatform["linkopts"][condition] = slices.DeleteFunc(opts, isCudaRuntimeLinkopt)
 		}
 	}
 }

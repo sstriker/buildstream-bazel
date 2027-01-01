@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/testtree"
 )
 
 // TestFindTextualSourceIncludes reproduces fmt's posix-mock-test shape: a test
@@ -176,6 +177,26 @@ func TestSynthesizeTextualSourceIncludeLibs(t *testing.T) {
 	}
 	if !strings.Contains(warn.String(), "posix-mock-test_textual_srcs") {
 		t.Errorf("breadcrumb missing synth lib name:\n%s", warn.String())
+	}
+}
+
+// TestSynthesizeTextualSourceIncludeLibs_Cuda: cuda_library has no textual_hdrs, so that a .cu
+// that a .cuh includes gets a library, whether it is a source as well or not. Headers that only
+// their extension makes textual stay where they are.
+func TestSynthesizeTextualSourceIncludeLibs_Cuda(t *testing.T) {
+	root := testtree.Write(t, t.TempDir(), map[string]string{
+		"a.cu": "#include \"a.cuh\"\n", "a.cuh": "#include \"util.cu\"\n", "b.inl": "", "util.cu": "",
+	})
+	pkg := &ir.Package{Targets: []ir.Target{
+		{Name: "a", Kind: ir.KindCudaLibrary, Srcs: []string{"a.cu", "util.cu"}, Hdrs: []string{"a.cuh", "b.inl"}},
+	}}
+	synthesizeTextualSourceIncludeLibs(pkg, root, true, true, nil, nil)
+	a, lib := findTarget(pkg, "a"), findTarget(pkg, "a_textual_srcs")
+	if lib == nil || !reflect.DeepEqual(lib.TextualHdrs, []string{"util.cu"}) {
+		t.Fatalf("got the library %+v", lib)
+	}
+	if !reflect.DeepEqual(a.Deps, []string{":a_textual_srcs"}) || len(a.Srcs) != 2 || len(a.Hdrs) != 2 {
+		t.Errorf("got %+v", a)
 	}
 }
 

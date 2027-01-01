@@ -241,7 +241,8 @@ func resolveTextualInclude(hostSrc, dir, inc, self string) string {
 //     to the target's deps (fmt's posix-mock-test). The synth lib is
 //     co-located in the consumer's package (pkg.SubPackages[lib] =
 //     pkg.SubPackages[consumer]) so the dep stays same-package under
-//     --split-packages.
+//     --split-packages. The same goes for the CUDA rules (cuda-samples'
+//     eigenvalues, whose .cuh files include bisect_util.cu).
 //
 // Under --split-packages the emitter relabels textual_hdrs to cross-package
 // file labels, exactly like hdrs. Gated on hostSrcOnDisk (the scan reads source
@@ -265,6 +266,7 @@ func synthesizeTextualSourceIncludeLibs(pkg *ir.Package, hostSrc string, hostSrc
 		t := &pkg.Targets[i]
 		switch t.Kind {
 		case ir.KindCCLibrary, ir.KindCCInterface, ir.KindCCBinary, ir.KindCCTest:
+		case ir.KindCudaLibrary, ir.KindCudaBinary, ir.KindCudaTest:
 		default:
 			continue
 		}
@@ -277,7 +279,12 @@ func synthesizeTextualSourceIncludeLibs(pkg *ir.Package, hostSrc string, hostSrc
 		// would fail it alone). Route it to textual_hdrs from the IR alone, with
 		// NO file read. This covers the LISTED impl-header / genclass idiom (the
 		// common case) without touching the disk.
-		extIncs := textualImplExtEntries(t.Hdrs, extraExts)
+		// Not for CUDA rules: these never parse a header by itself, and have no
+		// textual_hdrs, so that such a header is fine where it is.
+		var extIncs []string
+		if !isCudaKind(t.Kind) {
+			extIncs = textualImplExtEntries(t.Hdrs, extraExts)
+		}
 		// (2) OPT-IN read-based fused scan. Catches a textual include the target
 		// does NOT list in hdrs — a compiled source #included from another file
 		// (fmt's posix-mock, gtest's gtest-all.cc, VTK's lz4hc.c `#include
@@ -487,8 +494,8 @@ func removeFromHdrs(t *ir.Target, incs []string) {
 //
 //   - cc_library / cc_interface HAVE a textual_hdrs attribute, so the sources
 //     are added directly to t's own textual_hdrs; returns "".
-//   - cc_binary / cc_test have NO textual_hdrs slot, so a carrier cc_library
-//     (textual_hdrs = incs, tagged `tag`) is appended to *synth, added to t's
+//   - cc_binary / cc_test and the CUDA rules have NO textual_hdrs slot, so a
+//     carrier cc_library (textual_hdrs = incs, tagged `tag`) is appended to *synth, added to t's
 //     deps, and co-located in t's package (pkg.SubPackages) so the dep stays
 //     same-package under --split-packages; returns the synth lib's name.
 //

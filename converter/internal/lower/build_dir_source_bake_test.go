@@ -78,6 +78,10 @@ func TestBakeConsumedBuildDirHeaders(t *testing.T) {
 	if !stringSliceContains(irt.Tags, "has-cmake-codegen") {
 		t.Errorf("consumer tags = %v; want has-cmake-codegen", irt.Tags)
 	}
+	// The directory has generated headers, which recordBuildDirInclude could not know yet.
+	if !stringSliceContains(irt.Includes, "inc") {
+		t.Errorf("consumer includes = %v; want inc", irt.Includes)
+	}
 	if cc.OutToGenrule["inc/a.h"] == "" {
 		t.Error("walked header's producer not registered")
 	}

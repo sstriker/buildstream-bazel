@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/buildfile"
@@ -42,7 +43,7 @@ type conversion struct {
 }
 
 // summaryVersion is to change if there is a change in what a conversion has.
-const summaryVersion = "2"
+const summaryVersion = "3"
 
 // converterPrograms are the packages of the programs that make up a version.
 var converterPrograms = []string{"./cmd/convert-cmake-project", "./converter/cmd/convert-element-cmake"}
@@ -228,7 +229,34 @@ func (c *converter) run(v *version, p *project, manifest string) (*conversion, e
 	return c.summarize(v, p, root)
 }
 
+// buildDirectory matches the name of the directory that CMake configures in, in paths and in
+// names made from these. Its suffix is made from the directory of the sources, which differs
+// for each run.
+var buildDirectory = regexp.MustCompile(`(convert[-_]element[-_]build[-_])[0-9a-f]{10}`)
+
+// normalize replaces what differs between two runs of the same converter in the BUILD files
+// of a conversion.
+func normalize(root string) error {
+	return filepath.WalkDir(root, func(full string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != buildfile.Name {
+			return err
+		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return err
+		}
+		normalized := buildDirectory.ReplaceAll(bytes.ReplaceAll(data, []byte(root), nil), []byte("${1}0000000000"))
+		if bytes.Equal(data, normalized) {
+			return nil
+		}
+		return os.WriteFile(full, normalized, 0o644)
+	})
+}
+
 func (c *converter) summarize(v *version, p *project, root string) (*conversion, error) {
+	if err := normalize(root); err != nil {
+		return nil, err
+	}
 	result := &conversion{Todos: map[string]bool{}}
 	var err error
 	if result.Graph, err = buildgraph.Load(root); err != nil {
@@ -256,8 +284,6 @@ func (c *converter) summarize(v *version, p *project, root string) (*conversion,
 		if err != nil {
 			return err
 		}
-		// Some attributes have the directory of the conversion.
-		data = bytes.ReplaceAll(data, []byte(root), nil)
 		name, err := filepath.Rel(root, full)
 		if err != nil {
 			return err

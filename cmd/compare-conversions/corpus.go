@@ -27,6 +27,16 @@ type installation struct {
 	Destination string   `json:"destination"`
 }
 
+// toolkit is a corpus.cuda(). bonanza/rules/cuda_toolkit.bzl describes the attributes.
+type toolkit struct {
+	Components     []string `json:"components"`
+	Destination    string   `json:"destination"`
+	EmptyLibraries []string `json:"empty_libraries"`
+	Name           string   `json:"name"`
+	SHA256         string   `json:"sha256"`
+	URL            string   `json:"url"`
+}
+
 // project is a corpus.project(). bonanza/rules/cmake_project.bzl describes the attributes.
 type project struct {
 	archive
@@ -75,6 +85,7 @@ func (p *project) options() map[string]any {
 type corpus struct {
 	installations map[string]*installation
 	projects      []*project
+	toolkits      map[string]*toolkit
 }
 
 // readCorpus returns what a MODULE.bazel file declares.
@@ -87,7 +98,14 @@ func readCorpus(name string) (*corpus, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &corpus{installations: map[string]*installation{}}
+	c := &corpus{installations: map[string]*installation{}, toolkits: map[string]*toolkit{}}
+	for _, rule := range file.Rules("corpus.cuda") {
+		t := &toolkit{}
+		if err := decode(rule.Call, t); err != nil {
+			return nil, err
+		}
+		c.toolkits[t.Name] = t
+	}
 	for _, rule := range file.Rules("corpus.install") {
 		i := &installation{Build: true}
 		if err := decode(rule.Call, i); err != nil {

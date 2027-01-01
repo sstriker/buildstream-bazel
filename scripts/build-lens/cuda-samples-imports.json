@@ -3,54 +3,107 @@
   "elements": [
     {
       "name": "cuda-toolkit",
+      "umbrella_label": "@cuda_install//:headers",
+      "umbrella_include_roots": [
+        "/usr/local/cuda/include",
+        "/usr/local/cuda/include/cccl"
+      ],
       "exports": [
         {
           "cmake_target": "CUDA::cudart",
-          "bazel_label": "@cuda//:cuda_runtime"
+          "bazel_label": "@cuda//:cuda_runtime",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcudart.so",
+            "/usr/local/cuda/lib/libcudart.so"
+          ]
         },
         {
           "cmake_target": "CUDA::cudart_static",
-          "bazel_label": "@cuda//:cuda_runtime_static"
+          "bazel_label": "@cuda//:cuda_runtime_static",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcudart_static.a",
+            "/usr/local/cuda/lib/libcudart_static.a"
+          ]
         },
         {
           "cmake_target": "CUDA::cuda_driver",
-          "bazel_label": "@cuda//:cuda"
+          "bazel_label": "@cuda//:cuda",
+          "link_paths": [
+            "/usr/local/cuda/lib64/stubs/libcuda.so",
+            "/usr/local/cuda/lib/stubs/libcuda.so"
+          ]
         },
         {
           "cmake_target": "CUDA::cublas",
-          "bazel_label": "@cuda//:cublas"
+          "bazel_label": "@cuda//:cublas",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcublas.so",
+            "/usr/local/cuda/lib/libcublas.so"
+          ]
         },
         {
           "cmake_target": "CUDA::cufft",
-          "bazel_label": "@cuda//:cufft"
+          "bazel_label": "@cuda//:cufft",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcufft.so",
+            "/usr/local/cuda/lib/libcufft.so"
+          ]
         },
         {
           "cmake_target": "CUDA::cufft_static",
-          "bazel_label": "@cuda//:cufft_static"
+          "bazel_label": "@cuda//:cufft_static",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcufft_static.a",
+            "/usr/local/cuda/lib/libcufft_static.a"
+          ]
         },
         {
           "cmake_target": "CUDA::curand",
-          "bazel_label": "@cuda//:curand"
+          "bazel_label": "@cuda//:curand",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcurand.so",
+            "/usr/local/cuda/lib/libcurand.so"
+          ]
         },
         {
           "cmake_target": "CUDA::cusolver",
-          "bazel_label": "@cuda//:cusolver"
+          "bazel_label": "@cuda//:cusolver",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcusolver.so",
+            "/usr/local/cuda/lib/libcusolver.so"
+          ]
         },
         {
           "cmake_target": "CUDA::cusparse",
-          "bazel_label": "@cuda//:cusparse"
+          "bazel_label": "@cuda//:cusparse",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcusparse.so",
+            "/usr/local/cuda/lib/libcusparse.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nvrtc",
-          "bazel_label": "@cuda//:nvrtc"
+          "bazel_label": "@cuda//:nvrtc",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnvrtc.so",
+            "/usr/local/cuda/lib/libnvrtc.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nvjpeg",
-          "bazel_label": "@cuda//:nvjpeg"
+          "bazel_label": "@cuda//:nvjpeg",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnvjpeg.so",
+            "/usr/local/cuda/lib/libnvjpeg.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nvml",
-          "bazel_label": "@cuda//:nvml"
+          "bazel_label": "@cuda//:nvml",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnvidia-ml.so",
+            "/usr/local/cuda/lib/libnvidia-ml.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nvtx3",
@@ -58,47 +111,139 @@
         },
         {
           "cmake_target": "CUDA::nppc",
-          "bazel_label": "@cuda//:nppc"
+          "bazel_label": "@cuda//:nppc",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppc.so",
+            "/usr/local/cuda/lib/libnppc.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppial",
-          "bazel_label": "@cuda//:nppial"
+          "bazel_label": "@cuda//:nppial",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppial.so",
+            "/usr/local/cuda/lib/libnppial.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppicc",
-          "bazel_label": "@cuda//:nppicc"
+          "bazel_label": "@cuda//:nppicc",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppicc.so",
+            "/usr/local/cuda/lib/libnppicc.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppidei",
-          "bazel_label": "@cuda//:nppidei"
+          "bazel_label": "@cuda//:nppidei",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppidei.so",
+            "/usr/local/cuda/lib/libnppidei.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppif",
-          "bazel_label": "@cuda//:nppif"
+          "bazel_label": "@cuda//:nppif",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppif.so",
+            "/usr/local/cuda/lib/libnppif.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppig",
-          "bazel_label": "@cuda//:nppig"
+          "bazel_label": "@cuda//:nppig",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppig.so",
+            "/usr/local/cuda/lib/libnppig.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppim",
-          "bazel_label": "@cuda//:nppim"
+          "bazel_label": "@cuda//:nppim",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppim.so",
+            "/usr/local/cuda/lib/libnppim.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppist",
-          "bazel_label": "@cuda//:nppist"
+          "bazel_label": "@cuda//:nppist",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppist.so",
+            "/usr/local/cuda/lib/libnppist.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppisu",
-          "bazel_label": "@cuda//:nppisu"
+          "bazel_label": "@cuda//:nppisu",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppisu.so",
+            "/usr/local/cuda/lib/libnppisu.so"
+          ]
         },
         {
           "cmake_target": "CUDA::nppitc",
-          "bazel_label": "@cuda//:nppitc"
+          "bazel_label": "@cuda//:nppitc",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnppitc.so",
+            "/usr/local/cuda/lib/libnppitc.so"
+          ]
         },
         {
           "cmake_target": "CUDA::npps",
-          "bazel_label": "@cuda//:npps"
+          "bazel_label": "@cuda//:npps",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnpps.so",
+            "/usr/local/cuda/lib/libnpps.so"
+          ]
+        },
+        {
+          "cmake_target": "CUDA::nvJitLink",
+          "bazel_label": "@cuda//:nvjitlink",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnvJitLink.so",
+            "/usr/local/cuda/lib/libnvJitLink.so"
+          ]
+        },
+        {
+          "cmake_target": "CUDA::nvJitLink_static",
+          "bazel_label": "@cuda//:nvjitlink_static",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libnvJitLink_static.a",
+            "/usr/local/cuda/lib/libnvJitLink_static.a"
+          ]
+        },
+        {
+          "cmake_target": "CUDA::cublasLt",
+          "bazel_label": "@cuda//:cublas",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libcublasLt.so",
+            "/usr/local/cuda/lib/libcublasLt.so"
+          ]
+        },
+        {
+          "cmake_target": "CUDA::culibos",
+          "bazel_label": "@cuda//:culibos_a",
+          "link_paths": [
+            "/usr/local/cuda/lib64/libculibos.a",
+            "/usr/local/cuda/lib/libculibos.a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cuda-nvvm",
+      "umbrella_label": "@cuda_install//:nvvm",
+      "umbrella_include_roots": [
+        "/usr/local/cuda/nvvm/include"
+      ],
+      "exports": [
+        {
+          "cmake_target": "CUDA::nvvm",
+          "bazel_label": "@cuda_install//:nvvm",
+          "link_paths": [
+            "/usr/local/cuda/nvvm/lib64/libnvvm.so"
+          ]
         }
       ]
     }

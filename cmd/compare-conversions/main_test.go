@@ -5,12 +5,16 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/sstriker/buildstream-bazel/internal/buildfile"
 	"github.com/sstriker/buildstream-bazel/internal/buildgraph"
 	"github.com/sstriker/buildstream-bazel/internal/testtree"
 )
@@ -34,6 +38,9 @@ func TestReadCorpus(t *testing.T) {
 			t.Errorf("there is no installation of %s", name)
 		}
 	}
+	if cuda := c.toolkits["cuda"]; cuda == nil || len(cuda.Components) == 0 || len(cuda.EmptyLibraries) == 0 {
+		t.Errorf("got the toolkit %+v", cuda)
+	}
 	if _, err := c.selected([]string{"unknown"}); err == nil {
 		t.Error("expected an error for an unknown project")
 	}
@@ -46,10 +53,12 @@ func TestUnknownAttribute(t *testing.T) {
 	}
 }
 
-func TestExtract(t *testing.T) {
+// tarOf returns an archive of files that have an x.
+func tarOf(t *testing.T, names ...string) []byte {
+	t.Helper()
 	var archive bytes.Buffer
 	w := tar.NewWriter(&archive)
-	for _, name := range []string{"p-1/a/f", "p-1/g"} {
+	for _, name := range names {
 		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -60,17 +69,60 @@ func TestExtract(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return archive.Bytes()
+}
+
+func checksum(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestInstallToolkit(t *testing.T) {
+	compiler := tarOf(t, "nvcc-1-archive/bin/nvcc")
+	library := tarOf(t, "libx-2-archive/lib/libx.so.2", "libx-2-archive/lib/liby.a")
+	list := fmt.Sprintf(`{"release": "1", "nvcc": {"linux-x86_64": {"relative_path": "n/nvcc-1-archive.tar.xz", "sha256": "%s"}},
+		"libx": {"linux-x86_64": {"relative_path": "x/libx-2-archive.tar.xz", "sha256": "%s"}}}`, checksum(compiler), checksum(library))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(map[string][]byte{
+			"/r/redistrib.json":          []byte(list),
+			"/r/n/nvcc-1-archive.tar.xz": compiler,
+			"/r/x/libx-2-archive.tar.xz": library,
+		}[r.URL.Path])
+	}))
+	defer server.Close()
+	destination := t.TempDir() + "/cuda"
+	c := &corpus{toolkits: map[string]*toolkit{"cuda": {
+		Components: []string{"nvcc", "libx"}, Destination: destination, EmptyLibraries: []string{"x"},
+		Name: "cuda", SHA256: checksum([]byte(list)), URL: server.URL + "/r/redistrib.json",
+	}}}
+	f := &fetcher{directory: t.TempDir()}
+	for range 2 { // It exists the second time.
+		if err := f.install(c, "cuda", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"bin/nvcc": "x", "lib64/libx.so.2": "", "lib64/liby.a": "x"} {
+		if got, err := os.ReadFile(destination + "/" + name); err != nil || string(got) != want {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+	if err := f.install(c, "other", ""); err == nil {
+		t.Error("expected an error for an unknown name")
+	}
+}
+
+func TestExtract(t *testing.T) {
+	archive := tarOf(t, "p-1/a/f", "p-1/g")
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
-		_, _ = w.Write(archive.Bytes())
+		_, _ = w.Write(archive)
 	}))
 	defer server.Close()
-	sum := sha256.Sum256(archive.Bytes())
 	cache := t.TempDir()
 	for prefix, want := range map[string]map[string]string{"p-1": {"a/f": "x", "g": "x"}, "p-1/a": {"f": "x"}} {
 		directory := t.TempDir()
-		if err := (&fetcher{directory: cache}).extract(server.URL, hex.EncodeToString(sum[:]), prefix, directory); err != nil {
+		if err := (&fetcher{directory: cache}).extract(server.URL, checksum(archive), prefix, directory); err != nil {
 			t.Fatal(err)
 		}
 		if got := testtree.Read(t, directory); !reflect.DeepEqual(got, want) {
@@ -122,5 +174,21 @@ func TestReport(t *testing.T) {
 		if got != test.isRegression || !strings.Contains(output.String(), test.contains) {
 			t.Errorf("%s: got %v with\n%s", test.name, got, &output)
 		}
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	root := t.TempDir()
+	name := filepath.Join(root, buildfile.Name)
+	content := "-DOUTPUT=/tmp/convert-element-build-448901b605/a " + root + "/b install_files__tmp_convert_element_build_b6db642822_bin"
+	if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := normalize(root); err != nil {
+		t.Fatal(err)
+	}
+	want := "-DOUTPUT=/tmp/convert-element-build-0000000000/a /b install_files__tmp_convert_element_build_0000000000_bin"
+	if got, err := os.ReadFile(name); err != nil || string(got) != want {
+		t.Errorf("got %q, %v, want %q", got, err, want)
 	}
 }

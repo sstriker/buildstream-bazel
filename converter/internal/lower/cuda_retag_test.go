@@ -3,11 +3,13 @@ package lower
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/fileapi"
 	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
+	"github.com/sstriker/buildstream-bazel/internal/manifest"
 )
 
 // TestRetagCudaTargets_PureCudaLibrary: a cc_library whose only compiled srcs
@@ -336,5 +338,57 @@ func TestWireDynamicDeps_KindGate(t *testing.T) {
 	}
 	if got := findTarget(pkg, "tool"); len(got.DynamicDeps) != 1 || got.DynamicDeps[0] != ":impl_shared" {
 		t.Errorf("cc_binary consumer wiring = %v; want [:impl_shared]", got.DynamicDeps)
+	}
+}
+
+// TestDropCudaRuntimeLinkopts: a program that got split has its device code in a
+// cuda_library, which brings the runtime. CMake's options for it have to go from
+// what links to that, also through another library, but not from others.
+func TestDropCudaRuntimeLinkopts(t *testing.T) {
+	opts := func() []string {
+		return []string{"-L-L/usr/local/cuda/lib64", "-lcudadevrt", "-lcudart_static", "-lrt"}
+	}
+	pkg := &ir.Package{Targets: []ir.Target{
+		{Name: "scan", Kind: ir.KindCCBinary, Deps: []string{":scan_cuda"}, LinkOpts: opts(),
+			PerPlatform: map[string]map[string][]string{"linkopts": {"//config:debug": opts()}}},
+		{Name: "scan_cuda", Kind: ir.KindCudaLibrary, Srcs: []string{"scan.cu"}},
+		{Name: "lib", Kind: ir.KindCCLibrary, ImplementationDeps: []string{":scan_cuda", ":app"}},
+		{Name: "app", Kind: ir.KindCCBinary, Deps: []string{":lib"}, LinkOpts: opts()},
+		{Name: "host", Kind: ir.KindCCBinary, Deps: []string{"@zlib"}, LinkOpts: opts()},
+	}}
+	dropCudaRuntimeLinkopts(pkg)
+	for name, want := range map[string][]string{"scan": {"-lrt"}, "app": {"-lrt"}, "host": opts()} {
+		if got := findTarget(pkg, name).LinkOpts; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+	if got := findTarget(pkg, "scan").PerPlatform["linkopts"]["//config:debug"]; !reflect.DeepEqual(got, []string{"-lrt"}) {
+		t.Errorf("got %q for another configuration", got)
+	}
+}
+
+// TestAddCudaToolkitHeaders: nvcc finds the headers of its toolkit by itself, so
+// that CMake doesn't list the directory; the manifest knows what has these.
+func TestAddCudaToolkitHeaders(t *testing.T) {
+	imports, err := manifest.Index(&manifest.Imports{Version: 1, Elements: []*manifest.Element{{
+		Name: "cuda", UmbrellaLabel: "@cuda//:cuda_headers", UmbrellaIncludeRoots: []string{"/usr/local/cuda/include"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for compiler, want := range map[string][]string{
+		"/usr/local/cuda/bin/nvcc": {"@cuda//:cuda_headers"},
+		"/opt/other/bin/nvcc":      nil,
+	} {
+		pkg := &ir.Package{Targets: []ir.Target{{Name: "a", Kind: ir.KindCudaBinary}, {Name: "b", Kind: ir.KindCCBinary}}}
+		addCudaToolkitHeaders(pkg, fileapi.Toolchains{Toolchains: []fileapi.ToolchainEnt{
+			{Language: "CUDA", Compiler: fileapi.ToolchainCompiler{Path: compiler}},
+		}}, imports)
+		if got := findTarget(pkg, "a").Deps; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %q, want %q", compiler, got, want)
+		}
+		if got := findTarget(pkg, "b").Deps; got != nil {
+			t.Errorf("%s: got %q for C++", compiler, got)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/todos"
@@ -160,6 +161,19 @@ func bakeConsumedBuildDirHeaders(irt *ir.Target, lc targetLowerCtx, targetBuildI
 	for _, h := range irt.Hdrs {
 		seen[h] = true
 	}
+	// The directories that hold baked headers are roots of generated outputs
+	// now, like the ones that recordBuildDirInclude surfaces. It ran for this
+	// target before anything got baked, so that the first consumer of such a
+	// directory still lacks it.
+	incs := make([]string, 0, len(targetBuildIncs))
+	for inc := range targetBuildIncs {
+		if inc != "" && !slices.Contains(irt.Includes, inc) &&
+			slices.ContainsFunc(rels, func(rel string) bool { return isPathPrefix(inc, rel) }) {
+			incs = append(incs, inc)
+		}
+	}
+	sort.Strings(incs)
+	irt.Includes = append(irt.Includes, incs...)
 	needsPkgRoot := false
 	attached := false
 	for _, rel := range rels {
