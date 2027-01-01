@@ -7,16 +7,9 @@ import (
 	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
 )
 
-// TestSharedLibName_ModuleKeepsExactName covers the MODULE-vs-SHARED .so
-// naming split under faithful-SHARED emit. A SHARED library with an
-// unversioned on-disk name collides with its impl cc_library's implicit
-// lib<name>.so dynamic output when a consumer carries both the impl (deps)
-// and :<lib>_shared (dynamic_deps), so it gets a `.so.1` soversion suffix.
-// A MODULE has no link consumer pulling that impl, so there's no collision
-// to dodge — and a module is dlopen'd by EXACT filename, so it must keep
-// cmake's exact `libplugin.so`. Suffixing it would break
-// dlopen("libplugin.so").
-func TestSharedLibName_ModuleKeepsExactName(t *testing.T) {
+// TestSharedLibName covers the name of the .so under faithful-SHARED emit: the one that CMake
+// gives it. What it's linked from is linkstatic, so that doesn't get a lib<name>.so as well.
+func TestSharedLibName(t *testing.T) {
 	reply := func(typ, nameOnDisk string) *fileapi.Reply {
 		const id = "lib::@"
 		return &fileapi.Reply{
@@ -42,7 +35,7 @@ func TestSharedLibName_ModuleKeepsExactName(t *testing.T) {
 		want       string
 	}{
 		{"module unversioned keeps exact name", "MODULE_LIBRARY", "liblib.so", "liblib.so"},
-		{"shared unversioned gets soversion suffix", "SHARED_LIBRARY", "liblib.so", "liblib.so.1"},
+		{"shared unversioned keeps exact name", "SHARED_LIBRARY", "liblib.so", "liblib.so"},
 		{"shared versioned keeps cmake name", "SHARED_LIBRARY", "liblib.so.2.3", "liblib.so.2.3"},
 		{"module versioned keeps cmake name", "MODULE_LIBRARY", "liblib.so.2", "liblib.so.2"},
 	}
@@ -58,6 +51,9 @@ func TestSharedLibName_ModuleKeepsExactName(t *testing.T) {
 			}
 			if got.SharedLibName != tc.want {
 				t.Errorf("SharedLibName = %q, want %q", got.SharedLibName, tc.want)
+			}
+			if !got.Linkstatic {
+				t.Error("the target that the .so is linked from isn't linkstatic")
 			}
 		})
 	}

@@ -970,6 +970,9 @@ func planSplit(pkg *ir.Package, local bool) *splitPlan {
 	// a ":<name>" ref whose producer was re-homed into a sub-package.
 	for _, t := range pkg.Targets {
 		p.placed[t.Name] = p.landingDir(t, local)
+		if t.SharedLibName != "" {
+			p.placed[t.Name+"_shared"] = p.placed[t.Name] // emitted next to it
+		}
 	}
 
 	computeSplitPublicize(p, pkg, local)
@@ -1838,6 +1841,10 @@ func rewriteTarget(t ir.Target, dir string, plan *splitPlan, local bool, exports
 	// different split packages.
 	rt.DynamicDeps = rewriteSharedDeps(t.DynamicDeps, plan)
 	rt.SharedLibDynamicDeps = rewriteSharedDeps(t.SharedLibDynamicDeps, plan)
+	if local {
+		rt.LinkOpts, rt.AdditionalLinkerInputs = rewriteLinkerInputs(t.LinkOpts, t.AdditionalLinkerInputs, plan, dir, exportsByDir)
+		rt.SharedLibUserLinkFlags, rt.SharedLibAdditionalLinkerInputs = rewriteLinkerInputs(t.SharedLibUserLinkFlags, t.SharedLibAdditionalLinkerInputs, plan, dir, exportsByDir)
+	}
 	// Data mixes two entry shapes: add_dependencies-derived intra-element
 	// TARGET refs (":x", build-order only) and consumer-attributed FILE paths
 	// (element-root-relative — VTK's wrap-hierarchy .args/.data response
@@ -1990,6 +1997,26 @@ func rewriteSharedDeps(deps []string, plan *splitPlan) []string {
 		out = append(out, r+"_shared")
 	}
 	return out
+}
+
+// rewriteLinkerInputs relabels the files that flags of the linker use, such as version scripts,
+// and the $(location) of these in the flags.
+func rewriteLinkerInputs(flags, inputs []string, plan *splitPlan, dir string, exportsByDir map[string]map[string]struct{}) (newFlags, newInputs []string) {
+	if len(inputs) == 0 {
+		return flags, inputs
+	}
+	newFlags = slices.Clone(flags)
+	for _, input := range inputs {
+		label, ok := splitFileLabel(plan, dir, input, exportsByDir)
+		if !ok {
+			label = input
+		}
+		newInputs = append(newInputs, label)
+		for i, flag := range newFlags {
+			newFlags[i] = strings.ReplaceAll(flag, "$(location "+input+")", "$(location "+label+")")
+		}
+	}
+	return newFlags, newInputs
 }
 
 // rewriteDeps maps each intra-element ":x" dep to its cross-package

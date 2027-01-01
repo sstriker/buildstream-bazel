@@ -3,6 +3,7 @@ package bazel
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -693,6 +694,9 @@ func sharedLibraryExpr(t ir.Target) *build.CallExpr {
 	if len(t.SharedLibExports) > 0 {
 		r.SetAttr("exports_filter", strListExpr(sortedCopy(t.SharedLibExports)))
 		setListIfNonEmpty(r, "visibility", t.Visibility)
+	}
+	if slices.Contains(t.Tags, "manual") {
+		r.SetAttr("tags", strListExpr([]string{"manual"}))
 	}
 	return call
 }

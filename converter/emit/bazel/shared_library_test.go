@@ -35,6 +35,49 @@ func TestEmit_SharedLibrary(t *testing.T) {
 	}
 }
 
+// TestEmitSplit_SharedLibrary: what refers to the .so, and the files that its flags use, get
+// labels of the packages that they are in. A library that isn't built by default has a .so
+// that isn't either.
+func TestEmitSplit_SharedLibrary(t *testing.T) {
+	pkg := &ir.Package{
+		Targets: []ir.Target{
+			{
+				Name:                            "z",
+				Kind:                            ir.KindCCLibrary,
+				Srcs:                            []string{"lib/z.c"},
+				Tags:                            []string{"manual"},
+				SharedLibName:                   "libz.so.1",
+				SharedLibUserLinkFlags:          []string{"-Wl,--version-script,$(location lib/z.map)"},
+				SharedLibAdditionalLinkerInputs: []string{"lib/z.map"},
+			},
+			{Name: "install_target__z", Kind: ir.KindPkgFiles, Srcs: []string{":z_shared"}, PkgPrefix: "lib"},
+		},
+		SubPackages: map[string]string{"z": "lib"},
+	}
+	files, err := bazel.EmitSplit(pkg, bazel.Options{BazelPackagePath: "elements/z"})
+	if err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	for directory, wants := range map[string][]string{
+		"": {`srcs = ["//elements/z/lib:z_shared"]`},
+		"lib": {
+			`tags = ["manual"]`,
+			`additional_linker_inputs = ["z.map"]`,
+			`user_link_flags = ["-Wl,--version-script,$(location z.map)"]`,
+		},
+	} {
+		contents := string(files[directory])
+		if i := strings.Index(contents, "cc_shared_library(\n"); i >= 0 {
+			contents = contents[i:]
+		}
+		for _, want := range wants {
+			if !strings.Contains(contents, want) {
+				t.Errorf("%q is missing %s:\n%s", directory, want, contents)
+			}
+		}
+	}
+}
+
 // TestEmit_SharedLibrary_OffByDefault confirms a plain cc_library (no
 // SharedLibName) emits no cc_shared_library — the static-collapse default.
 func TestEmit_SharedLibrary_OffByDefault(t *testing.T) {

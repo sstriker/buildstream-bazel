@@ -3498,9 +3498,9 @@ func scopeIsPrivate(traceLinkScope map[string]string, cmakeTarget string) bool {
 // linker driver; without this split the linker receives the entire string
 // as a single (invalid) flag. Per-token drops and rationale are verbatim
 // from the original inline case body.
-func appendLinkFlagTokens(irt *ir.Target, t *fileapi.Target, fragment, cmakeSrc, cmakeBuild string) {
+func appendLinkFlagTokens(irt *ir.Target, t *fileapi.Target, fragment, labelRoot, cmakeBuild string) {
 	for _, tok := range strings.Fields(fragment) {
-		rewritten, keep, addlInput := reanchorLinkOptTokenWithInput(tok, cmakeSrc, cmakeBuild)
+		rewritten, keep, addlInput := reanchorLinkOptTokenWithInput(tok, labelRoot, cmakeBuild)
 		if !keep {
 			continue
 		}
@@ -3767,6 +3767,11 @@ func lowerLinkFragments(irt *ir.Target, t *fileapi.Target, tt targetTrace, lc ta
 		return
 	}
 	cmakeSrc, cmakeBuild, hostPrefix := lc.cmakeSrc, lc.cmakeBuild, lc.hostPrefix
+	// Labels of files are relative to this one.
+	labelRoot := cmakeSrc
+	if prefix, _ := lc.umbrellaReanchor(); prefix != "" {
+		labelRoot = lc.hostSrc
+	}
 	imports := lc.imports
 	traceLinkScope := tt.traceLinkScope
 	rt := newLinkDepRouter(irt)
@@ -3777,7 +3782,7 @@ func lowerLinkFragments(irt *ir.Target, t *fileapi.Target, tt targetTrace, lc ta
 		// role so we can attribute correctly.
 		switch frag.Role {
 		case "flags":
-			appendLinkFlagTokens(irt, t, frag.Fragment, cmakeSrc, cmakeBuild)
+			appendLinkFlagTokens(irt, t, frag.Fragment, labelRoot, cmakeBuild)
 			continue
 		case "libraryPath":
 			if v := strings.TrimSpace(frag.Fragment); v != "" {
@@ -6005,36 +6010,19 @@ func lowerTarget(t *fileapi.Target, tt targetTrace, lc targetLowerCtx) (*ir.Targ
 	case "SHARED_LIBRARY", "MODULE_LIBRARY":
 		irt.Kind = ir.KindCCLibrary
 		// Faithful-SHARED (opt-in): mark the impl so emit renders a sibling
-		// cc_shared_library producing the real .so. Use the FULL cmake artifact
-		// name (NameOnDisk, e.g. libbrotlidec.so.1.2.0) — both because that's
-		// what cmake actually produces (versioned soname) and because it must
-		// NOT collide with the impl cc_library's auto-generated lib<target>.so
-		// dynamic output (a cc_shared_library and a cc_library can't both emit
-		// the same path — the brotli collision). When the unversioned NameOnDisk
-		// WOULD equal lib<target>.so, suffix it so the two outputs stay distinct.
+		// cc_shared_library producing the real .so, by the FULL name that cmake
+		// gives it (NameOnDisk, e.g. libbrotlidec.so.1.2.0): that has the version,
+		// and modules get loaded by exactly this name. The impl only has objects
+		// for that one, so it's linkstatic. Otherwise it would also be linked to a
+		// lib<target>.so of its own. That name is the same for an unversioned
+		// library (brotli), and without the libraries it uses it has undefined
+		// symbols, which -Wl,-z,defs refuses (LLVM).
 		if lc.emitSharedLibraries {
 			so := t.NameOnDisk
 			if so == "" {
 				so = "lib" + t.Name + ".so"
 			}
-			if t.Type != "MODULE_LIBRARY" && so == "lib"+t.Name+".so" {
-				// The unversioned name collides with the impl cc_library's auto
-				// lib<target>.so output. Append a soversion so the two outputs
-				// stay distinct AND the name stays a valid .so.<N> filetype
-				// (cc_shared_library rejects e.g. ".so.shared"). Prefer the
-				// cmake-recorded soversion tag; fall back to ".1".
-				//
-				// MODULE_LIBRARY is exempt: a module is dlopen'd by EXACT
-				// filename (dlopen("libplugin.so")) and is never linked by a
-				// consumer — nothing carries the impl cc_library in `deps`, so
-				// the impl's implicit lib<target>.so is never built dynamically
-				// and there's no collision to dodge. Keeping cmake's exact name
-				// is what makes the dlopen-by-name contract resolve. (SHARED
-				// consumers DO carry both the impl in `deps` and :<lib>_shared
-				// in dynamic_deps, which is the brotli collision the suffix
-				// guards.)
-				so += "." + soversionFromTags(irt.Tags, "1")
-			}
+			irt.Linkstatic = true
 			irt.SharedLibName = so
 		}
 	case "EXECUTABLE":
@@ -6998,6 +6986,10 @@ func applyProbeBuildProps(tgt *ir.Target, p cmakerun.GenexProbe) {
 			if !stringSliceContains(tgt.SharedLibUserLinkFlags, flag) {
 				tgt.SharedLibUserLinkFlags = append(tgt.SharedLibUserLinkFlags, flag)
 			}
+			// What's linked to it looks for a file of this name. cmake also makes
+			// symlinks to that from the name with the full version and the one
+			// without any.
+			tgt.SharedLibName = soname
 		}
 	}
 }
@@ -9685,21 +9677,6 @@ func bareDepName(label string) string {
 		return label[i+1:]
 	}
 	return label
-}
-
-// soversionFromTags returns the SOVERSION recorded in a target's
-// `cmake-codegen-soversion=<N>` tag, or def when absent. Used to disambiguate a
-// shared lib's output name from the impl cc_library's auto lib<name>.so.
-func soversionFromTags(tags []string, def string) string {
-	const pfx = "cmake-codegen-soversion="
-	for _, t := range tags {
-		if strings.HasPrefix(t, pfx) {
-			if v := strings.TrimPrefix(t, pfx); v != "" {
-				return v
-			}
-		}
-	}
-	return def
 }
 
 // makeCIdentifier mirrors cmake's string(MAKE_C_IDENTIFIER): every character

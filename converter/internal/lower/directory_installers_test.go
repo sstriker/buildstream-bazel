@@ -631,6 +631,8 @@ func TestSynthesizeTargetInstallPkgFiles(t *testing.T) {
 		{Name: "zlibstatic", Kind: ir.KindCCLibrary, InstallDest: "lib", ArtifactName: "libz.a"},
 		// install(TARGETS) executable → pkg_files.
 		{Name: "minigzip", Kind: ir.KindCCBinary, InstallDest: "bin", ArtifactName: "minigzip"},
+		// A shared lib with a cc_shared_library → that one gets installed.
+		{Name: "zreal", Kind: ir.KindCCLibrary, InstallDest: "lib", ArtifactName: "libz.so", SharedLibName: "libz.so.1"},
 		// ABSOLUTE dest (GNUInstallDirs shape) → kept verbatim.
 		{Name: "abslib", Kind: ir.KindCCLibrary, InstallDest: "/usr/local/lib", ArtifactName: "libabs.so"},
 		// INTERFACE / header-only: has a dest but no artifact → skipped.
@@ -648,6 +650,7 @@ func TestSynthesizeTargetInstallPkgFiles(t *testing.T) {
 		{"install_target__minigzip", ":minigzip", "bin"},
 		{"install_target__zlib", ":zlib", "lib"},
 		{"install_target__zlibstatic", ":zlibstatic", "lib"},
+		{"install_target__zreal", ":zreal_shared", "lib"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d pkg_files, want %d: %+v", len(got), len(want), got)

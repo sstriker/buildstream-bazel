@@ -723,10 +723,14 @@ func synthesizeTargetInstallPkgFiles(targets []ir.Target) []ir.Target {
 			name += "_"
 		}
 		used[name] = true
+		installed := t.Name
+		if t.SharedLibName != "" {
+			installed += "_shared" // the target itself is only what it's linked from
+		}
 		out = append(out, ir.Target{
 			Name:       name,
 			Kind:       ir.KindPkgFiles,
-			Srcs:       []string{":" + t.Name},
+			Srcs:       []string{":" + installed},
 			PkgPrefix:  dest,
 			Visibility: publicVisibility(),
 		})

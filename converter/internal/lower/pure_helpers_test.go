@@ -43,18 +43,6 @@ func TestSoleProtoBaseInCmd(t *testing.T) {
 	}
 }
 
-func TestSoversionFromTags(t *testing.T) {
-	if got := soversionFromTags([]string{"x", "cmake-codegen-soversion=3", "y"}, "1"); got != "3" {
-		t.Errorf("present tag: got %q, want 3", got)
-	}
-	if got := soversionFromTags([]string{"x", "y"}, "1"); got != "1" {
-		t.Errorf("absent tag: got %q, want default 1", got)
-	}
-	if got := soversionFromTags([]string{"cmake-codegen-soversion="}, "1"); got != "1" {
-		t.Errorf("empty value: got %q, want default 1", got)
-	}
-}
-
 func TestIsGeneratedHeaderPath(t *testing.T) {
 	for _, p := range []string{"foo.h", "foo.hh", "foo.hpp", "foo.hxx", "foo.ipp", "foo.inc", "foo.def", "foo.gen", "DIR/foo.HXX"} {
 		if !isGeneratedHeaderPath(p) {
