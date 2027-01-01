@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,26 @@ func TestStripOptions(t *testing.T) {
 		if !slices.Equal(options, test.options) {
 			t.Errorf("%q yields %q instead of %q", test.file, options, test.options)
 		}
+	}
+}
+
+// TestIsPlaceholder has what the commands of most elements of freedesktop-sdk do.
+func TestIsPlaceholder(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "a.s", "\t.section\t"+PlaceholderSection+",\"a\",@progbits\n\t.asciz\t\""+Marker+strings.Repeat("0", 32)+"\"\n"+RemovableSections)
+	write(t, "b.s", "\t.text\n\tret\n")
+	for _, name := range []string{"a", "b"} {
+		run(t, "as", "-o", name+".o", name+".s")
+		run(t, "ld", "-shared", "-o", name+".so", name+".o")
+		run(t, "objcopy", "--only-keep-debug", name+".so", name+".debug")
+	}
+	for name, expected := range map[string]bool{"a.so": true, "a.debug": true, "b.so": false, "b.debug": false, "a.s": false} {
+		if IsPlaceholder(read(t, name)) != expected {
+			t.Errorf("%s: this isn't %v", name, expected)
+		}
+	}
+	if Markers.Match(read(t, "a.debug")) {
+		t.Error("the marker is still there")
 	}
 }
 

@@ -93,13 +93,13 @@ func (d *dryRun) addInstalled(writer *units.Writer, result *introspect.Interface
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(name, "usr/lib/debug/") && units.IsPlaceholder(data) {
+		// Artifacts of targets don't have these either.
+		return os.Remove(full)
+	}
 	if !units.Markers.Match(data) {
 		// A program that the build ran, or in a language that the stand-in doesn't know.
 		return nil
-	}
-	if strings.HasPrefix(name, "usr/lib/debug/") {
-		// Artifacts of targets don't have these either.
-		return os.Remove(full)
 	}
 	result.Placeholders[name] = kindOf(name, data)
 	if err := writer.AddInstalled(name, data); err != nil {

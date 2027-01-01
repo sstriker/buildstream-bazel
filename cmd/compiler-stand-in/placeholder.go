@@ -122,7 +122,7 @@ func (s *standIn) template(l *invocation) ([]byte, error) {
 // placeholderCode returns assembly code that refers to a recipe. The section with that is an
 // allocated one, as strip retains these.
 func placeholderCode(content string) string {
-	return fmt.Sprintf("\t.section\t.stand_in,\"a\",@progbits\n\t.asciz\t%q\n"+units.RemovableSections+"\t.section\t.note.GNU-stack,\"\",@progbits\n", content)
+	return fmt.Sprintf("\t.section\t"+units.PlaceholderSection+",\"a\",@progbits\n\t.asciz\t%q\n"+units.RemovableSections+"\t.section\t.note.GNU-stack,\"\",@progbits\n", content)
 }
 
 // runTool runs a program, and returns all that it writes.
