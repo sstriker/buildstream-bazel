@@ -69,10 +69,17 @@ func TestEmitSplit_PrivateGeneratedHeaders(t *testing.T) {
 	}
 	program := library("program")
 	program.Kind = ir.KindCCBinary
+	// Searches the directory of coff as well, and doesn't tell that it needs headers from there.
+	inheriting := library("inheriting")
+	inheriting.Includes = []string{"gen/coff"}
+	inheriting.PrivateIncludes = []string{"gen/coff"}
+	inheriting.Deps = []string{":coff"}
+	other := library("other")
+	other.Includes, other.PrivateIncludes, other.Deps = nil, nil, []string{":coff"}
 	tree, err := bazel.EmitSplit(&ir.Package{
 		Name:        "p",
-		Targets:     []ir.Target{library("coff"), program},
-		SubPackages: map[string]string{"coff": "coff", "program": "program"},
+		Targets:     []ir.Target{library("coff"), program, inheriting, other},
+		SubPackages: map[string]string{"coff": "coff", "program": "program", "inheriting": "inheriting", "other": "other"},
 		CodegenHeaderConsumers: map[string][]string{
 			"coff":    {"gen/coff/options.inc", "gen/include/version.inc"},
 			"program": {"gen/program/options.inc"},
@@ -90,6 +97,15 @@ func TestEmitSplit_PrivateGeneratedHeaders(t *testing.T) {
         "//elements/p/gen/include:gen_include_headers",
         "//elements/p/gen/include:generated_includes",  # keep
     ],
+`,
+		"inheriting": `    implementation_deps = [
+        "//elements/p/gen/coff:gen_coff_headers",
+        "//elements/p/gen/coff:generated_includes",  # keep
+    ],
+    deps = ["//elements/p/coff"],
+`,
+		"other": `    srcs = ["driver.cpp"],
+    deps = ["//elements/p/coff"],
 `,
 		// Programs have no dependents, nor implementation_deps.
 		"program": `    deps = [

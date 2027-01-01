@@ -102,6 +102,7 @@ func EmitSplit(pkg *ir.Package, opts Options) (map[string][]byte, error) {
 		return nil, err
 	}
 	genHdrWrapperDirs := plan.wrapperDirs(genHdrWrappers)
+	inheritGeneratedHeaders(pkg, genHdrLabels, genHdrWrapperDirs)
 
 	for _, t := range pkg.Targets {
 		dir := plan.targetDirT(t)
@@ -826,6 +827,70 @@ func (p *splitPlan) wrapperDirs(wrappers map[string][]ir.Target) map[string]stri
 		dirs[crossPkgLabel(p, dir, generatedIncludesName)] = dir
 	}
 	return dirs
+}
+
+// inheritGeneratedHeaders adds the generated headers that libraries use privately to the labels
+// of those that depend on these, if they search the same directory. They don't always declare
+// that they need the headers. CMake generates these before it compiles them nonetheless, as it
+// does everything for a library first.
+func inheritGeneratedHeaders(pkg *ir.Package, labels map[string][]string, wrapperDirs map[string]string) {
+	byName := make(map[string]*ir.Target, len(pkg.Targets))
+	// private are the labels of each library that what depends on it doesn't get.
+	private := map[string][]string{}
+	for i := range pkg.Targets {
+		t := &pkg.Targets[i]
+		byName[t.Name] = t
+		for _, label := range labels[t.Name] {
+			if dir, isWrapper := wrapperDirs[label]; isWrapper && hasPrivateHeadersFrom(*t, dir) {
+				private[t.Name] = append(private[t.Name], label)
+			}
+		}
+	}
+	if len(private) == 0 {
+		return
+	}
+	for i := range pkg.Targets {
+		t := &pkg.Targets[i]
+		if len(t.Includes) == 0 && len(t.PrivateIncludes) == 0 {
+			continue
+		}
+		for _, lib := range libraryClosure(t, byName) {
+			for _, label := range private[lib] {
+				if searchesBelow(t, wrapperDirs[label]) && !slices.Contains(labels[t.Name], label) {
+					labels[t.Name] = append(labels[t.Name], label)
+				}
+			}
+		}
+		sort.Strings(labels[t.Name])
+	}
+}
+
+// libraryClosure returns the names of all targets that t depends on, directly or not.
+func libraryClosure(t *ir.Target, byName map[string]*ir.Target) []string {
+	seen := map[string]bool{t.Name: true}
+	var names []string
+	todo := []*ir.Target{t}
+	for len(todo) > 0 {
+		user := todo[0]
+		todo = todo[1:]
+		for _, dep := range slices.Concat(user.Deps, user.ImplementationDeps) {
+			name := strings.TrimPrefix(dep, ":")
+			if lib := byName[name]; lib != nil && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+				todo = append(todo, lib)
+			}
+		}
+	}
+	return names
+}
+
+// searchesBelow returns whether t searches for headers in dir or a directory above that.
+func searchesBelow(t *ir.Target, dir string) bool {
+	return slices.ContainsFunc(slices.Concat(t.Includes, t.PrivateIncludes), func(inc string) bool {
+		_, below := relUnder(normDir(inc), dir)
+		return below
+	})
 }
 
 // addGeneratedHeaderDeps makes rt, which t became, depend on the libraries with generated
