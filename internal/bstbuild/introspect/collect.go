@@ -30,7 +30,7 @@ var (
 	libraryDirectories = []string{"/usr/lib/x86_64-linux-gnu", "/usr/lib"}
 
 	genrules = regexp.MustCompile(`(?ms)^genrule\(.*?^\)`)
-	written  = regexp.MustCompile(`(?ms)^    (?:name|out|outs) = (\[.*?\]|.*?),$`)
+	written  = regexp.MustCompile(`(?ms)^    (?:name|out|outs|programs) = (\[.*?\]|\{.*?\}|.*?),$`)
 	quoted   = regexp.MustCompile(`"([^"\n]+)"`)
 )
 

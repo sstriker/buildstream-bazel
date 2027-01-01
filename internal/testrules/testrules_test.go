@@ -49,7 +49,7 @@ func TestAdd(t *testing.T) {
 		{"none", nil, nil, "binary a, binary b"},
 		{"single", []Test{{Name: "first", Program: "a"}}, nil, "test a, binary b"},
 		{"installed", []Test{{Name: "a", Program: "a"}}, map[string]bool{"a": true}, "library a_code, binary a, test a_test, binary b"},
-		{"several", []Test{{Name: "one / two", Program: "a"}, {Name: "b", Program: "a"}}, nil, "library a_code, test one_/_two, test b_test, binary b"},
+		{"several", []Test{{Name: "one / two", Program: "a"}, {Name: "b", Program: "a"}}, nil, "library a_code, test one_two, test b_test, binary b"},
 		{"used by another", []Test{{Name: "x", Program: "a"}, {Name: "y", Program: "b", Args: []string{"t/a"}}}, nil, "library a_code, binary a, test x, test b"},
 	} {
 		pkg := &ir.Package{Targets: []ir.Target{binary("a"), binary("b")}}

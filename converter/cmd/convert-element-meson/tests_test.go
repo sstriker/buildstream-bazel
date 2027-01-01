@@ -41,25 +41,25 @@ func TestLower_Tests(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"cc_test(\n    name = \"check\",\n    timeout = \"moderate\"",
+		"cc_test(\n    name = \"check_test\",\n    timeout = \"moderate\"",
 		"args = [\"-v\"]", "tags = [\"quick\"]", "data = [\":tool\"]",
 		"cc_library(\n    name = \"tool_code\"",
 		"cc_binary(\n    name = \"tool\"",
 		"cc_test(\n    name = \"tool_version\"", "tags = [\"exclusive\"]",
 		"cc_binary(\n    name = \"bench\"",
+		"cc_binary(\n    name = \"check\"", "cc_test(\n    name = \"check_test\"",
+		"name = \"script\",\n    command = \"@TREE@/x.sh\",\n    directory = \"build\"",
+		"name = \"elsewhere\",\n    command = \"@TREE@/build/check\",\n    directory = \"t\",\n    programs = {\":check\": \"build/check\"}",
+		"name = \"fails\",\n    command = \"@TREE@/build/check\",\n    directory = \"build\",\n    must_fail = True",
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("the output lacks %s:\n%s", want, body)
 		}
 	}
-	var left []string
-	for _, refusal := range report.Tests {
-		left = append(left, refusal.Target)
+	if len(report.Tests) != 0 {
+		t.Errorf("got %v", report.Tests)
 	}
-	if got := strings.Join(left, " "); got != "script elsewhere fails" {
-		t.Errorf("got %s", got)
-	}
-	if got := strings.Join(report.NotInstalled, " "); got != "bench" {
+	if got := strings.Join(report.NotInstalled, " "); got != "check bench" {
 		t.Errorf("not installed: got %s", got)
 	}
 }
@@ -87,11 +87,10 @@ test('fails', t, should_fail: true)
 		t.Fatal(err)
 	}
 	body, _ := os.ReadFile(out + "/BUILD.bazel")
-	report, _ := os.ReadFile(out + "/report.json")
 	if !strings.Contains(string(body), `args = ["$(rootpath in.txt)"]`) || !strings.Contains(string(body), `"DIR": TEST_DIRECTORY`) {
 		t.Errorf("unexpected output:\n%s", body)
 	}
-	if !strings.Contains(string(report), "it needs to fail") {
-		t.Errorf("unexpected report:\n%s", report)
+	if !strings.Contains(string(body), "must_fail = True") {
+		t.Errorf("the test that needs to fail is another one:\n%s", body)
 	}
 }

@@ -88,6 +88,8 @@ type processes struct {
 	versions map[string][]version
 	// tainted has the files that depend on the output of a stand-in.
 	tainted map[string]bool
+	// simulated has those that depend on a program that a test runs.
+	simulated map[string]bool
 	// outsiders are tainted files that something else than a step read.
 	outsiders map[string]bool
 	// programs maps the paths of programs to their targets.
@@ -400,7 +402,7 @@ func (p *processes) collect(r *generatingRule, s *step) error {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if p.tainted[a.Path] {
+		if p.lacks(a.Path) {
 			if _, err := p.rule(a.Path); err != nil {
 				return err
 			}
@@ -565,6 +567,7 @@ func (p *processes) addRules(pkg *ir.Package) []string {
 			}
 		}
 	}
+	p.tree.findCommandTests()
 	needed = append(needed, p.addWanted(used)...)
 	for _, name := range sortedNames(used) {
 		if _, err := p.rule(name); err != nil {

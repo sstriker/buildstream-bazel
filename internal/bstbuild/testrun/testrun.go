@@ -31,6 +31,8 @@ type Baseline struct {
 
 // Run is how something runs a program of the project.
 type Run struct {
+	// Process is the number of the process.
+	Process   int      `json:"pid"`
 	Program   string   `json:"program"`
 	Args      []string `json:"args"`
 	Directory string   `json:"directory"`
@@ -40,7 +42,7 @@ type Run struct {
 	Name string `json:"name,omitempty"`
 	// OnlyTest is whether the program got linked in order to run the tests.
 	OnlyTest bool `json:"only_test"`
-	// Unsupported is why no rule for tests can do the same.
+	// Unsupported is why cc_test() can't do the same.
 	Unsupported string `json:"unsupported,omitempty"`
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,6 +57,7 @@ func (l *lowerer) addTests(pkg *ir.Package, targets []namedTarget, report *Repor
 		}
 	}
 	var tests []testrules.Test
+	var commands []testrules.Command
 	for _, t := range l.intro.Tests {
 		program := ""
 		if len(t.Cmd) > 0 {
@@ -63,26 +65,31 @@ func (l *lowerer) addTests(pkg *ir.Package, targets []namedTarget, report *Repor
 				program = programs[filepath.ToSlash(rel)]
 			}
 		}
-		if reason := t.unsupported(program, l.opts.BuildDir); reason != "" {
-			report.Tests = append(report.Tests, Refusal{Target: t.Name, Code: unsupportedMesonTest, Message: reason})
+		if len(t.Cmd) == 0 {
+			report.Tests = append(report.Tests, Refusal{Target: t.Name, Code: unsupportedMesonTest, Message: "it doesn't have a command"})
 			continue
 		}
-		test := testrules.Test{Name: t.Name, Program: program, Args: t.Cmd[1:], Env: t.Env, Tags: t.tags()}
-		if t.Timeout <= 0 {
-			test.Timeout = 24 * time.Hour // As Bazel's longest one.
-		} else if t.Timeout != defaultTestTimeout {
-			test.Timeout = time.Duration(t.Timeout) * time.Second
-		}
+		var data []string
 		for _, id := range t.Depends {
 			for _, label := range labels[id] {
 				if label != ":"+program {
-					test.Data = append(test.Data, label)
+					data = append(data, label)
 				}
 			}
 		}
-		tests = append(tests, test)
+		if t.needsCommand(program, l.opts.BuildDir) {
+			commands = append(commands, testrules.Command{
+				Name: t.Name, Arguments: t.Cmd, Directory: t.Workdir, Env: t.Env, Data: data,
+				MustFail: t.shouldFail, Timeout: t.timeout(), Tags: t.tags(),
+			})
+			continue
+		}
+		tests = append(tests, testrules.Test{Name: t.Name, Program: program, Args: t.Cmd[1:], Env: t.Env, Data: data, Timeout: t.timeout(), Tags: t.tags()})
 	}
-	testrules.Add(pkg, tests, paths, keep)
+	used := maps.Clone(keep)
+	rules := testrules.AddCommands(pkg, commands, paths, used)
+	testrules.Add(pkg, tests, paths, used)
+	pkg.Targets = append(pkg.Targets, rules...)
 	for _, t := range pkg.Targets {
 		if installed, known := keep[t.Name]; anyInstalled && t.Kind == ir.KindCCBinary && known && !installed {
 			report.NotInstalled = append(report.NotInstalled, t.Name)
@@ -90,17 +97,21 @@ func (l *lowerer) addTests(pkg *ir.Package, targets []namedTarget, report *Repor
 	}
 }
 
-// unsupported returns why there can't be a rule for a test, if that is so.
-func (t Test) unsupported(program, buildDir string) string {
+// needsCommand returns whether cc_test() can't run a test, as that isn't just a program that
+// gets built.
+func (t Test) needsCommand(program, buildDir string) bool {
+	return program == "" || t.shouldFail || t.Workdir != "" && filepath.Clean(t.Workdir) != buildDir
+}
+
+// timeout returns that of a test, or zero if it is what tests normally have.
+func (t Test) timeout() time.Duration {
 	switch {
-	case program == "":
-		return "it isn't a program that gets built which runs it"
-	case t.shouldFail:
-		return "it needs to fail"
-	case t.Workdir != "" && filepath.Clean(t.Workdir) != buildDir:
-		return "it runs in another directory"
+	case t.Timeout <= 0:
+		return 24 * time.Hour // As Bazel's longest one.
+	case t.Timeout == defaultTestTimeout:
+		return 0
 	}
-	return ""
+	return time.Duration(t.Timeout) * time.Second
 }
 
 func (t Test) tags() []string {

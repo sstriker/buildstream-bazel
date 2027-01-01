@@ -63,18 +63,18 @@ func Add(pkg *ir.Package, tests []Test, paths Paths, keep map[string]bool) {
 			result = append(result, paths.rule(target, registered[0]))
 			continue
 		}
-		code, program := split(target, unused(target.Name+"_code", taken))
+		code, program := split(target, Unused(target.Name+"_code", taken))
 		result = append(result, code)
 		if remains {
 			result = append(result, program)
 		}
 		for _, t := range registered {
 			test := program
-			test.Name = ruleName(t.Name)
+			test.Name = RuleName(t.Name)
 			if taken[test.Name] {
 				test.Name += "_test"
 			}
-			test.Name = unused(test.Name, taken)
+			test.Name = Unused(test.Name, taken)
 			result = append(result, paths.rule(test, t))
 		}
 	}
@@ -142,20 +142,25 @@ func (p Paths) rule(target ir.Target, t Test) ir.Target {
 		target.TestEnv = append(target.TestEnv, name+"="+p.translate(t.Env[name], files, directories))
 	}
 	for _, directory := range sliceutil.SortedKeys(directories) {
-		if p.hasData(directory) {
-			target.TestDataGlobs = append(target.TestDataGlobs, path.Join(directory, "**"))
+		if pattern := path.Join(directory, "**"); p.HasData(pattern) {
+			target.TestDataGlobs = append(target.TestDataGlobs, pattern)
 		}
 	}
 	for _, file := range sliceutil.SortedKeys(files) {
 		// Bazel doesn't accept having the same file twice.
-		if !slices.ContainsFunc(target.TestDataGlobs, func(pattern string) bool {
-			directory := strings.TrimSuffix(pattern, "**")
-			return isData(file) && !strings.HasPrefix(file, ":") && strings.HasPrefix(file, directory)
-		}) {
+		if !slices.ContainsFunc(target.TestDataGlobs, func(pattern string) bool { return Matches(pattern, file) }) {
 			target.TestData = append(target.TestData, file)
 		}
 	}
 	return target
+}
+
+// Matches returns whether a pattern for files of a directory has one. That ends in ** if it has
+// those of others below that too.
+func Matches(pattern, file string) bool {
+	directory, recursive := strings.CutSuffix(pattern, "**")
+	rest, ok := strings.CutPrefix(file, strings.TrimSuffix(directory, "*"))
+	return ok && isData(file) && !strings.HasPrefix(file, ":") && (recursive || !strings.Contains(rest, "/"))
 }
 
 // isData returns whether a pattern for the files of a directory has one.
@@ -166,11 +171,19 @@ func isData(file string) bool {
 	})
 }
 
-// hasData returns whether a directory has files that aren't code.
-func (p Paths) hasData(directory string) bool {
+// HasData returns whether a pattern matches files that aren't code.
+func (p Paths) HasData(pattern string) bool {
 	found := false
-	_ = filepath.WalkDir(filepath.Join(p.Source, directory), func(name string, entry os.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() && isData(filepath.ToSlash(name)) {
+	directory, recursive := strings.CutSuffix(pattern, "**")
+	directory = filepath.Join(p.Source, strings.TrimSuffix(directory, "*"))
+	_ = filepath.WalkDir(directory, func(name string, entry os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+		case entry.IsDir():
+			if !recursive && name != directory {
+				return filepath.SkipDir
+			}
+		case isData(filepath.ToSlash(name)):
 			found = true
 			return filepath.SkipAll
 		}
@@ -280,13 +293,15 @@ func quote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-var notInNames = regexp.MustCompile(`[^\w.+=,@~/-]+`)
+var notInNames = regexp.MustCompile(`[^\w.+-]+`)
 
-func ruleName(name string) string {
-	return strings.Trim(notInNames.ReplaceAllString(name, "_"), "_/")
+// RuleName returns a name for a rule that is like that of a test.
+func RuleName(name string) string {
+	return strings.Trim(notInNames.ReplaceAllString(name, "_"), "_.+-")
 }
 
-func unused(name string, taken map[string]bool) string {
+// Unused returns a name that isn't taken, and adds that to the others.
+func Unused(name string, taken map[string]bool) string {
 	candidate := name
 	for i := 2; taken[candidate]; i++ {
 		candidate = name + "_" + strconv.Itoa(i)

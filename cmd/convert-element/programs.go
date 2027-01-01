@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	programRule = regexp.MustCompile(`(?ms)^(?:cc|rust)_(binary|test)\(\n    name = "([^"]+)",\n.*?^\)\n`)
+	programRule = regexp.MustCompile(`(?ms)^(?:cc|rust|command)_(binary|test)\(\n    name = "([^"]+)",\n.*?^\)\n`)
 	tagsList    = regexp.MustCompile(`(?m)^    tags = \[`)
 )
 

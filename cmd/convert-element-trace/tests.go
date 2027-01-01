@@ -55,9 +55,14 @@ func (t *builtTree) addTests(pkg *ir.Package, sources string) []refusal {
 	var tests []testrules.Test
 	var refused []refusal
 	seen := map[string]bool{}
+	commands := t.stepsOfCommandTests()
 	for _, r := range t.tests {
 		output := t.testOutput(r)
 		if output == "" {
+			continue
+		}
+		if s := t.stepOf(r); s != nil && (commands[s] || r.Unsupported != "") {
+			// There is a rule or refusal for the whole command.
 			continue
 		}
 		program := programs[output]
@@ -72,8 +77,13 @@ func (t *builtTree) addTests(pkg *ir.Package, sources string) []refusal {
 			refused = append(refused, refusal{Output: output, Reason: reason})
 		}
 	}
+	for _, test := range t.commandTests {
+		for name := range test.programs {
+			keep[name] = true
+		}
+	}
 	testrules.Add(pkg, tests, paths, keep)
-	return refused
+	return append(refused, t.addCommandTests(pkg)...)
 }
 
 // testPrograms maps the paths of programs to the names of their targets.

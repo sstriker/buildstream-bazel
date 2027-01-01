@@ -95,9 +95,9 @@ transition cleanly.
     at once, Bonanza only reports one failure, even with `--keep_going`, and doesn't
     compile anything if one of them can't be loaded. `@analyzed_sdk` finds the latter
     without compiling.
-  - Convert tests that are scripts, need to fail, get input or need to run in some directory,
-    for which `cc_test()` doesn't suffice. `refused_tests` in `conversion/report.json` lists
-    them. With Autotools and Make, many projects only have such tests.
+  - Convert tests of CMake projects that are scripts, need to fail or run in some directory.
+    `command_test()` can have these, like it does for the other build systems. With Autotools
+    and Make, elements still need to be listed in `tests` of `needed.json` to get any tests.
   - Have the elements as actions (`@action_sdk`) run tests.
   - Have converted targets be more like what a person would write. `not_idiomatic` in
     `conversion.json` lists what the audit finds. What is left:

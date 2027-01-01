@@ -81,16 +81,28 @@ Tests have rules as well, which `bonanza_bazel test` runs:
 | Build system | What becomes a test | What doesn't |
 | --- | --- | --- |
 | CMake | `add_test()` of a program that it builds | Scripts |
-| Meson | `test()` of a program that it builds | Scripts, `should_fail`, `workdir` |
+| Meson | `test()` | |
 | Cargo | What `cargo test` runs | Examples in documentation |
-| Autotools, Make | What `make check` or `make test` runs directly | Scripts, and what scripts or pipelines run |
+| Autotools, Make | Commands of `make check` or `make test` that run programs of the project | Commands that don't, unless Automake has them as tests |
 
-A project with a program that needs to fail or start in some directory has no rule
-for that, as `cc_test()` can't express it. `refused_tests` in the report of a conversion
-lists these. Tests that look for files in the current directory fail, since
-that is not where Bazel puts those of an external repository. The same goes for Rust code
-that uses `CARGO_MANIFEST_DIR` while it runs, and tests that exit with status 77 to tell that
-they got skipped.
+Programs that run by themselves become `cc_test()`. Scripts, and commands that compare
+output, need to fail, or have to start in some directory, become `command_test()`. That rule
+of `rules_buildstream_bazel` runs the command in a copy of the part of the tree that it
+uses:
+
+    command_test(
+        name = "compare",
+        command = "./tool 5 | cmp - expected",
+        data = ["t/expected"],
+        directory = "t",
+        programs = {":tool": "t/tool"},
+    )
+
+`refused_tests` in the report of a conversion lists the ones that there is no rule for.
+With `cc_test()`, tests that look for files in the current directory fail, since that is not
+where Bazel puts those of an external repository. The same goes for Rust code that uses
+`CARGO_MANIFEST_DIR` while it runs, and tests that exit with status 77 to tell that they got
+skipped.
 
 ## Elements of freedesktop-sdk
 
@@ -264,8 +276,11 @@ built to find out how. So do the compilers themselves, which mostly use what the
    The key `tests` lists elements that use Autotools or Make and for which to convert tests too.
    After the dry run of the build, `make check` (or `make test`) then runs in the same way, with
    the same directories and variables. Placeholders write how something runs them rather than
-   run. Programs that Make runs without the help of a script become `cc_test()`. Like with other
-   build systems, these don't start in the directory of the project. Bazel gives them symlinks to
+   run. Programs that Make just runs become `cc_test()`, and commands that do more than that
+   `command_test()`. The record of what processes did tells which files such a command needs. As
+   scripts can end early if programs don't write anything, it also gets other files of the
+   directory of a script, and programs that this mentions. Like with other build systems,
+   `cc_test()` doesn't start in the directory of the project. Bazel gives them symlinks to
    their data, which matters to the tests of `file`, for example.
 
    See `internal/bstbuild/partial.go`. `@freedesktop_sdk` still builds elements with all of the

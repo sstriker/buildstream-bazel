@@ -29,8 +29,8 @@ type process struct {
 	Directory string   `json:"cwd,omitempty"`
 	Program   string   `json:"program,omitempty"`
 	Arguments []string `json:"argv,omitempty"`
-	// Environment has the variables of processes that make started, for as far
-	// as they differ from those of the command that got traced.
+	// Environment has the variables of processes that make started, and of the
+	// script with which Automake runs a test, for as far as they differ from those of the command that got traced.
 	Environment map[string]string `json:"environment,omitempty"`
 	// Files has what it did to files below the source root, in order.
 	Files []fileAccess `json:"files,omitempty"`
@@ -187,7 +187,7 @@ func (r *processRecorder) executed(pid int, st *pidState) {
 	if r.environment == nil {
 		r.environment = environmentOf(pid)
 	}
-	if parent := r.starter(p); parent != nil && isMake(parent.Program) {
+	if parent := r.starter(p); parent != nil && isMake(parent.Program) || isTestDriver(st.execArgv) {
 		p.Environment = changes(r.environment, environmentOf(pid))
 	}
 }
@@ -201,6 +201,12 @@ func (r *processRecorder) starter(p *process) *process {
 		}
 	}
 	return nil
+}
+
+// isTestDriver returns whether a command runs the script that Automake has for that. What starts
+// it can set variables for a test.
+func isTestDriver(arguments []string) bool {
+	return slices.ContainsFunc(arguments[:min(2, len(arguments))], func(a string) bool { return filepath.Base(a) == "test-driver" })
 }
 
 func isMake(program string) bool {

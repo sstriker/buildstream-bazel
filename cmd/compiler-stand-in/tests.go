@@ -126,7 +126,7 @@ func (s *standIn) recordTest(path string) (bool, error) {
 			return false, nil
 		}
 	}
-	r := testrun.Run{Program: path, Args: append([]string{}, os.Args[1:]...), Directory: cwd, Environment: changedVariables(baseline.Environment, os.Environ())}
+	r := testrun.Run{Process: os.Getpid(), Program: path, Args: append([]string{}, os.Args[1:]...), Directory: cwd, Environment: changedVariables(baseline.Environment, os.Environ())}
 	if info, err := os.Stat(path); err == nil {
 		r.OnlyTest = info.ModTime().UnixNano() >= baseline.Started
 	}

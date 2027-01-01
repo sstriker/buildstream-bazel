@@ -36,6 +36,8 @@ import (
 type builtTree struct {
 	// tests has what a dry run of these found out.
 	tests []testrun.Run
+	// commandTests are those that run a command like that of a recipe.
+	commandTests []*commandTest
 
 	// root is the absolute path of the tree.
 	root string
@@ -1419,7 +1421,8 @@ func (t *builtTree) internalHeaders(reads []string, compiled, forced map[string]
 	}
 	reads = slices.DeleteFunc(sliceutil.SortedUnique(slices.Concat(reads, sortedNames(forced))), func(p string) bool {
 		info, err := os.Stat(filepath.Join(t.root, p))
-		return err != nil || !info.Mode().IsRegular()
+		// Libtool's script to run a program doesn't have an extension either.
+		return err != nil || !info.Mode().IsRegular() || t.processes != nil && t.processes.programs[p] != ""
 	})
 	t.makeIncludesRelative(reads)
 	included, parents := t.includedNames(reads)

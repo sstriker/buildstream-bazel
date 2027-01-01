@@ -57,7 +57,7 @@ The things you actually run.
 |---|---|
 | `internal/bstbuild` | What builds and converts elements of BuildStream projects. Programs only import the packages below it that they need. |
 | `internal/buildfile` | Adjusts the `BUILD` files that converters write. |
-| `internal/testrules` | Rules for what a build system runs as a test. Meson tells what that is, and `internal/bstbuild/testrun` finds out by a dry run of `make check`. |
+| `internal/testrules` | Rules for what a build system runs as a test. Meson tells what that is, and `internal/bstbuild/testrun` finds out by a dry run of `make check`. Tests that aren't just a program use `command_test()` of `rules_buildstream_bazel`. |
 | `internal/testtree` | Directories for tests. |
 | `internal/cas` | CAS client + packer + tree (REAPI CAS + ActionCache surface). |
 | `internal/manifest` | Imports-manifest schema; cross-element name → Bazel label resolver. |

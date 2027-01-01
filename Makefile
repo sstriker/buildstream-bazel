@@ -414,6 +414,7 @@ RENDER_GATES = \
 	scripts/meta-cmake-build-tree-recipe-file-copy.sh \
 	scripts/meta-cmake-file-download-http.sh \
 	scripts/meta-cmake-cc-hash.sh \
+	scripts/meta-command-test.sh \
 	scripts/meta-cmake-todos-coverage.sh \
 	scripts/meta-intent-capture-lens.sh \
 	scripts/meta-cmake-comment-carrying.sh \

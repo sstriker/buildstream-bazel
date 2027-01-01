@@ -149,6 +149,9 @@ func nativeRuleExpr(t ir.Target) (*build.CallExpr, error) {
 			r.SetAttr(a.Name, strExpr(a.Str))
 		}
 	}
+	if t.TestTimeout > 0 {
+		r.SetAttr("timeout", strExpr(formatBazelTimeout(t.TestTimeout)))
+	}
 	return call, nil
 }
 
