@@ -1192,6 +1192,40 @@ built, so `llvm-full` has every backend and program of LLVM, Clang and LLD.
 The lenses that compare the build to what CMake does (compile database, symbols, ELF files),
 and the ones for intent and narrowing, are only part of `run-survey.sh` so far.
 
+## Comparing two versions of the converter
+
+A change of the converter for one project can break another. `cmd/compare-conversions` finds
+most of that without building anything. It converts the projects of `bonanza/MODULE.bazel`
+twice, with the converter of a commit and with the one in the working tree, and compares the
+BUILD files:
+
+```sh
+go run ./cmd/compare-conversions                      # uncommitted changes, all projects
+go run ./cmd/compare-conversions protobuf grpc        # only some
+go run ./cmd/compare-conversions -base origin/main    # a whole branch
+go run ./cmd/compare-conversions -keep /tmp/c fmt     # then: diff -r /tmp/c/base /tmp/c/changed
+```
+
+These are regressions, for which it fails:
+
+- a project no longer converts
+- code includes a header, but its target no longer gets that, or not the include directory
+  for it. This also finds headers of other projects: grpc needs what protobuf passes on.
+  Select both projects for that.
+- a label has no target or file
+
+It lists other differences for you to check, as these can be what the change is for: targets
+that are gone, code that no target compiles any more, include directories that libraries no
+longer pass on, and new entries in the list of what is left to do.
+
+It doesn't know whether the code compiles, or whether a program links. So a build of the
+corpus remains necessary for larger changes. Include directives that a macro makes, and
+headers of libraries outside of the corpus, aren't checked either.
+
+Results are kept in the cache directory of the user, such that a second run only converts with
+the changed converter. Projects that need a library which this computer doesn't have fail with
+both versions, which the output mentions.
+
 ## Multi-platform survey (platform/arch `select()`)
 
 A single cmake configure sees only the platform it ran on — an

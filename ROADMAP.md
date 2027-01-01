@@ -207,12 +207,6 @@ transition cleanly.
   Needs a way for an action to have files provided on demand, or a conversion
   that can be interrupted and resumed cheaply.
 
-- **Compare what two versions of the converter produce for the corpus.** A change of the
-  converter for one project can break another, which only a build of the whole corpus
-  shows. A fast check would convert every project with the version on `main` and with the
-  new one, and list headers that sources include and no longer get, labels that don't
-  exist, and include directories that libraries no longer pass on.
-
 - **Faithful SHARED-library conversion (`cc_shared_library`) — remaining:
   edge cases.** The WHOLE POINT of shared is FIDELITY —
   to build what cmake would actually build (the survey forces

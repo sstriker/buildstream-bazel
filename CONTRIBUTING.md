@@ -19,7 +19,9 @@ Decide based on what you touched:
 | `internal/recognize/` | `go test ./internal/recognize/ ./converter/internal/lower/` (install bison, flex, gperf, help2man and texinfo, or it skips the comparison with these), `scripts/meta-cmake-protoc-recognize.sh` and `scripts/meta-cmake-recognizer-starlark.sh` |
 | `cmd/convert-element-trace/` | `go test ./cmd/convert-element-trace/...` plus the autotools render gates |
 | `cmd/audit-narrowing/`, `internal/readpaths/`, `internal/tracenorm/reads.go`, `converter/internal/ninja/configure_reads.go`, `cmd/write-a/expected_drift.go`, `scripts/audit-narrowing-walk.sh`, `scripts/meta-audit-narrowing.sh` | `go test ./cmd/audit-narrowing/... ./internal/readpaths/... ./internal/tracenorm/... ./converter/internal/ninja/...` plus `make e2e-audit-narrowing` (the soft-launch CI gate; recipe in [`docs/design/narrowing-audit.md`](docs/design/narrowing-audit.md)) |
-| `converter/...` (cmake-side) | `go test ./converter/...` (unit), `make e2e-hello-world` (needs cmake) |
+| `converter/...` (cmake-side) | `go test ./converter/...` (unit), `make e2e-hello-world` (needs cmake), and `go run ./cmd/compare-conversions` before committing: it converts the corpus with the old and the new converter and fails for regressions (see [the survey](docs/survey-corpus.md#comparing-two-versions-of-the-converter)) |
+| `cmd/convert-cmake-project/`, `bonanza/MODULE.bazel` | `go test ./cmd/convert-cmake-project/ ./cmd/compare-conversions/`, and `go run ./cmd/compare-conversions` |
+| `internal/buildgraph/`, `cmd/compare-conversions/` | `go test ./internal/buildgraph/ ./cmd/compare-conversions/` |
 | `Makefile` / `scripts/` | the script(s) you touched, plus run their `make e2e-meta-*` target if it exists |
 | Anything in `docs/` | nothing. CI's docs jobs render via GitHub markdown. |
 
