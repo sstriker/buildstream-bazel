@@ -146,26 +146,28 @@ func resolveImportedToolPath(p string, imports *manifest.Resolver, hostPrefix st
 
 // liftKeyedToolToken handles the `VAR=<tool-path>` form — a custom command
 // passing the tool as a cmake -D arg (VTK's `-DEXE_SQLITE3=bin/Debug/sqlitebin`,
-// where libproj hardcodes `$<TARGET_FILE:VTK::sqlitebin>`). Splits on the first
-// `=` and lifts the value when it names a converted target's artifact, an
+// where libproj hardcodes `$<TARGET_FILE:VTK::sqlitebin>`), or as a plugin
+// (`--plugin=protoc-gen-grpc=<tool-path>`). Splits on an `=` and lifts the value when it names a converted target's artifact, an
 // imported IMPORTED_LOCATION, or a manifest tool — keeping the `VAR=` prefix.
 // Returns (prefix, in-tree target name OR "", imported/tool label OR "", ok):
 // exactly one of name/label is set when ok.
 func liftKeyedToolToken(tok string, artifactToName map[string]string, execArtifacts map[string]bool, imports *manifest.Resolver, resolveImported func(string) (string, bool)) (prefix, name, label string, ok bool) {
-	eq := strings.IndexByte(tok, '=')
-	if eq < 0 {
-		return "", "", "", false
-	}
-	prefix = tok[:eq+1]
-	val := strings.TrimPrefix(tok[eq+1:], "./")
-	if n, has := artifactToName[val]; has && val != "" && execArtifacts[val] {
-		return prefix, n, "", true
-	}
-	if l, has := resolveImported(tok[eq+1:]); has {
-		return prefix, "", l, true
-	}
-	if l, has := imports.LookupTool(val); has && val != "" {
-		return prefix, "", l, true
+	// Not only the first `=`: protoc takes `--plugin=<name>=<tool-path>`.
+	for i := 0; i < len(tok); i++ {
+		if tok[i] != '=' || i+1 == len(tok) {
+			continue
+		}
+		prefix, raw := tok[:i+1], tok[i+1:]
+		val := strings.TrimPrefix(raw, "./")
+		if n, has := artifactToName[val]; has && execArtifacts[val] {
+			return prefix, n, "", true
+		}
+		if l, has := resolveImported(raw); has {
+			return prefix, "", l, true
+		}
+		if l, has := imports.LookupTool(val); has {
+			return prefix, "", l, true
+		}
 	}
 	return "", "", "", false
 }

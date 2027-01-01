@@ -109,6 +109,13 @@ func TestRewriteToolFromTarget(t *testing.T) {
 			wantTools: []string{":llvm-min-tblgen"},
 		},
 		{
+			// protoc names its plugins as --plugin=<name>=<path>.
+			name:      "executable behind a second = lifts",
+			in:        "echo --plugin=gen=./bin/llvm-min-tblgen",
+			wantCmd:   "echo --plugin=gen=$(location :llvm-min-tblgen)",
+			wantTools: []string{":llvm-min-tblgen"},
+		},
+		{
 			// A LIBRARY artifact embedded in an arg must NOT be lifted — it's
 			// not a runnable tool (a linker flag / data path), so the gate
 			// keys on execArtifacts.
