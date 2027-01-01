@@ -1,1 +1,2 @@
-int foo(void) { return 42; }
+int base(void);
+int foo(void) { return base(); }

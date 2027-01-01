@@ -63,7 +63,12 @@ printf '%s\n' "$(attr_block '^    name = "app"')" | grep -qF 'dynamic_deps = [":
     || fail "transitive consumer (app -> mid -> foo) not wired to the shared .so"
 printf '%s\n' "$(attr_block '^    name = "app_test"')" | grep -qF 'dynamic_deps = [":foo_shared"]' \
     || fail "test consumer not wired to the shared .so"
-# 3. No convert-time build dir leaks into linkopts: cmake files its auto
+# 3. A static lib that's in the .so and in a program that uses it is allowed to be.
+printf '%s\n' "$(attr_block '^    name = "base"')" | grep -qF '"LINKABLE_MORE_THAN_ONCE"' \
+    || fail "base is linked into foo and direct_app, but not tagged LINKABLE_MORE_THAN_ONCE"
+printf '%s\n' "$(attr_block '^    name = "mid"')" | grep -qF 'LINKABLE_MORE_THAN_ONCE' \
+    && fail "mid is only linked once into a program, but tagged LINKABLE_MORE_THAN_ONCE"
+# 4. No convert-time build dir leaks into linkopts: cmake files its auto
 #    build-tree rpath under the "libraries" role (bypassing the flags-role
 #    reanchor), so a regression would re-leak `-Wl,-rpath,/tmp/...`. The .so
 #    rides runfiles with Bazel's own $ORIGIN rpath, so the absolute path is
@@ -93,7 +98,7 @@ fi
 
 ws="$work_dir/ws"
 mkdir -p "$ws"
-cp "$fixture"/foo.c "$fixture"/mid.c "$fixture"/main.c "$fixture"/direct_main.c "$ws/"
+cp "$fixture"/base.c "$fixture"/foo.c "$fixture"/mid.c "$fixture"/main.c "$fixture"/direct_main.c "$ws/"
 cp "$build" "$ws/BUILD.bazel"
 cat > "$ws/MODULE.bazel" <<'EOF'
 module(name = "sharedlib", version = "0.0.0")

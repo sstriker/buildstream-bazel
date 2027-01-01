@@ -2587,6 +2587,7 @@ func assembleLoweredPackage(pkg *ir.Package, r *fileapi.Reply, g *ninja.Graph, o
 	// the split emit relabels DynamicDeps cross-package like it does deps.
 	if opts.EmitSharedLibraries {
 		wireDynamicDeps(pkg)
+		markLinkedMoreThanOnce(pkg)
 	}
 	// Make every cc_test name a valid Bazel identifier before anything
 	// else looks at it: CTest registers tests with hierarchical names
