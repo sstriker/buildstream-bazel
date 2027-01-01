@@ -155,6 +155,7 @@ func readNames(file string) (map[string]bool, error) {
 
 func (d *dryRun) execute() error {
 	failure := d.runWithoutCompiling()
+	d.Log("Ran commands")
 	if d.root == "" {
 		// It didn't get to the commands of this element.
 		var err error
@@ -173,6 +174,7 @@ func (d *dryRun) execute() error {
 	if needed, err := d.ReportNeeded(); needed || needsSources || err != nil {
 		return err
 	}
+	d.Log("Read traces")
 	if converted, err := d.convertPrograms(); converted || err != nil {
 		return err
 	}
@@ -233,6 +235,7 @@ func (d *dryRun) runWithoutCompiling() error {
 			return err
 		}
 		d.copied = copied
+		d.Log("Applied what configuring changed")
 		maps.DeleteFunc(d.narrowed, func(name string, _ bool) bool { return written[name] })
 		d.commands = d.commands[d.Options.Element.Configure:]
 	}

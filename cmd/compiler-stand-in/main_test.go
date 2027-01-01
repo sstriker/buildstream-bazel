@@ -425,11 +425,15 @@ func TestTool(t *testing.T) {
 	t.Run("kept", func(t *testing.T) {
 		// Others still lack their contents.
 		p := start(t, "other.c\n")
+		p.write("../kept", "main.c\nunused.c\n")
 		if output, err := p.run("sh", "-c", "make && ./main"); err != nil {
 			t.Fatalf("%v: %s", err, output)
 		}
 		if p.read("../state/stand_ins") != "" || p.read("ran") != "" {
 			t.Error("the actual program didn't run")
+		}
+		if got := p.read("../state/used_sources"); got != "main.c\n" {
+			t.Errorf("used_sources has %q", got)
 		}
 		if _, err := os.Stat(filepath.Join(p.root, "ran")); err != nil {
 			t.Error(err)

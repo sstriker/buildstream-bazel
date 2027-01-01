@@ -170,6 +170,7 @@ func Main(execute func(c *Conversion) error) {
 		defer os.RemoveAll(c.Temporary())
 		defer os.RemoveAll(c.Stage.Root)
 		err = execute(c)
+		c.Log("Done")
 		if err == nil || isDueToWorker(err) {
 			return err
 		}

@@ -136,7 +136,9 @@ func (c *configuration) execute() error {
 	if c.started, err = c.now(); err != nil {
 		return err
 	}
+	c.Log("Listed files")
 	failure := c.runCommands()
+	c.Log("Ran commands")
 	if err := c.CollectMessages(nil); err != nil {
 		return err
 	}
@@ -145,6 +147,7 @@ func (c *configuration) execute() error {
 	if err != nil {
 		return err
 	}
+	c.Log("Found changes")
 	// Either is why commands may fail, but don't need to.
 	needsContents, err := c.reportContents()
 	if err != nil {

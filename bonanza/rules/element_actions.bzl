@@ -15,6 +15,7 @@ BstElementInfo = provider(
         "attempts": "Outputs of narrow-sources and of all attempts to convert it, or None.",
         "configured": "The same for the attempts to configure it, if it has a separate command for that.",
         "interface": "The same with placeholders for what needs to be built, or None if there is no such thing.",
+        "times": "Files in which each attempt tells what took how long.",
         "steps": "What element_tests() uses of a converted_element(), or None.",
     },
 )
@@ -34,7 +35,7 @@ _EXECUTION_REQUIREMENTS = {"no-sandbox": "1"}
 def _prebuilt_element_impl(ctx):
     return [
         DefaultInfo(files = depset([ctx.file.artifact])),
-        BstElementInfo(artifact = ctx.file.artifact, attempts = None, configured = [], interface = None, steps = None),
+        BstElementInfo(artifact = ctx.file.artifact, attempts = None, configured = [], interface = None, steps = None, times = []),
     ]
 
 prebuilt_element = rule(
@@ -117,6 +118,8 @@ def _convert(ctx, tested):
     def inputs_of(programs):
         return programs.attempts + [programs.artifact] if programs and programs.artifact else []
 
+    times = []
+
     def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False):
         """Runs a program until it has what it needs.
 
@@ -148,6 +151,7 @@ def _convert(ctx, tested):
                     given,
                 )
             output = directory("{}_{}".format(kind, i))
+            times.append(ctx.actions.declare_file("{}/{}_{}.times".format(name, kind, i)))
             file = options("{}_inputs_{}".format(kind, i), {
                 "configured": [c.path for c in configured],
                 "converter": converter.path if converter else "",
@@ -170,13 +174,14 @@ def _convert(ctx, tested):
                 "programs": programs and {"artifact": programs.artifact.path if programs.artifact else "", "attempts": [a.path for a in programs.attempts]},
                 "rootfs": rootfs,
                 "sources": sources.path if sources else "",
+                "times": times[-1].path,
             })
             run(
                 kind.capitalize(),
                 ctx.file._convert_in_steps,
                 ["attempt", file.path, output.path],
                 [file] + ([sources] if sources else []) + given + result + configured + plan + inputs_of(programs) + interfaces + (artifacts if has_all else prebuilt + known) + ctx.files._rootfs,
-                [output],
+                [output, times[-1]],
                 tools = [program, ctx.file._git] + tools + integration,
                 environment = ctx.attr.environment,
             )
@@ -370,6 +375,7 @@ def _convert(ctx, tested):
             plan = integration.get("plan"),
             programs = programs,
         ),
+        times = times,
     )
 
 def _converted_element_impl(ctx):
@@ -451,7 +457,7 @@ def _combined_element_impl(ctx):
             interface = combine("interface", ctx.file._filter_interface, [filtered], [], interface = filtered.path)
     return [
         DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, attempts = None, configured = [], interface = interface, steps = None),
+        BstElementInfo(artifact = artifact, attempts = None, configured = [], interface = interface, steps = None, times = []),
     ]
 
 # What rules for elements have in common.
@@ -525,11 +531,19 @@ tests. The other attributes are those of the converted_element().""",
 def _requested_sources_impl(ctx):
     output = ctx.actions.declare_file(ctx.label.name)
     info = ctx.attr.element[BstElementInfo]
+    options = ctx.actions.declare_file(ctx.label.name + ".json")
+    ctx.actions.write(options, json.encode({
+        "attempts": [a.path for a in info.attempts[1:]],
+        "configured": [c.path for c in info.configured],
+        "element": ctx.attr.element_name,
+        "narrowed": info.attempts[0].path,
+        "times": [t.path for t in info.times],
+    }))
     ctx.actions.run(
         mnemonic = "Requested",
-        arguments = ["needed", ctx.attr.element_name] + [a.path for a in info.attempts] + ["configured"] + [c.path for c in info.configured],
+        arguments = ["needed", options.path],
         executable = ctx.file._convert_in_steps,
-        inputs = info.attempts + info.configured,
+        inputs = [options] + info.attempts + info.configured + info.times,
         outputs = [output],
         progress_message = "Requested by {}".format(ctx.attr.element_name),
     )

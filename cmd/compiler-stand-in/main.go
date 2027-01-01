@@ -37,7 +37,7 @@
 //	state/     what this program stores
 //
 // If it needs one that is listed, it writes that to state/needed_sources and
-// fails. Those that it only looks for headers in are in state/opened. The placeholders that it
+// fails. If it needs one of kept, that is in state/used_sources. Those that it only looks for headers in are in state/opened. The placeholders that it
 // has a recipe change, in the place of objcopy, are in state/changed. If it fails
 // to compile a program, state/log and state/failed_links have the messages, and
 // the arguments of the linker, one per line. Placeholders for libraries depend

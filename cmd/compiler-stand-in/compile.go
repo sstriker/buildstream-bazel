@@ -254,8 +254,12 @@ func (s *standIn) listed(file string) map[string]bool {
 	return result
 }
 
-// needSource fails if a file that is to be compiled lacks its contents.
+// needSource fails if a file that is to be compiled lacks its contents. If it has these just
+// because of an earlier conversion, it lists that.
 func (s *standIn) needSource(path string) error {
+	if name := strings.TrimPrefix(path, s.root+"/"); s.keptSources()[name] {
+		return appendLines(s.state("used_sources"), name)
+	}
 	if !s.isNarrowed(path) {
 		return nil
 	}

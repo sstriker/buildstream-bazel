@@ -52,6 +52,7 @@ type findings struct {
 	ConfigureSources map[string][]string `json:"configure_sources"`
 	Needed           map[string][]string `json:"needed"`
 	Sources          map[string][]string `json:"sources"`
+	Times            map[string][]string `json:"times"`
 	Differences      map[string][]string `json:"differences"`
 }
 
@@ -133,6 +134,9 @@ func findSources(known map[string]json.RawMessage, names []string, elements map[
 		fmt.Printf("%s needs %d to configure it, of which %d were known\n", name, len(found.ConfigureSources[name]), len(configureSources[name]))
 		for _, attempt := range found.Attempts[name] {
 			fmt.Println("  it took another attempt after", attempt)
+		}
+		for _, step := range found.Times[name] {
+			fmt.Println("  slow:", step)
 		}
 		sources[name], configureSources[name] = found.Sources[name], found.ConfigureSources[name]
 		if _, ok := needed[name]; !ok {

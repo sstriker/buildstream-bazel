@@ -89,10 +89,8 @@ func (d *dryRun) eachLine(visit func(line []byte) error) error {
 
 // reportNeededSources writes the names of sources that something else than the stand-in uses.
 func (d *dryRun) reportNeededSources() (bool, error) {
-	needed := maps.Clone(d.copied)
-	if needed == nil {
-		needed = map[string]bool{}
-	}
+	needed := map[string]bool{}
+	maps.Copy(needed, d.copied)
 	names, err := lines(d.Directory + "/state/needed_sources")
 	if err != nil {
 		return false, err
@@ -124,7 +122,7 @@ func (d *dryRun) reportNeededSources() (bool, error) {
 			needed[name] = true
 		}
 	}
-	if err := d.addChanged(needed); err != nil {
+	if err := d.addChanged(needed, d.narrowed); err != nil {
 		return false, err
 	}
 	maps.DeleteFunc(needed, func(name string, _ bool) bool { return !d.narrowed[name] })
@@ -132,11 +130,32 @@ func (d *dryRun) reportNeededSources() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if err := d.addUsed(used); err != nil {
+		return false, err
+	}
 	maps.Copy(used, needed)
 	if err := pyjson.WriteFile(d.Output+"/used_sources.json", artifact.SortedKeys(used)); err != nil || len(needed) == 0 {
 		return false, err
 	}
 	return true, pyjson.WriteFile(d.Output+"/needed_sources.json", artifact.SortedKeys(needed))
+}
+
+// addUsed adds those of the kept sources that reading the trace doesn't tell about, for the
+// reasons that others are needed for.
+func (d *dryRun) addUsed(used map[string]bool) error {
+	names, err := lines(d.Directory + "/state/used_sources")
+	if err != nil {
+		return err
+	}
+	for name := range d.kept {
+		if d.copied[name] {
+			used[name] = true
+		}
+	}
+	for _, name := range names {
+		used[name] = true
+	}
+	return d.addChanged(used, d.kept)
 }
 
 // read returns those of the given sources that commands read, apart from some. The stand-in
@@ -163,8 +182,8 @@ func (d *dryRun) read(sources, except map[string]bool) (map[string]bool, error) 
 
 // addChanged adds those that commands change, as they are likely to retain the rest of
 // the code.
-func (d *dryRun) addChanged(needed map[string]bool) error {
-	for name := range d.narrowed {
+func (d *dryRun) addChanged(needed, sources map[string]bool) error {
+	for name := range sources {
 		if needed[name] || !artifact.IsFile(d.root+"/"+name) {
 			continue
 		}

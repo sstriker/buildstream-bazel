@@ -82,6 +82,8 @@ type AttemptInputs struct {
 	// Programs is for elements that run programs of their own, see the package dryrun. The
 	// one for the first of two dry runs is empty.
 	Programs *Programs `json:"programs"`
+	// Times is where to write what took how long. See the file times.go.
+	Times string `json:"times"`
 }
 
 // Programs has the outputs of the attempts of the first dry run, and the artifact with what
@@ -124,6 +126,11 @@ type attempt struct {
 
 // Attempt runs a program that converts or configures an element.
 func Attempt(in *AttemptInputs, output string, log *os.File) error {
+	if in.Times != "" {
+		if err := writeEmpty(in.Times); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(output, 0o755); err != nil {
 		return err
 	}
@@ -301,6 +308,9 @@ func (a *attempt) runProgram() error {
 	command := exec.Command(a.absolute(a.Program), arguments...)
 	command.Dir = a.work
 	output, err := command.CombinedOutput()
+	if timesErr := a.addTimes(output); timesErr != nil {
+		return timesErr
+	}
 	if err != nil {
 		// It is only of use then.
 		_, _ = a.log.Write(output)

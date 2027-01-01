@@ -5,7 +5,7 @@
 //	convert-in-steps attempt <inputs.json> <output>
 //	convert-in-steps combine <inputs.json> <output>
 //	convert-in-steps interface <output> <attempt>...
-//	convert-in-steps needed <element> <output of narrow-sources> <attempt>... [configured [<output of narrow-sources> <attempt>...]]
+//	convert-in-steps needed <inputs.json>
 //
 // The last one always fails, see [steps.Needed].
 package main
@@ -13,7 +13,6 @@ package main
 import (
 	"errors"
 	"os"
-	"slices"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/steps"
@@ -43,18 +42,18 @@ func run(command string, arguments []string, log *os.File) error {
 	case "interface":
 		return steps.Interface(arguments[1:], arguments[0])
 	case "needed":
-		attempts, configured := arguments[2:], []string(nil)
-		if i := slices.Index(attempts, "configured"); i >= 0 {
-			attempts, configured = attempts[:i], attempts[i+1:]
+		in := &steps.NeededInputs{}
+		if err := pyjson.ReadFile(arguments[0], in); err != nil {
+			return err
 		}
-		return steps.Needed(arguments[0], arguments[1], attempts, configured)
+		return steps.Needed(in)
 	}
 	return errors.New("the first argument has to be provide, attempt, combine, interface or needed")
 }
 
 func main() {
 	program.Main(func(log *os.File) error {
-		if len(os.Args) < 4 {
+		if len(os.Args) < 3 {
 			return errors.New("usage: convert-in-steps (provide|attempt|combine|interface|needed) arguments")
 		}
 		return run(os.Args[1], os.Args[2:], log)

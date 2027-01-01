@@ -210,8 +210,13 @@ func TestNeeded(t *testing.T) {
 	f.write("other/result/used_sources.json", `["x/1.c", "x/2.c", "x/3.c"]`)
 	f.write("configure_sources/kept.json", `["version.h"]`)
 	f.write("configure_0/result/needed_sources.json", `["b", "a", "c", "d", "e", "f"]`)
-	err := Needed("e.bst", "narrowed", append(f.attempts, "other"), []string{"configure_sources", "configure_0"})
-	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]}}>`; err == nil || err.Error() != want {
+	f.write("configure_1/result/failure.json", `{"tier": 1, "code": "not-configured-separately", "message": "no"}`)
+	f.write("convert_0.times", "[    1.0] + make\n[   20.5] + make install\n[   21.0] Done\n")
+	err := Needed(&NeededInputs{
+		Element: "e.bst", Narrowed: "narrowed", Attempts: append(f.attempts, "other"),
+		Configured: []string{"configure_sources", "configure_0", "configure_1"}, Times: []string{"convert_0.times"},
+	})
+	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c","configure_1, so each one configures it again: no"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]},"times":{"e.bst":["convert_0: 20 s from \"+ make\" to \"+ make install\""]}}>`; err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
 }

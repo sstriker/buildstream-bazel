@@ -418,7 +418,8 @@ go run ../cmd/update-needed -sources bootstrap/build/gcc-stage1.bst freedesktop_
 ```
 
 This also updates `configure_sources`, which is the same for the commands that configure the
-element. It prints after which attempts it took another one, and what these asked for.
+element. It prints after which attempts it took another one, and what these asked for. It also prints
+what took long, as Bonanza doesn't show the messages of actions that succeed.
 
 A build can't return files to clients of Bonanza. So this builds the target of the element in
 `@requested_sdk`, which always fails with an error that has the list. If `needed` doesn't have

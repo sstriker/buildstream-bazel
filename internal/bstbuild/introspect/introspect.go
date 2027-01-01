@@ -170,7 +170,11 @@ func (c *Conversion) stageSources() error {
 	if err := c.stageGit(root); err != nil {
 		return err
 	}
-	return files.SetTimes(root)
+	if err := files.SetTimes(root); err != nil {
+		return err
+	}
+	c.Log("Staged sources")
+	return nil
 }
 
 // stageGit has directories with a Git repository look like that. They only have one if
