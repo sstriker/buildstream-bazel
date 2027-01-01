@@ -120,7 +120,9 @@ jobs:
 
       - name: Install buildifier (for gazelle-roundtrip gate)
         run: |
-          go install github.com/bazelbuild/buildtools/buildifier@latest
+          # Pinned to go.mod's buildtools version: newer releases can need a
+          # newer Go than go.mod's.
+          go install github.com/bazelbuild/buildtools/buildifier@v0.0.0-20260319080235-05d2ebe49b0f
           # GOBIN defaults to $HOME/go/bin in setup-go; expose it
           # on PATH so the meta-gazelle-roundtrip.sh sub-shell
           # finds buildifier without an absolute-path probe.
