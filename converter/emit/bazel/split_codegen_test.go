@@ -71,7 +71,8 @@ func TestEmitSplit_PrivateGeneratedHeaders(t *testing.T) {
 	program.Kind = ir.KindCCBinary
 	// Searches the directory of coff as well, and doesn't tell that it needs headers from there.
 	inheriting := library("inheriting")
-	inheriting.Includes = []string{"gen/coff"}
+	inheriting.Includes = nil
+	inheriting.BuildIncludes = []string{"gen/coff", "gen/unused"}
 	inheriting.PrivateIncludes = []string{"gen/coff"}
 	inheriting.Deps = []string{":coff"}
 	other := library("other")

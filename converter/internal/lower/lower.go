@@ -4977,6 +4977,19 @@ func recordBuildDirInclude(irt *ir.Target, rel, umbrellaPrefix string, seenInc, 
 	}
 }
 
+// recordIncludeScope keeps track of PrivateIncludes. A directory of the source tree and one of
+// the build tree can have the same label, which is private only if both are (protobuf exports
+// src, and only searches the generated one itself).
+func recordIncludeScope(irt *ir.Target, dir string, private bool) {
+	isDir := func(d string) bool { return d == dir }
+	switch {
+	case !private:
+		irt.PrivateIncludes = slices.DeleteFunc(irt.PrivateIncludes, isDir)
+	case !slices.ContainsFunc(irt.Includes, isDir):
+		irt.PrivateIncludes = appendUnique(irt.PrivateIncludes, dir)
+	}
+}
+
 func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.CompileGroup, tt targetTrace, lc targetLowerCtx, targetBuildIncs map[string]bool, walkPkgRootForHdrs bool, privateIncDirs []string) (bool, []string) {
 	cmakeSrc, cmakeBuild, hostPrefix := lc.cmakeSrc, lc.cmakeBuild, lc.hostPrefix
 	workspaceRoot := lc.workspaceRoot
@@ -5003,15 +5016,31 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 	// PRIVATE has to ride on -I in copts to preserve
 	// encapsulation.
 	seenInc := map[string]bool{}
-	// The target doesn't export the directory, if it's known what it does export.
-	notExported := func(path string) bool {
-		return privateIncludeDirs[path] || interfaceIncludeDirs.active && !interfaceIncludeDirs.public[path]
+	isPrivate := func(path string) bool {
+		// A directory-scoped include_directories() dir is PRIVATE (cmake
+		// never exports it via INTERFACE_INCLUDE_DIRECTORIES), so route it to a
+		// `-I` copt like a PRIVATE target_include_directories — UNLESS this
+		// target re-exports the same dir PUBLIC, which genuinely propagates.
+		// Without this, OpenBLAS's `include_directories(include …)` LAPACKE dir
+		// defaults to the transitive `includes` and over-propagates to ~1700
+		// consumer TUs cmake never gave it to.
+		// Nor if the probe says that the target exports it, whichever way that
+		// got declared: brotli appends to the property with set_property().
+		dirScopedPrivate := includeDirsGlobal[path] && !publicIncludeDirs[path] &&
+			!interfaceIncludeDirs.public[path]
+		// B1: interface-driven scope. When the probe captured this target, an
+		// include in its resolved set but NOT in its
+		// INTERFACE_INCLUDE_DIRECTORIES is PRIVATE — route it to a `-I` copt
+		// (split → implementation_deps) so it doesn't propagate. A dir the target
+		// re-exports stays in `public`. Generalizes the trace-only
+		// dirScopedPrivate to every private-include mechanism.
+		ifacePrivate := interfaceIncludeDirs.active && !interfaceIncludeDirs.public[path]
+		return privateIncludeDirs[path] || dirScopedPrivate || ifacePrivate
 	}
 	for _, inc := range cg.Includes {
 		if rel, ok := relativeIfInsideRelaxed(cmakeBuild, inc.Path); ok {
-			if notExported(inc.Path) {
-				irt.PrivateIncludes = appendUnique(irt.PrivateIncludes, rel)
-			}
+			recordIncludeScope(irt, rel, isPrivate(inc.Path))
+			irt.BuildIncludes = appendUnique(irt.BuildIncludes, rel)
 			recordBuildDirInclude(irt, rel, umbrellaPrefix, seenInc, targetBuildIncs, cc)
 			continue
 		}
@@ -5029,9 +5058,7 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 			// the label root, so they fall through to the umbrella handling
 			// below.)
 			if wrel, inside := relativeIfInside(workspaceRoot, inc.Path); inside && wrel != "" && wrel != "." {
-				if notExported(inc.Path) {
-					irt.PrivateIncludes = appendUnique(irt.PrivateIncludes, wrel)
-				}
+				recordIncludeScope(irt, wrel, isPrivate(inc.Path))
 				if !seenInc[wrel] {
 					seenInc[wrel] = true
 					irt.Includes = append(irt.Includes, wrel)
@@ -5087,6 +5114,9 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 		// surfaced above (e.g. "include") and a re-anchored source
 		// include (e.g. "llvm/include") don't collide.
 		emit := reanchor(rel)
+		if !isPrivate(inc.Path) {
+			recordIncludeScope(irt, emit, false)
+		}
 		if seenInc[emit] {
 			continue
 		}
@@ -5119,26 +5149,7 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 			walkPkgRootForHdrs = true
 			continue
 		}
-		// A directory-scoped include_directories() dir is PRIVATE (cmake
-		// never exports it via INTERFACE_INCLUDE_DIRECTORIES), so route it to a
-		// `-I` copt like a PRIVATE target_include_directories — UNLESS this
-		// target re-exports the same dir PUBLIC, which genuinely propagates.
-		// Without this, OpenBLAS's `include_directories(include …)` LAPACKE dir
-		// defaults to the transitive `includes` and over-propagates to ~1700
-		// consumer TUs cmake never gave it to.
-		// Nor if the probe says that the target exports it, whichever way that
-		// got declared: brotli appends to the property with set_property().
-		dirScopedPrivate := includeDirsGlobal[inc.Path] && !publicIncludeDirs[inc.Path] &&
-			!interfaceIncludeDirs.public[inc.Path]
-		// B1: interface-driven scope. When the probe captured this target, an
-		// include in its resolved set but NOT in its
-		// INTERFACE_INCLUDE_DIRECTORIES is PRIVATE — route it to a `-I` copt
-		// (split → implementation_deps) so it doesn't propagate. Only reaches
-		// here for source-tree includes (build-dir / generated-header dirs are
-		// handled by earlier branches that `continue`), and a dir the target
-		// re-exports stays in `public`. Generalizes the trace-only
-		// dirScopedPrivate to every private-include mechanism.
-		if dirScopedPrivate || notExported(inc.Path) {
+		if isPrivate(inc.Path) {
 			// Compile-only — don't propagate to consumers.
 			// target_include_directories(... SYSTEM PRIVATE ...)
 			// keeps its system flavour as -isystem so header
@@ -6522,6 +6533,7 @@ func splitCompileGroups(t *fileapi.Target, irt *ir.Target, cc *codegenContext, c
 			Hdrs:               subHdrs,
 			Includes:           sharedIncludes,
 			PrivateIncludes:    slices.Clone(irt.PrivateIncludes),
+			BuildIncludes:      slices.Clone(irt.BuildIncludes),
 			Copts:              copts,
 			Defines:            defs,
 			Tags:               subTags,
@@ -7639,6 +7651,7 @@ func retagFortranTargets(pkg *ir.Package, srcRoot string) {
 			Copts:              append([]string(nil), t.Copts...),
 			Includes:           append([]string(nil), t.Includes...),
 			PrivateIncludes:    append([]string(nil), t.PrivateIncludes...),
+			BuildIncludes:      append([]string(nil), t.BuildIncludes...),
 			Defines:            append([]string(nil), t.Defines...),
 			LocalDefines:       append([]string(nil), t.LocalDefines...),
 			Visibility:         []string{"//visibility:private"},

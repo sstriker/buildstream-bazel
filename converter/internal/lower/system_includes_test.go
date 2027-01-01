@@ -148,17 +148,27 @@ func TestPrivateIncludes(t *testing.T) {
 			}
 		}
 	}
+	// Only one of the two directories with this label is exported, so that's public.
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	foo.CompileGroups[0].Includes = append(foo.CompileGroups[0].Includes,
+		fileapi.CompileInclude{Path: filepath.Join(build, "src")}, fileapi.CompileInclude{Path: filepath.Join(root, "src")})
+	exported = append(exported, filepath.Join(root, "src"))
 	opts.GenexProbes = []cmakerun.GenexProbe{{Name: "foo", Interface: map[string]string{"INCLUDE_DIRECTORIES": strings.Join(exported, ";")}}}
 	pkg, err := lower.ToIR(r, nil, opts)
 	if err != nil {
 		t.Fatalf("ToIR: %v", err)
 	}
 	got := pkg.Targets[0]
-	if want := []string{"lld/COFF", "tools/lld/COFF", "lld/include", "tools/lld/include"}; !slices.Equal(got.Includes, want) {
+	if want := []string{"lld/COFF", "tools/lld/COFF", "lld/include", "tools/lld/include", "src"}; !slices.Equal(got.Includes, want) {
 		t.Errorf("includes: got %q, want %q", got.Includes, want)
 	}
 	if want := []string{"lld/COFF", "tools/lld/COFF"}; !slices.Equal(got.PrivateIncludes, want) {
 		t.Errorf("private includes: got %q, want %q", got.PrivateIncludes, want)
+	}
+	if want := []string{"tools/lld/COFF", "tools/lld/include", "src"}; !slices.Equal(got.BuildIncludes, want) {
+		t.Errorf("build includes: got %q, want %q", got.BuildIncludes, want)
 	}
 }
 

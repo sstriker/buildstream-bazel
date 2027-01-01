@@ -102,7 +102,7 @@ func EmitSplit(pkg *ir.Package, opts Options) (map[string][]byte, error) {
 		return nil, err
 	}
 	genHdrWrapperDirs := plan.wrapperDirs(genHdrWrappers)
-	inheritGeneratedHeaders(pkg, genHdrLabels, genHdrWrapperDirs)
+	inheritedIncludes := plan.inheritGeneratedHeaders(pkg, genHdrLabels, genHdrWrapperDirs)
 
 	for _, t := range pkg.Targets {
 		dir := plan.targetDirT(t)
@@ -140,6 +140,7 @@ func EmitSplit(pkg *ir.Package, opts Options) (map[string][]byte, error) {
 		if len(t.GlobSrcGroups) > 0 && len(globLabels[t.Name]) > 0 {
 			src = dropGlobSrcFiles(t)
 		}
+		src.Includes = appendNewDirs(src.Includes, inheritedIncludes[t.Name])
 		rt := rewriteTarget(src, dir, plan, local, exportsByDir)
 		// Splice the synthesized file(GLOB) glob-filegroup labels into this
 		// genrule's srcs (full labels, so no further rewriting), and drop
@@ -829,40 +830,84 @@ func (p *splitPlan) wrapperDirs(wrappers map[string][]ir.Target) map[string]stri
 	return dirs
 }
 
-// inheritGeneratedHeaders adds the generated headers that libraries use privately to the labels
-// of those that depend on these, if they search the same directory. They don't always declare
-// that they need the headers. CMake generates these before it compiles them nonetheless, as it
-// does everything for a library first.
-func inheritGeneratedHeaders(pkg *ir.Package, labels map[string][]string, wrapperDirs map[string]string) {
+// inheritGeneratedHeaders finds the generated headers that libraries keep private, and that
+// what depends on these searches for as well. Targets don't always declare that they need such
+// headers. CMake generates them before it compiles the target nonetheless, as it does
+// everything for a library first.
+//
+// It adds to the labels of generatedHeaderWrappers, and returns directories to add to the
+// includes of targets.
+func (p *splitPlan) inheritGeneratedHeaders(pkg *ir.Package, labels map[string][]string, wrapperDirs map[string]string) map[string][]string {
 	byName := make(map[string]*ir.Target, len(pkg.Targets))
-	// private are the labels of each library that what depends on it doesn't get.
-	private := map[string][]string{}
+	// What each library has that those that depend on it don't get.
+	privateLabels, privateDirs := map[string][]string{}, map[string][]string{}
 	for i := range pkg.Targets {
 		t := &pkg.Targets[i]
 		byName[t.Name] = t
 		for _, label := range labels[t.Name] {
 			if dir, isWrapper := wrapperDirs[label]; isWrapper && hasPrivateHeadersFrom(*t, dir) {
-				private[t.Name] = append(private[t.Name], label)
+				privateLabels[t.Name] = append(privateLabels[t.Name], label)
+			}
+		}
+		for _, inc := range t.Includes {
+			if dir := normDir(inc); p.headerLibs[dir] != "" && isPrivateInclude(*t, dir) {
+				privateDirs[t.Name] = append(privateDirs[t.Name], dir)
 			}
 		}
 	}
-	if len(private) == 0 {
-		return
+	includes := map[string][]string{}
+	if len(privateLabels) == 0 && len(privateDirs) == 0 {
+		return includes
 	}
 	for i := range pkg.Targets {
 		t := &pkg.Targets[i]
-		if len(t.Includes) == 0 && len(t.PrivateIncludes) == 0 {
+		searched := searchedDirs(*t)
+		if len(searched) == 0 {
 			continue
 		}
 		for _, lib := range libraryClosure(t, byName) {
-			for _, label := range private[lib] {
-				if searchesBelow(t, wrapperDirs[label]) && !slices.Contains(labels[t.Name], label) {
+			for _, label := range privateLabels[lib] {
+				if isBelowAny(wrapperDirs[label], searched) && !slices.Contains(labels[t.Name], label) {
 					labels[t.Name] = append(labels[t.Name], label)
+				}
+			}
+			for _, dir := range privateDirs[lib] {
+				if slices.Contains(searched, dir) && !slices.Contains(includes[t.Name], dir) {
+					includes[t.Name] = append(includes[t.Name], dir)
 				}
 			}
 		}
 		sort.Strings(labels[t.Name])
 	}
+	return includes
+}
+
+// searchedDirs returns the directories that t searches for headers.
+func searchedDirs(t ir.Target) []string {
+	var dirs []string
+	for _, inc := range slices.Concat(t.Includes, t.PrivateIncludes, t.BuildIncludes) {
+		dirs = append(dirs, normDir(inc))
+	}
+	return dirs
+}
+
+// appendNewDirs returns includes with the ones of dirs that it lacks.
+func appendNewDirs(includes, dirs []string) []string {
+	all := slices.Clone(includes)
+	for _, dir := range dirs {
+		if !slices.ContainsFunc(all, func(inc string) bool { return normDir(inc) == dir }) {
+			all = append(all, dir)
+		}
+	}
+	return all
+}
+
+// isBelowAny returns whether dir is one of parents, or in one.
+func isBelowAny(dir string, parents []string) bool {
+	return slices.ContainsFunc(parents, func(parent string) bool {
+		_, below := relUnder(parent, dir)
+		return below
+	})
 }
 
 // libraryClosure returns the names of all targets that t depends on, directly or not.
@@ -883,14 +928,6 @@ func libraryClosure(t *ir.Target, byName map[string]*ir.Target) []string {
 		}
 	}
 	return names
-}
-
-// searchesBelow returns whether t searches for headers in dir or a directory above that.
-func searchesBelow(t *ir.Target, dir string) bool {
-	return slices.ContainsFunc(slices.Concat(t.Includes, t.PrivateIncludes), func(inc string) bool {
-		_, below := relUnder(normDir(inc), dir)
-		return below
-	})
 }
 
 // addGeneratedHeaderDeps makes rt, which t became, depend on the libraries with generated
@@ -1707,8 +1744,7 @@ func isPrivateInclude(t ir.Target, dir string) bool {
 // directories that its dependents don't search.
 func hasPrivateHeadersFrom(t ir.Target, dir string) bool {
 	private := false
-	for _, inc := range slices.Concat(t.Includes, t.PrivateIncludes) {
-		root := normDir(inc)
+	for _, root := range searchedDirs(t) {
 		if _, below := relUnder(root, dir); below {
 			if !isPrivateInclude(t, root) {
 				return false

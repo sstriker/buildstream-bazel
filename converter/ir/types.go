@@ -504,6 +504,11 @@ type Target struct {
 	// split emitter can keep it private, by depending on its headers privately.
 	PrivateIncludes []string
 
+	// BuildIncludes are the directories of CMake's build tree that the target
+	// searches, relative to that. Includes lacks the ones that the target has no
+	// headers of its own from.
+	BuildIncludes []string
+
 	// LocalIncludes are directories (package-relative) to search for headers
 	// when compiling this target only, in this order. Older versions of rules_cc
 	// lack the attribute, so a converter only uses it if told to.
