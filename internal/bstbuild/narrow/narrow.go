@@ -64,7 +64,7 @@ var (
 		`|(?:GNU)?[Mm]akefile.*|configure.*|[^.]*`)
 
 	// What configuring commonly reads. If it needs others, it only takes another attempt.
-	configures = patterns.Full(`.*\.(?:ac|am|awk|cmake|guess|in|m4|mak|mk|pl|PL|sed|sh|SH|sub)|CMakeLists\.txt|meson\.build|meson\.options|meson_options\.txt|(?:GNU)?[Mm]akefile.*|configure.*|[^.]*|\.[^.]*`)
+	configures = patterns.Full(`.*\.(?:ac|am|awk|cfg|cmake|guess|hin|in|in\.h|m4|mak|mk|pl|PL|sed|sh|SH|sub)|CMakeLists\.txt|meson\.build|meson\.options|meson_options\.txt|(?:GNU)?[Mm]akefile.*|configure.*|[^.]*|\.[^.]*`)
 
 	// Generated matches the start of files by Cython. It only replaces files that start
 	// with this, and projects look for it.

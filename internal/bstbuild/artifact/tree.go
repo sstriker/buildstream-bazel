@@ -14,13 +14,16 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 const maximumLinks = 40
 
 // Tree is a root directory in which paths resolve like they do after chroot().
 type Tree struct {
-	Root     string
+	Root string
+	// mutex is for the others, as commands can run at the same time.
+	mutex    sync.Mutex
 	resolved map[string]string
 	// links is how many symlinks are being followed.
 	links int
@@ -35,6 +38,8 @@ func NewTree(root string) (*Tree, error) {
 
 // Forget has to be called if something else may have replaced directories.
 func (t *Tree) Forget() {
+	t.mutex.Lock()
+	defer t.mutex.Unlock()
 	t.resolved = map[string]string{"": ""}
 }
 
@@ -64,12 +69,18 @@ func Exists(name string) bool {
 // Directory creates a directory, and returns its path without symlinks,
 // relative to the root.
 func (t *Tree) Directory(name string) (string, error) {
+	t.mutex.Lock()
+	defer t.mutex.Unlock()
+	return t.directory(name)
+}
+
+func (t *Tree) directory(name string) (string, error) {
 	name = strings.Trim(name, "/")
 	if result, ok := t.resolved[name]; ok {
 		return result, nil
 	}
 	parent, base := path.Split(name)
-	directory, err := t.Directory(parent)
+	directory, err := t.directory(parent)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +97,7 @@ func (t *Tree) Directory(name string) (string, error) {
 			target = result + "/../" + target
 		}
 		t.links++
-		result, err = t.Directory(path.Clean("/" + target))
+		result, err = t.directory(path.Clean("/" + target))
 		t.links--
 		if err != nil {
 			return "", err

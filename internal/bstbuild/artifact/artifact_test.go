@@ -2,11 +2,13 @@ package artifact
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"reflect"
 	"regexp"
 	"slices"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -52,6 +54,22 @@ func TestTreeFollowsLinksInsideOfRoot(t *testing.T) {
 	if got, err := tree.Directory("loop/a"); err == nil {
 		t.Errorf("a link to itself leads to %q", got)
 	}
+}
+
+// Actions run commands in the same sandbox at the same time.
+func TestTreeAtTheSameTime(t *testing.T) {
+	tree := newTree(t)
+	var group sync.WaitGroup
+	for range 20 {
+		group.Go(func() {
+			for i := range 50 {
+				if _, err := tree.Directory(fmt.Sprintf("usr/%d/sub", i)); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	group.Wait()
 }
 
 func TestReplaceKeepsDirectoriesThatAreNotEmpty(t *testing.T) {
