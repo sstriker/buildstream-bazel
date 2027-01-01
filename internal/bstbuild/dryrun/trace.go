@@ -389,7 +389,11 @@ func (d *dryRun) checkCommand(line []byte, allowed *inconsequential) error {
 			}
 		}
 		if isCompiled {
-			return refusal(fmt.Sprintf("%s uses %s", tool[1], name))
+			hint := ""
+			if d.Options.Programs == nil && isInspector(program) {
+				hint = ", which runs_programs in needed.json is for"
+			}
+			return refusal(fmt.Sprintf("%s uses %s%s", tool[1], name, hint))
 		}
 	}
 	return nil

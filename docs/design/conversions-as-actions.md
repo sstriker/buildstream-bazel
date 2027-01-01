@@ -303,6 +303,17 @@ circular dependency. Of the eight:
 
 With all of these, the only thing that isn't built from separate files is the seed.
 
+On a cluster, everything up to the first stage of GCC takes 27 minutes if nothing is cached. The
+elements before it take 9 of these. What GCC itself takes:
+
+| | Minutes |
+| --- | --- |
+| Create `configure` in 20 directories, and run the one at the top | 3 |
+| First dry run, up to where it takes programs that the build creates | 4 |
+| Compile and link these programs | 3 |
+| Second dry run, with these programs | 4.5 |
+| Compile and link the rest | 1.5 |
+
 ## Which targets there are
 
 Targets have to be known in the loading phase, before anything runs. A conversion only runs
