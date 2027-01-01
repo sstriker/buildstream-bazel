@@ -497,7 +497,16 @@ func autotoolsDepExtractCmd() string {
 // with the binary's exec-root-relative path. The prelude has already
 // cd'd into $$BUILD_ROOT by the time this runs, so the reference is
 // anchored to $$EXEC_ROOT; unanchored, the shell can't find the tracer
-// and the whole configure/build/install pipeline silently never runs.
+// and the configure/build/install pipeline never runs.
+//
+// The traced child shell gets its own -e (it doesn't inherit the
+// action's), so a failing phase command stops the pipeline;
+// build-tracer passes its exit status on, which fails the action.
+// Being a child process also means the phase commands only see
+// exported variables (hence `export BUILD_ROOT`, which
+// %{build-root} expands to), and being a single-quoted argument
+// means their own apostrophes have to be escaped (without a
+// backslash, which the Starlark string would eat).
 func wrapAutotoolsPipelineCmds(cmds, outputPrefix string, toolIdx int) string {
 	generatedHeaders := "@@OUT:generated-headers.txt@@"
 	if outputPrefix != "" {
@@ -545,6 +554,8 @@ func wrapAutotoolsPipelineCmds(cmds, outputPrefix string, toolIdx int) string {
         # (substitutes empty-string, which trivially matches
         # nothing).
         export AUTOTOOLS_TRACE="$$(mktemp)"
+        # The phase commands run in a child shell and may use this.
+        export BUILD_ROOT
         # Build one --normalize-prefix flag per upstream dep install
         # root (the pipe-joined DEP_PREFIX set by the dep-extract
         # snippet) so each dep's action-time bazel-out path is
@@ -565,7 +576,7 @@ func wrapAutotoolsPipelineCmds(cmds, outputPrefix string, toolIdx int) string {
             --normalize-prefix="$$INSTALL_ROOT=/INSTALL_ROOT" \
             --normalize-prefix="$$BUILD_ROOT=/BUILD_ROOT" \
             $$DEP_NORMALIZE%[1]s \
-            --out="$$AUTOTOOLS_TRACE" -- sh -c '
+            --out="$$AUTOTOOLS_TRACE" -- sh -e -c '
 %[2]s
 '
 
@@ -577,7 +588,7 @@ func wrapAutotoolsPipelineCmds(cmds, outputPrefix string, toolIdx int) string {
         POST_HEADERS_LIST="$$(mktemp)"
         ( cd "$$BUILD_ROOT" && find . -type f -name '*.h' | sort > "$$POST_HEADERS_LIST" )
         comm -13 "$$PRE_HEADERS_LIST" "$$POST_HEADERS_LIST" > "$$EXEC_ROOT/%[3]s"
-`, sourceRootFlag, cmds, generatedHeaders, toolIdx)
+`, sourceRootFlag, strings.ReplaceAll(cmds, `'`, `'"'"'`), generatedHeaders, toolIdx)
 }
 
 // autotoolsConverterStep is the shell snippet inserted between

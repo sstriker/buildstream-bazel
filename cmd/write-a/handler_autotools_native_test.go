@@ -42,3 +42,19 @@ func TestWrapAutotoolsPipelineCmds_OptInPassesSourceRoot(t *testing.T) {
 		t.Errorf("body cmds missing from rendered wrapper.\n%s", got)
 	}
 }
+
+// TestWrapAutotoolsPipelineCmds_ChildShell covers what the phase
+// commands need from running as a single-quoted `sh -c` argument in a
+// child process: their apostrophes escaped, and $$BUILD_ROOT (what
+// %{build-root} expands to) exported.
+func TestWrapAutotoolsPipelineCmds_ChildShell(t *testing.T) {
+	got := wrapAutotoolsPipelineCmds(`echo 'two  words' > "$$BUILD_ROOT/x"`, "", 0)
+	for _, want := range []string{
+		`echo '"'"'two  words'"'"' > "$$BUILD_ROOT/x"`,
+		"\n        export BUILD_ROOT\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("wrapper missing %q.\n%s", want, got)
+		}
+	}
+}
