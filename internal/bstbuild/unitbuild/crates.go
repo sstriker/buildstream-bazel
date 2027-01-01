@@ -168,8 +168,7 @@ func (c *collector) collect(group string, names []string) error {
 		if r.Crate.Links() {
 			links = true
 		}
-		directories[r.Directory] = true
-		if err := c.addTo(group, id, r, directories); err != nil {
+		if err := c.addTo(group, "recipes", id, r, directories); err != nil {
 			return err
 		}
 		c.closure(id, used)

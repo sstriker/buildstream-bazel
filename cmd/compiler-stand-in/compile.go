@@ -74,6 +74,8 @@ type compilation struct {
 	source string
 	// preprocess is whether this only preprocesses.
 	preprocess bool
+	// modules is whether the code can use modules of C++.
+	modules bool
 	// assembly is whether the source is assembly code.
 	assembly bool
 	// dependencies are files to list the used headers in.
@@ -111,6 +113,8 @@ func parseCompilation(args, driver []string) *compilation {
 			c.output = i
 		case "-E":
 			c.preprocess = true
+		case "-fmodules", "-fmodules-ts":
+			c.modules = true
 		case "-lang-asm":
 			c.assembly = true
 		case "-MD", "-MMD":
@@ -276,13 +280,15 @@ func (s *standIn) listed(file string) map[string]bool {
 // needSource fails if a file that is to be compiled lacks its contents. If it has these just
 // because of an earlier conversion, it lists that.
 func (s *standIn) needSource(path string) error {
-	if name := strings.TrimPrefix(path, s.root+"/"); s.keptSources()[name] {
+	// A configure script can create links to sources.
+	name := s.resolve(path)
+	if s.keptSources()[name] {
 		return appendLines(s.state("used_sources"), name)
 	}
 	if !s.isNarrowed(path) {
 		return nil
 	}
-	if err := appendLines(s.state("needed_sources"), strings.TrimPrefix(path, s.root+"/")); err != nil {
+	if err := appendLines(s.state("needed_sources"), name); err != nil {
 		return err
 	}
 	return fmt.Errorf("needs the contents of %s", path)
@@ -336,9 +342,26 @@ func (s *standIn) replaceObject(c *compilation, cwd, source string) error {
 	if err := s.addOwnPrograms(r, c.driver); err != nil {
 		return err
 	}
+	var module string
+	if c.modules {
+		body, err := s.readCode(source)
+		if err != nil {
+			return err
+		}
+		var imported []string
+		module, imported = units.Modules(body)
+		if r.Modules, err = s.importedModules(cwd, imported); err != nil {
+			return err
+		}
+	}
 	content, err := s.store(r)
 	if err != nil {
 		return err
+	}
+	if module != "" {
+		if err := s.addModule(cwd, module, strings.TrimPrefix(content, units.Marker)); err != nil {
+			return err
+		}
 	}
 	for _, path := range c.dependencies {
 		if err := os.WriteFile(absolute(cwd, path), dependencyRule(c, source, headers, s.root), 0o644); err != nil {

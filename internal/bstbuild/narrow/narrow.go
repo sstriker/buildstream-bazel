@@ -29,6 +29,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/macros"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/patterns"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
 
@@ -41,7 +42,7 @@ var (
 	// Code matches names of files with code, other than headers.
 	Code     = patterns.Full(codeNames)
 	assembly = patterns.Full(`.*\.(?:s|S|asm)`)
-	include  = regexp.MustCompile(`(?m)^[ \t]*[#%][ \t]*(?:include|include_next|import)\b.*$|^[ \t]*#[ \t]*define[ \t]+\w+[ \t]*(?:"[^"\n]+"|<[^>\n]+>).*$`)
+	include  = regexp.MustCompile(`(?m)^[ \t]*[#%][ \t]*(?:include|include_next|import)\b.*$|^[ \t]*#[ \t]*define[ \t]+\w+[ \t]*(?:"[^"\n]+"|<[^>\n]+>).*$|` + units.ModuleLines)
 
 	// What crates consist of, and how these refer to other files and to libraries. A stand-in
 	// for the compiler looks for that.

@@ -259,6 +259,11 @@ func (w *Writer) addRecipe(name string) (string, error) {
 	if id := cmp.Or(w.Known[name], w.ids[name]); id != "" {
 		return id, nil
 	}
+	return w.addUnknown(name)
+}
+
+// addUnknown writes a recipe, even if an earlier conversion did.
+func (w *Writer) addUnknown(name string) (string, error) {
 	stored, err := w.load(name)
 	if err != nil {
 		return "", err
@@ -286,6 +291,14 @@ func (w *Writer) addRecipe(name string) (string, error) {
 	for name, input := range r.Programs {
 		if r.Programs[name], err = w.addInput(input); err != nil {
 			return "", err
+		}
+	}
+	for i, module := range r.Modules {
+		// Each that imports a module compiles it, so this needs the files of that as well.
+		if r.Modules[i] = w.ids[module]; r.Modules[i] == "" {
+			if r.Modules[i], err = w.addUnknown(module); err != nil {
+				return "", err
+			}
 		}
 	}
 	if err := w.addOthers(&r); err != nil {
@@ -420,9 +433,14 @@ func LoadIndex(directory string) (*Index, error) {
 	return result, json.Unmarshal(data, result)
 }
 
-// LoadRecipes reads the ones in a directory, by their identifier.
+// LoadRecipes reads the ones of a directory with units, by their identifier.
 func LoadRecipes(directory string) (map[string]*Recipe, error) {
-	names, err := filepath.Glob(directory + "/recipes/*.json")
+	return ReadRecipes(directory + "/recipes")
+}
+
+// ReadRecipes reads the ones in a directory, if there are any.
+func ReadRecipes(directory string) (map[string]*Recipe, error) {
+	names, err := filepath.Glob(directory + "/*.json")
 	if err != nil {
 		return nil, err
 	}

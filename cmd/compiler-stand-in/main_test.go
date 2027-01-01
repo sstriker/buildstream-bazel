@@ -319,6 +319,44 @@ func TestSameRecipe(t *testing.T) {
 	}
 }
 
+// TestModules has code that imports modules, and a program of the build that consists of these.
+func TestModules(t *testing.T) {
+	p := newProject(t, map[string]string{
+		"one.cc":  "export module one;\nexport int one() { return 1; }\n",
+		"two.cc":  "export module two;\nexport import one;\nexport int two() { return one() + 1; }\n",
+		"main.cc": "import two;\nint main() { return two() + one() - 3; }\n",
+		"Makefile": "all: main\n\t./main && echo ran > result\nmain: one.o two.o main.o\n\tg++ -o $@ $^\n" +
+			"%.o: %.cc\n\tg++ -fmodules-ts -c $<\ntwo.o: one.o\nmain.o: two.o\n",
+	})
+	if output, err := p.run("make", "main"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	r, err := newStandIn(p.directory).load(mustRecipe(t, p, "main.o"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectList(t, "modules", r.Modules, mustRecipe(t, p, "one.o"), mustRecipe(t, p, "two.o"))
+	if _, err := os.Stat(filepath.Join(p.root, "gcm.cache")); err == nil {
+		t.Error("it compiled a module that nothing needs yet")
+	}
+	if output, err := p.run("make"); err != nil || p.read("result") == "" {
+		t.Errorf("%v: %s", err, output)
+	}
+}
+
+// TestLinkedSource compiles a source without contents by a link that a configure script created.
+func TestLinkedSource(t *testing.T) {
+	p := newProject(t, map[string]string{"source/x.c": "\n", "Makefile": "all: x\n\t./x\nx: build/x.c\n\tgcc -o $@ $^\n"})
+	p.write("../narrowed", "source/x.c")
+	if err := errors.Join(os.Mkdir(filepath.Join(p.root, "build"), 0o755), os.Symlink("../source/x.c", filepath.Join(p.root, "build/x.c"))); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := p.run("make"); err == nil {
+		t.Errorf("this can't work without the contents: %s", output)
+	}
+	expectList(t, "needed sources", strings.Fields(p.read("../state/needed_sources")), "source/x.c")
+}
+
 // TestCheckOfLibrary has a check of whether a library that got built has a function, like that
 // of a project in a subdirectory. Nothing runs the output.
 func TestCheckOfLibrary(t *testing.T) {

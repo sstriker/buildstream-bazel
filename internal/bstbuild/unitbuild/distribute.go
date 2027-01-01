@@ -87,6 +87,7 @@ func groupOf(id string, count int) int {
 // takes, so an edit just affects the ones that use the edited file:
 //
 //	recipes/<id>.json
+//	modules/<id>.json  the same for modules that these import
 //	root/<path>        files of the sandbox, other than those of the elements that are in it
 //	directories.json   directories that have to exist in addition
 //
@@ -112,9 +113,13 @@ func Distribute(in *Inputs, installed string, groups []string) error {
 			continue
 		}
 		i := groupOf(id, len(groups))
-		directories[i][r.Directory] = true
-		if err := in.addTo(groups[i], id, r, directories[i]); err != nil {
+		if err := in.addTo(groups[i], "recipes", id, r, directories[i]); err != nil {
 			return err
+		}
+		for _, module := range r.Modules {
+			if err := in.addTo(groups[i], modules, module, recipes[module], directories[i]); err != nil {
+				return err
+			}
 		}
 	}
 	for i, group := range groups {
@@ -136,8 +141,12 @@ func Distribute(in *Inputs, installed string, groups []string) error {
 	return nil
 }
 
-func (in *Inputs) addTo(group, id string, r *units.Recipe, directories map[string]bool) error {
-	if err := files.CopyContents(in.Units+"/recipes/"+id+".json", group+"/recipes/"+id+".json"); err != nil {
+// modules is the directory of a group for recipes that others import the output of.
+const modules = "modules"
+
+func (in *Inputs) addTo(group, kind, id string, r *units.Recipe, directories map[string]bool) error {
+	directories[r.Directory] = true
+	if err := files.CopyContents(in.Units+"/recipes/"+id+".json", group+"/"+kind+"/"+id+".json"); err != nil {
 		return err
 	}
 	for _, name := range append([]string{r.Source}, in.index.Headers[r.Headers]...) {

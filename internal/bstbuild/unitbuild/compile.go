@@ -1,9 +1,11 @@
 package unitbuild
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/actionbox"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
@@ -41,12 +43,68 @@ func Compile(s *actionbox.Sandbox, root, rootfs, group, output string) error {
 			return err
 		}
 	}
-	return parallel(artifact.SortedKeys(recipes), func(id string) error {
+	imported, err := units.ReadRecipes(group + "/" + modules)
+	if err != nil {
+		return err
+	}
+	for _, r := range imported {
+		if err := b.makeExecutable(r); err != nil {
+			return err
+		}
+	}
+	compile := func(id string) error {
 		if err := b.compile(id, recipes[id]); err != nil {
 			return fmt.Errorf("%s: %w", recipes[id].Source, err)
 		}
 		return files.CopyContents(b.output(id+".o"), output+"/"+id+".o")
+	}
+	var importing, others []string
+	for _, id := range artifact.SortedKeys(recipes) {
+		if len(recipes[id].Modules) > 0 {
+			importing = append(importing, id)
+		} else if imported[id] == nil {
+			others = append(others, id)
+		}
+	}
+	failures := make([]error, 2)
+	var running sync.WaitGroup
+	running.Go(func() { failures[0] = parallel(others, compile) })
+	running.Go(func() {
+		if failures[1] = b.compileModules(importing, recipes, imported); failures[1] == nil {
+			failures[1] = parallel(importing, compile)
+		}
 	})
+	running.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	for id := range imported {
+		if recipes[id] != nil && len(recipes[id].Modules) == 0 {
+			if err := files.CopyContents(b.output(id+".o"), output+"/"+id+".o"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// compileModules compiles what others import. The compiler writes that in the directory it runs
+// in, besides the object, which the group only needs if that is one of its own. This can't be
+// at the same time as something that imports it, or that writes the same.
+func (b *box) compileModules(importing []string, recipes, imported map[string]*units.Recipe) error {
+	compiled := map[string]bool{}
+	for _, id := range importing {
+		for _, module := range recipes[id].Modules {
+			if compiled[module] {
+				continue
+			}
+			compiled[module] = true
+			if err := b.compile(module, imported[module]); err != nil {
+				return fmt.Errorf("%s: %w", imported[module].Source, err)
+			}
+		}
+	}
+	return nil
 }
 
 // makeExecutable is for what the element built itself of what a recipe runs.

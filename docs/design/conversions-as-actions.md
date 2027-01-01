@@ -531,6 +531,11 @@ is the language of messages.
 The stand-in takes the place of these tools only there. It doesn't ask about programs and
 libraries, as builds just check these.
 
+Code can import modules of C++, like one file of libstdc++ does. The recipe of a file then has
+those of the modules that it imports, and a compile action first compiles these. So that happens
+once more than in an ordinary build, but there are no outputs that depend on how a compiler
+stores modules.
+
 The key `groups` has the number of compile actions of an element, if that isn't 8.
 
 **No fallback.** If an element can't be converted, the build fails and tells why. It doesn't

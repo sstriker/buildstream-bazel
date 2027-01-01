@@ -96,6 +96,11 @@ func (s *standIn) compilations(names ...string) (map[string]*units.Recipe, error
 				return err
 			}
 		}
+		for _, module := range r.Modules {
+			if err := visit(module); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	for _, name := range names {
@@ -316,6 +321,12 @@ func (s *standIn) compileActual(r *units.Recipe, directory, output string) error
 	assembly := filepath.Join(directory, "assembly.s")
 	args := slices.Clone(r.Args)
 	args[r.Output] = assembly
+	for _, module := range r.Modules {
+		// The compiler writes what it needs of these in the directory of the build.
+		if _, err := s.create(module); err != nil {
+			return err
+		}
+	}
 	compiler, err := s.createProgram(r, r.Compiler)
 	if err != nil {
 		return err
