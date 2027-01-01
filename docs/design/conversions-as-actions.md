@@ -518,6 +518,11 @@ outline stays the same and the second conversion doesn't repeat. With an option 
 more, like `objdump -d` or `nm -n`, it gets the actual objects. The limitation is that a build
 which does something with the numbers of `nm` or `objdump -h` for an object gets wrong ones.
 
+A build can use what the linker writes to select what it compiles next. The C library does, so
+its first conversion doesn't get to most files. The key `program_rounds` has the number of
+conversions that find out what is needed, if that isn't one. Each has what earlier ones asked
+for, and nothing gets compiled twice.
+
 The stand-in takes the place of these tools only there. It doesn't ask about programs and
 libraries, as builds just check these.
 

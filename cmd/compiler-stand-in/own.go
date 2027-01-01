@@ -58,10 +58,23 @@ func (s *standIn) isCreated(name string) bool {
 	return err == nil
 }
 
+// asks is whether something else compiles what this asks for, so that it doesn't have to.
+func (s *standIn) asks() bool {
+	_, err := os.Stat(filepath.Join(s.directory, "ask"))
+	return err == nil
+}
+
 // askFor fails if a program takes more to compile than the given number of files, and
 // something else can do that. Zero is for programs that have to come from there.
 func (s *standIn) askFor(name string, maximum int) error {
-	if _, err := os.Stat(filepath.Join(s.directory, "ask")); err != nil || s.isProvided(name) {
+	if !s.asks() {
+		return nil
+	}
+	r, err := s.load(name)
+	if err != nil {
+		return err
+	}
+	if s.given(name, r) != "" {
 		return nil
 	}
 	recipes, err := s.compilations(name)
@@ -74,10 +87,6 @@ func (s *standIn) askFor(name string, maximum int) error {
 	}
 	if len(recipes) <= maximum {
 		return nil
-	}
-	r, err := s.load(name)
-	if err != nil {
-		return err
 	}
 	list := "needed_programs"
 	if r.Part == units.PartMap {

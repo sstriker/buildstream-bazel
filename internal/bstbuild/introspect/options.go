@@ -119,13 +119,15 @@ type Options struct {
 	Programs *Programs `json:"programs"`
 }
 
-// Programs has those of an element that something else created. The first of two dry runs has
-// none, and yields units for what the element links. The second one gets these.
+// Programs has those of an element that something else created. The first of several dry runs
+// has none, and yields units for what the element links. Later ones get these.
 type Programs struct {
 	// Directory has each, by its identifier in units, in a directory for its kind.
 	Directory string `json:"directory"`
 	// Identifiers is a file with these, by kind and the ones in placeholders.
 	Identifiers string `json:"identifiers"`
+	// Asks is whether this only finds out which of these it takes, so isn't the last dry run.
+	Asks bool `json:"asks"`
 }
 
 // Failure is why an element can't be converted.

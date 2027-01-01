@@ -507,6 +507,7 @@ def _elements_impl(module_ctx):
                 needed_sources = known.get("sources", {}).get(name, []),
                 own_compiler = compilers.get(name, []),
                 prebuilt = prebuilt,
+                program_rounds = known.get("program_rounds", {}).get(name, 1),
                 runs_programs = name in known.get("runs_programs", []),
                 sources = sources_name(name),
                 **kwargs

@@ -210,6 +210,10 @@
    "Include/cpython/pyatomic_gcc.h",
    "Include/pyatomic.h",
    "Misc/platform_triplet.c"
+  ],
+  "bootstrap/glibc.bst": [
+   "sysdeps/x86/isa-level.h",
+   "version.h"
   ]
  },
  "groups": {
@@ -293,7 +297,8 @@
    "bootstrap/base-sdk/zstd.bst",
    "bootstrap/build/binutils-stage1.bst",
    "bootstrap/build/python3.bst",
-   "bootstrap/glibc.bst"
+   "bootstrap/glibc.bst",
+   "bootstrap/libxcrypt.bst"
   ],
   "bootstrap/build/python3.bst": [
    "bootstrap/gnu-config.bst"
@@ -4657,6 +4662,10 @@
   "extensions/vulkaninfo/vulkan-tools.bst",
   "integration/flatpak-builder-configuration.bst"
  ],
+ "program_rounds": {
+  "bootstrap/glibc.bst": 2,
+  "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/glibc.bst": 2
+ },
  "runs_programs": [
   "bootstrap/build/dwz-build.bst",
   "bootstrap/build/gcc-stage1.bst",

@@ -56,15 +56,20 @@ func (s *standIn) inspect(args []string) error {
 	if len(recipes) == 0 {
 		return runActual()
 	}
-	suffice := outlinesSuffice(filepath.Base(os.Args[0]), args)
-	if _, err := os.Stat(filepath.Join(s.directory, "ask")); err == nil {
-		list := "needed_programs"
-		if suffice {
-			list = "inspected"
+	s.outlined = outlinesSuffice(filepath.Base(os.Args[0]), args)
+	if s.asks() {
+		missing, err := s.notGiven(recipes)
+		if err != nil {
+			return err
 		}
-		return errors.Join(appendLines(s.state(list), recipes...), runActual())
+		if len(missing) > 0 {
+			list := "needed_programs"
+			if s.outlined {
+				list = "inspected"
+			}
+			return errors.Join(appendLines(s.state(list), missing...), runActual())
+		}
 	}
-	s.outlined = suffice
 	if err := s.compileFor(recipes...); err != nil {
 		return errors.Join(err, appendLines(s.state("log"), err.Error()))
 	}
@@ -100,6 +105,21 @@ func (s *standIn) inspect(args []string) error {
 	output, err := command.Output()
 	_, writeErr := strings.NewReplacer(originals...).WriteString(os.Stdout, string(output))
 	return errors.Join(err, writeErr)
+}
+
+// notGiven returns the recipes that something else didn't create the output of.
+func (s *standIn) notGiven(recipes []string) ([]string, error) {
+	var result []string
+	for _, name := range recipes {
+		r, err := s.load(name)
+		if err != nil {
+			return nil, err
+		}
+		if s.given(name, r) == "" {
+			result = append(result, name)
+		}
+	}
+	return result, nil
 }
 
 // outlineOptions has options that tell which sections and symbols there are, for each program.

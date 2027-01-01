@@ -31,6 +31,10 @@ import (
 // library. The first dry run then goes on as if these had nothing in them. Most of that only
 // takes an outline of objects, with the names of sections and symbols. An edit of a source
 // hardly ever changes these, so it doesn't repeat the second dry run.
+//
+// If what a build writes depends on such an outline, like which other files it compiles, it takes
+// another dry run to find all that it needs. That one has what the first one found, and still
+// goes on without the rest.
 
 // Where that artifact has them.
 const (
@@ -38,7 +42,7 @@ const (
 	outlines    = "outlines"
 )
 
-// identifiers are those of what the first dry run found, by the ones in placeholders.
+// identifiers are those of what earlier dry runs found, by the ones in placeholders.
 type identifiers struct {
 	// Programs is what the artifact has, and Outlines what it has an outline of.
 	Programs map[string]string `json:"programs"`
@@ -54,17 +58,19 @@ func (i *identifiers) known() map[string]string {
 	return result
 }
 
-// stagePrograms gives the stand-in those that there are, or has it ask for these.
+// stagePrograms gives the stand-in those that there are, and may have it ask for others.
 func (d *dryRun) stagePrograms() error {
 	programs := d.Options.Programs
 	if programs == nil {
 		return nil
 	}
-	if programs.Identifiers == "" {
-		return os.WriteFile(d.Directory+"/ask", nil, 0o644)
+	if programs.Asks {
+		if err := os.WriteFile(d.Directory+"/ask", nil, 0o644); err != nil {
+			return err
+		}
 	}
-	var found identifiers
-	if err := pyjson.ReadFile(programs.Identifiers, &found); err != nil {
+	found, err := d.earlierPrograms()
+	if err != nil {
 		return err
 	}
 	for directory, ids := range map[string]map[string]string{ownPrograms: found.Programs, outlines: found.Outlines} {
@@ -75,6 +81,15 @@ func (d *dryRun) stagePrograms() error {
 		}
 	}
 	return nil
+}
+
+// earlierPrograms returns what earlier dry runs found.
+func (d *dryRun) earlierPrograms() (*identifiers, error) {
+	found := &identifiers{Programs: map[string]string{}, Outlines: map[string]string{}, Objects: map[string]string{}}
+	if d.Options.Programs == nil || d.Options.Programs.Identifiers == "" {
+		return found, nil
+	}
+	return found, pyjson.ReadFile(d.Options.Programs.Identifiers, found)
 }
 
 // inspectors is where programs are that the stand-in takes the place of for this. These may
@@ -178,10 +193,18 @@ func (d *dryRun) stored(recipe string) (*units.Recipe, error) {
 	return &r, json.Unmarshal(data, &r)
 }
 
-// convertPrograms writes the units of all that the element linked, if it needs any of that.
+// convertPrograms writes the units of all that the element linked, if it needs any of that. If
+// this isn't the first dry run, these are in addition to the ones that it got.
 func (d *dryRun) convertPrograms() (bool, error) {
+	if d.Options.Programs == nil || !d.Options.Programs.Asks {
+		return false, nil
+	}
+	earlier, err := d.earlierPrograms()
+	if err != nil {
+		return false, err
+	}
 	needed, inspected, err := d.asked()
-	if err != nil || len(needed)+len(inspected) == 0 {
+	if err != nil || len(needed)+len(inspected)+len(earlier.Programs)+len(earlier.Outlines) == 0 {
 		return false, err
 	}
 	needsPrograms, err := d.needsPrograms(needed)
@@ -200,7 +223,10 @@ func (d *dryRun) convertPrograms() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	found := &identifiers{Programs: map[string]string{}, Outlines: map[string]string{}}
+	writer.Known = earlier.known()
+	wanted = sliceutil.SortedUnique(append(artifact.SortedKeys(earlier.Programs), wanted...))
+	inspected = sliceutil.SortedUnique(append(artifact.SortedKeys(earlier.Outlines), inspected...))
+	found := &identifiers{Programs: map[string]string{}, Outlines: map[string]string{}, Objects: earlier.Objects}
 	result := &introspect.Interface{Directory: d.Output + "/interface", Placeholders: map[string]string{}}
 	for _, recipe := range wanted {
 		err := d.addProgram(writer, result, ownPrograms, recipe, found.Programs)
@@ -220,7 +246,7 @@ func (d *dryRun) convertPrograms() (bool, error) {
 			return false, err
 		}
 	}
-	found.Objects = writer.Compiled()
+	maps.Copy(found.Objects, writer.Compiled())
 	return true, errors.Join(
 		writer.Close(),
 		pyjson.WriteFile(d.Output+"/programs.json", map[string]map[string]string{"programs": found.Programs, "outlines": found.Outlines, "objects": found.Objects}),

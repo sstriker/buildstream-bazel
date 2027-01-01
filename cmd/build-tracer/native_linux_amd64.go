@@ -325,58 +325,33 @@ func runNative(out string, args []string, options nativeOptions) int {
 
 	rootExit := 0
 	for len(states) > 0 {
-		var ws syscall.WaitStatus
-		var usage syscall.Rusage
-		pid, err := syscall.Wait4(-1, &ws, 0, &usage)
-		if err != nil {
-			if errors.Is(err, syscall.EINTR) {
-				continue
+		stops, err := waitForStops(states, func(pid int, ws syscall.WaitStatus, usage *syscall.Rusage) {
+			processes.exited(pid, usage)
+			if pid == rootPid {
+				rootExit = ws.ExitStatus()
+				if ws.Signaled() {
+					rootExit = 128 + int(ws.Signal())
+				}
 			}
-			if errors.Is(err, syscall.ECHILD) {
-				break
-			}
+		})
+		if errors.Is(err, syscall.ECHILD) {
+			break
+		} else if err != nil {
 			fmt.Fprintf(os.Stderr, "build-tracer: Wait4: %v\n", err)
 			return 1
 		}
-
-		st := states[pid]
-		if st == nil {
-			// New tracee that surfaced before the
-			// PTRACE_EVENT_FORK/VFORK/CLONE notification on its
-			// parent (rare race). Register and treat as if
-			// next stop is syscall enter.
-			st = &pidState{atEnter: true}
-			states[pid] = st
-		}
-
-		if ws.Exited() || ws.Signaled() {
-			processes.exited(pid, &usage)
-		}
-		switch {
-		case ws.Exited():
-			if pid == rootPid {
-				rootExit = ws.ExitStatus()
+		for _, stop := range stops {
+			st := states[stop.pid]
+			if st == nil {
+				// Something killed it since.
+				continue
 			}
-			delete(states, pid)
-			continue
-		case ws.Signaled():
-			if pid == rootPid {
-				rootExit = 128 + int(ws.Signal())
+			signal := 0
+			if stop.status.Stopped() {
+				st, signal = handleStop(stop.pid, stop.status, states, traceFile, reads, processes)
 			}
-			delete(states, pid)
-			continue
-		}
-
-		if !ws.Stopped() {
-			// Continued without stop (rare). Just keep going.
-			_ = st.resume(pid, 0)
-			continue
-		}
-
-		st, sigToInject := handleStop(pid, ws, states, traceFile, reads, processes)
-		if err := st.resume(pid, sigToInject); err != nil {
-			// Tracee likely exited mid-loop; let the next
-			// Wait4 reap it.
+			// If this fails, the tracee likely exited. Waiting for stops reaps it.
+			_ = st.resume(stop.pid, signal)
 		}
 	}
 
@@ -393,6 +368,48 @@ func runNative(out string, args []string, options nativeOptions) int {
 		}
 	}
 	return rootExit
+}
+
+// stop is that of a tracee, until it gets resumed.
+type stop struct {
+	pid    int
+	status syscall.WaitStatus
+}
+
+// waitForStops waits until there is a stop, and returns all that there are by then, with
+// older processes first, so parents before their children. It calls exited for processes that end.
+//
+// Linux returns those of newer processes first. Resuming these before looking for others
+// would have older ones wait for as long as there is something to do, which can take minutes.
+func waitForStops(states map[int]*pidState, exited func(int, syscall.WaitStatus, *syscall.Rusage)) ([]stop, error) {
+	var result []stop
+	for options := 0; ; {
+		var ws syscall.WaitStatus
+		var usage syscall.Rusage
+		pid, err := syscall.Wait4(-1, &ws, options, &usage)
+		switch {
+		case errors.Is(err, syscall.EINTR):
+			continue
+		case err != nil && len(result) == 0 && options == 0:
+			return nil, err
+		case err != nil || pid == 0:
+			slices.Reverse(result)
+			return result, nil
+		}
+		options = syscall.WNOHANG
+		if ws.Exited() || ws.Signaled() {
+			// Another process can have the same ID from here on.
+			exited(pid, ws, &usage)
+			delete(states, pid)
+			continue
+		}
+		if states[pid] == nil {
+			// It surfaced before the notification of its parent. Its next stop is the
+			// enter of a system call.
+			states[pid] = &pidState{atEnter: true}
+		}
+		result = append(result, stop{pid, ws})
+	}
 }
 
 // handleStop processes the stop of a tracee. It returns the state that the

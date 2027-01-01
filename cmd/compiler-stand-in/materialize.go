@@ -240,6 +240,10 @@ func (s *standIn) create(name string) (string, error) {
 		actual.outlined = false
 		return actual.create(name)
 	}
+	if s.outlined && given != "" && r.Part == "" {
+		// Inspectors only read it.
+		return given, nil
+	}
 	directory := s.state("actual", name)
 	if s.outlined {
 		directory = s.state("outlined", name)

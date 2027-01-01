@@ -13,7 +13,6 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
-	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
 // marked matches what narrow-sources leaves of a source, which has its name.
@@ -28,13 +27,11 @@ func (d *dryRun) convertToUnits() error {
 	if err != nil {
 		return err
 	}
-	if d.Options.Programs != nil && d.Options.Programs.Identifiers != "" {
-		var found identifiers
-		if err := pyjson.ReadFile(d.Options.Programs.Identifiers, &found); err != nil {
-			return err
-		}
-		writer.Known = found.known()
+	found, err := d.earlierPrograms()
+	if err != nil {
+		return err
 	}
+	writer.Known = found.known()
 	d.Stage.Forget()
 	result, err := d.CollectInstalled()
 	if err != nil {

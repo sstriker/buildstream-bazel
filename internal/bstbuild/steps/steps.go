@@ -81,17 +81,19 @@ type AttemptInputs struct {
 	// Configured has the outputs of attempts to configure the element, for dry-run-element.
 	Configured []string `json:"configured"`
 	// Programs is for elements that run programs of their own, see the package dryrun. The
-	// one for the first of two dry runs is empty.
+	// one for the first of these has no artifact.
 	Programs *Programs `json:"programs"`
 	// Times is where to write what took how long. See the file times.go.
 	Times string `json:"times"`
 }
 
-// Programs has the outputs of the attempts of the first dry run, and the artifact with what
+// Programs has the outputs of the attempts of the previous dry run, and the artifact with what
 // that found.
 type Programs struct {
 	Attempts []string `json:"attempts"`
 	Artifact string   `json:"artifact"`
+	// Asks is whether there is another dry run after this one.
+	Asks bool `json:"asks"`
 }
 
 // Final returns the output of the attempt that succeeded, or nothing.
@@ -272,7 +274,7 @@ func (a *attempt) writeOptions() error {
 	}
 	a.Options["targets"] = targets
 	if a.Programs != nil {
-		programs := map[string]any{"directory": "", "identifiers": ""}
+		programs := map[string]any{"asks": a.Programs.Asks, "directory": "", "identifiers": ""}
 		if final := Final(a.Programs.Attempts); artifact.Exists(final + "/result/programs.json") {
 			programs["directory"] = a.absolute(a.Programs.Artifact + "/files")
 			programs["identifiers"] = a.absolute(final + "/result/programs.json")

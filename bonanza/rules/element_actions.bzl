@@ -127,7 +127,7 @@ def _convert(ctx, tested):
         If earlier ones didn't suffice, more edits repeat it, but the element does get built.
         """
         result = []
-        earlier = programs.attempts if programs and programs.artifact else []
+        earlier = programs.all_attempts if programs and programs.artifact else []
         for i in range(count):
             has_all = always_ends and ctx.attr.discover and i == count - 1
             needed = [n for n, d in dependencies.items() if d.interface] if has_all else ctx.attr.needed
@@ -171,7 +171,11 @@ def _convert(ctx, tested):
                 "options": settings,
                 "previous": [r.path for r in result],
                 "program": program.path,
-                "programs": programs and {"artifact": programs.artifact.path if programs.artifact else "", "attempts": [a.path for a in programs.attempts]},
+                "programs": programs and {
+                    "artifact": programs.artifact.path if programs.artifact else "",
+                    "asks": kind != "convert",
+                    "attempts": [a.path for a in programs.attempts],
+                },
                 "rootfs": rootfs,
                 "sources": sources.path if sources else "",
                 "times": times[-1].path,
@@ -347,9 +351,16 @@ def _convert(ctx, tested):
     if ctx.attr.runs_programs and not tested:
         # It builds a compiler and uses that. So there is a conversion to get to know what the
         # compiler consists of, and one that can run it.
-        first = convert("programs", struct(artifact = None, attempts = []))
-        built = compile("programs_", compiler, first, None)
-        programs = struct(artifact = built.artifact, attempts = first, objects = built.objects)
+        for i in range(ctx.attr.program_rounds):
+            kind = "more" * i + "programs"
+            found = convert(kind, programs or struct(artifact = None, attempts = []))
+            built = compile(kind + "_", compiler, found, programs)
+            programs = struct(
+                all_attempts = (programs.all_attempts if programs else []) + found,
+                artifact = built.artifact,
+                attempts = found,
+                objects = (programs.objects if programs else []) + built.objects,
+            )
 
     if programs:
         # The one that it builds can use others, such as the assembler.
@@ -362,7 +373,7 @@ def _convert(ctx, tested):
     built = compile("", compiler, converted, programs)
     return BstElementInfo(
         artifact = built.artifact,
-        attempts = [narrowed] + (programs.attempts if programs else []) + converted,
+        attempts = [narrowed] + (programs.all_attempts if programs else []) + converted,
         configured = [configure_sources] + configured if configure_sources else [],
         interface = interface,
         steps = struct(
@@ -490,6 +501,7 @@ _CONVERTED_ATTRS = (
         "discover": attr.bool(doc = "Whether needed isn't known. Later attempts then get what the first turns out to need, once all of deps are built."),
         "groups": attr.int(default = 8, doc = "The number of actions that compile it."),
         "has_git": attr.bool(doc = "Whether the sources have Git repositories."),
+        "program_rounds": attr.int(default = 1, doc = "How many conversions there are to find these programs, if runs_programs is set."),
         "runs_programs": attr.bool(doc = "Whether it runs programs that it builds itself, and that take long to compile."),
         "integrates": attr.bool(doc = "Whether integration commands run in its sandbox."),
         "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
@@ -640,7 +652,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, runs_programs, sources, tests = False):
+def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -658,6 +670,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
       needed_sources: Which sources its conversion needs the contents of, as far as that is known.
       own_compiler: Names of the elements that a compiler that it provides consists of, if any.
       prebuilt: The names of elements that have a prebuilt_element().
+      program_rounds: How many conversions there are to find these, if runs_programs is set.
       runs_programs: Whether it runs large programs that it builds itself.
       sources: Name of the repository with its sources.
       tests: Whether this is for a repository with the tests of elements.
@@ -690,6 +703,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
                 "needed": needed or [],
                 "needed_configure_sources": needed_configure_sources,
                 "needed_sources": needed_sources,
+                "program_rounds": program_rounds,
                 "runs_programs": runs_programs,
                 "used_by_own_compiler": [d for d in dependencies if d in own_compiler and d not in compiler] if runs_programs else [],
                 "staging": json.encode({key: element[key] for key in ["build-root", "sources"]}),
