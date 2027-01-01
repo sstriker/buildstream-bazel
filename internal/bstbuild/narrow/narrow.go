@@ -4,7 +4,8 @@
 // Converters ask the build system what it would run. That doesn't depend on the
 // code in source files, so an edit of one needn't repeat a conversion: see "Edit
 // scenarios" in docs/architecture.md. Of these files only the lines that include
-// others remain, as converters use these to declare headers.
+// others remain, as converters use these to declare headers. For a dry run this includes the
+// definitions of macros that build the names of these.
 //
 // Projects compile some sources to find out what the system supports. These need
 // to remain as they are, or the outcome would differ. They are recognized by what
@@ -15,6 +16,7 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,7 +27,9 @@ import (
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/macros"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/patterns"
+	"github.com/sstriker/buildstream-bazel/internal/sliceutil"
 )
 
 const (
@@ -179,6 +183,10 @@ func Narrow(root string, purpose Purpose, needed []string) (result, kept []strin
 	if err != nil {
 		return nil, nil, err
 	}
+	names, err := findMacros(root, purpose)
+	if err != nil {
+		return nil, nil, err
+	}
 	result, kept = []string{}, []string{}
 	err = artifact.Walk(root, func(file string, entry fs.DirEntry) error {
 		base := entry.Name()
@@ -194,7 +202,7 @@ func Narrow(root string, purpose Purpose, needed []string) (result, kept []strin
 			return nil
 		}
 		isCode, isGrammar, isData := Code.MatchString(base), false, false
-		isRust := purpose == ForCompilerStandIn && rustCode.MatchString(base) && base != "build.rs"
+		isRust := purpose == ForCompilerStandIn && isCrateCode(base)
 		if forStandIn {
 			if assembly.MatchString(base) || purpose == ForCompilerStandIn && generatorInput.MatchString(base) {
 				return nil
@@ -216,16 +224,15 @@ func Narrow(root string, purpose Purpose, needed []string) (result, kept []strin
 		result = append(result, file)
 		if isData && len(contents) > 0 {
 			// That way one can tell which file got installed.
-			contents = []byte(artifact.Marker + file + "\n")
+			return rewrite(root+"/"+file, []byte(artifact.Marker+file+"\n"))
+		}
+		if isRust {
+			contents = bytes.Join(rustUses.FindAll(contents, -1), []byte("\n"))
 		} else {
-			if isRust {
-				contents = bytes.Join(rustUses.FindAll(contents, -1), []byte("\n"))
-			} else {
-				contents = remaining(contents, isGrammar)
-			}
-			if forStandIn {
-				contents = fmt.Appendf(contents, "/* %s%s */\n", artifact.Marker, file)
-			}
+			contents = remaining(contents, isGrammar, names)
+		}
+		if forStandIn {
+			contents = fmt.Appendf(contents, "/* %s%s */\n", artifact.Marker, file)
 		}
 		return rewrite(root+"/"+file, contents)
 	})
@@ -234,11 +241,52 @@ func Narrow(root string, purpose Purpose, needed []string) (result, kept []strin
 	return result, kept, err
 }
 
-// remaining returns the lines of a file that conversions need.
-func remaining(contents []byte, isGrammar bool) []byte {
+// isCrateCode is whether code is part of a crate, rather than what Cargo runs to build it.
+func isCrateCode(base string) bool { return rustCode.MatchString(base) && base != "build.rs" }
+
+// header matches the names of others with code.
+var header = patterns.Full(`.*\.(?:h|hh|hpp|hxx|inc)`)
+
+// findMacros returns the macros that sources use to build the names of files to include.
+func findMacros(root string, purpose Purpose) (map[string]bool, error) {
+	if purpose == ForConverter {
+		return nil, nil
+	}
+	visit := func(visitCode func(contents []byte)) error {
+		return artifact.Walk(root, func(file string, entry fs.DirEntry) error {
+			isCode := Code.MatchString(entry.Name()) || header.MatchString(entry.Name())
+			if !entry.Type().IsRegular() || !isCode || data.MatchString(path.Dir(file)) {
+				return nil
+			}
+			contents, err := os.ReadFile(root + "/" + file)
+			visitCode(contents)
+			return err
+		})
+	}
+	var includes []string
+	if err := visit(func(contents []byte) { includes = append(includes, macros.Includes(contents)...) }); err != nil || len(includes) == 0 {
+		return nil, err
+	}
+	definitions := macros.Definitions{}
+	if err := visit(definitions.Add); err != nil {
+		return nil, err
+	}
+	result := map[string]bool{}
+	for _, expression := range sliceutil.SortedUnique(includes) {
+		maps.Copy(result, definitions.Builds(expression))
+	}
+	return result, nil
+}
+
+// remaining returns the lines of a file that conversions need, which includes the definitions
+// of the given macros.
+func remaining(contents []byte, isGrammar bool, names map[string]bool) []byte {
 	lines := slices.Concat(Generated.FindAll(contents, -1), include.FindAll(contents, -1))
 	if isGrammar {
 		lines = append(lines, directive.FindAll(contents, -1)...)
+	}
+	if len(names) > 0 {
+		lines = append(lines, macros.Lines(contents, names)...)
 	}
 	var result bytes.Buffer
 	for _, line := range lines {

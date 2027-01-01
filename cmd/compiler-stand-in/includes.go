@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/macros"
 )
 
 // searchPath has the directories in which the compiler looks for headers.
@@ -47,6 +50,8 @@ type includedName struct {
 	// computed is whether #include has a macro instead of a name. Any that is defined can be
 	// the one, also in another file.
 	computed bool
+	// macro is the one that stands for it, or what #include has if this is computed.
+	macro string
 }
 
 // includedNames returns the names of the files that code may include. There is a
@@ -81,11 +86,11 @@ func parseDirective(line []byte) (includedName, bool) {
 		word = i
 	}
 	value := bytes.TrimLeft(line[word:], " \t")
-	defined := false
+	defined, macro := false, ""
 	switch string(line[:word]) {
 	case "include", "include_next", "import":
 		if len(value) > 0 && (value[0] == '_' || unicode.IsLetter(rune(value[0]))) {
-			return includedName{computed: true}, true
+			return includedName{computed: true, macro: string(value)}, true
 		}
 	case "define":
 		defined = true
@@ -93,7 +98,7 @@ func parseDirective(line []byte) (includedName, bool) {
 		if i < 0 {
 			return includedName{}, false
 		}
-		value = bytes.TrimLeft(value[i:], " \t")
+		macro, value = string(value[:i]), bytes.TrimLeft(value[i:], " \t")
 	default:
 		return includedName{}, false
 	}
@@ -108,7 +113,7 @@ func parseDirective(line []byte) (includedName, bool) {
 	if length < 1 {
 		return includedName{}, false
 	}
-	return includedName{name: string(value[1 : length+1]), quoted: closing == '"', defined: defined}, true
+	return includedName{name: string(value[1 : length+1]), quoted: closing == '"', defined: defined, macro: macro}, true
 }
 
 // headers returns the files that code may include, directly or by way of others.
@@ -137,9 +142,13 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 			h.include(cwd, included)
 		}
 	}
+	built := newBuiltNames(c.macros)
 	seen := map[string]bool{}
 	var read []string
-	for len(h.queue) > 0 {
+	for len(h.queue) > 0 || built.include(h) {
+		if len(h.queue) == 0 {
+			continue
+		}
 		path := h.queue[0]
 		h.queue = h.queue[1:]
 		if seen[path] {
@@ -159,11 +168,78 @@ func (s *standIn) headers(c *compilation, cwd, source string) (result, through [
 		if path != source {
 			result = append(result, path)
 		}
-		for _, included := range includedNames(body) {
+		names := includedNames(body)
+		built.add(filepath.Dir(path), body, names)
+		for _, included := range names {
 			h.include(filepath.Dir(path), included)
 		}
 	}
 	return result, h.through, s.reportRead(h.through, read)
+}
+
+// builtNames finds the names of files that macros build from others.
+type builtNames struct {
+	options []string
+	code    [][]byte
+	// simple has the macros that stand for a name by themselves.
+	simple map[string]bool
+	// computed has the directories that files are in with an #include, by what that has.
+	computed map[string][]string
+	// done is how much code there was the last time.
+	done int
+}
+
+func newBuiltNames(options []string) *builtNames {
+	return &builtNames{options: options, simple: map[string]bool{}, computed: map[string][]string{}}
+}
+
+func (b *builtNames) add(directory string, code []byte, names []includedName) {
+	b.code = append(b.code, code)
+	hasComputed := false
+	for _, n := range names {
+		hasComputed = hasComputed || n.computed
+		if n.defined {
+			b.simple[n.macro] = true
+		}
+	}
+	if !hasComputed {
+		return
+	}
+	for _, expression := range macros.Includes(code) {
+		if !slices.Contains(b.computed[expression], directory) {
+			b.computed[expression] = append(b.computed[expression], directory)
+		}
+	}
+}
+
+// include has the search find the files with these names. It returns false if there is no
+// code since the last time. Few projects do this, so it only looks at definitions then.
+func (b *builtNames) include(h *headerSearch) bool {
+	if b.done == len(b.code) {
+		return false
+	}
+	b.done = len(b.code)
+	var definitions macros.Definitions
+	for _, expression := range slices.Sorted(maps.Keys(b.computed)) {
+		if b.simple[expression] {
+			continue
+		}
+		if definitions == nil {
+			definitions = macros.Definitions{}
+			for _, o := range b.options {
+				definitions.AddLine("#define " + strings.Replace(o, "=", " ", 1))
+			}
+			for _, code := range b.code {
+				definitions.Add(code)
+			}
+		}
+		for _, name := range definitions.Names(expression) {
+			for _, directory := range b.computed[expression] {
+				h.include(directory, includedName{name: name[1 : len(name)-1], quoted: name[0] == '"'})
+			}
+		}
+	}
+	return true
 }
 
 // reportRead tells --read-lists of build-tracer which files this read. The list is the one that

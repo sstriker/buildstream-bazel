@@ -202,3 +202,20 @@ func TestNarrowCrates(t *testing.T) {
 	files["a/src/lib.rs"] = "#[path = \"y.rs\"\ninclude_str!(\"../b\"/* " + artifact.Marker + "a/src/lib.rs */\n"
 	checkFiles(t, root, files)
 }
+
+// TestNarrowMacros checks that definitions remain that the stand-in needs to find headers.
+func TestNarrowMacros(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"a.c":      "#define KIND x86_\n#define OTHER 1\nint a;\n#include \"common.h\"\n",
+		"b.c":      "#define OTHER 2\n",
+		"common.h": "#define NAME_1(a) #a\n#define NAME(a) NAME_1(a.h)\n#include NAME(KIND)\n",
+	})
+	if _, _, err := Narrow(root, ForStandIns, nil); err != nil {
+		t.Fatal(err)
+	}
+	checkFiles(t, root, map[string]string{
+		"a.c": "#include \"common.h\"\n#define KIND x86_\n/* " + artifact.Marker + "a.c */\n",
+		"b.c": "/* " + artifact.Marker + "b.c */\n",
+	})
+}

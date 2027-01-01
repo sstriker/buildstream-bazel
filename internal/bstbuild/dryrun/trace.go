@@ -257,11 +257,11 @@ func (d *dryRun) installedHeaders() (map[string]bool, error) {
 
 // checkCommands refuses if these use compiled code.
 func (d *dryRun) checkCommands() error {
-	extracted, err := d.extractedSymbols()
+	inconsequential, err := d.findInconsequential()
 	if err != nil {
 		return err
 	}
-	return d.eachLine(func(line []byte) error { return d.checkCommand(line, extracted) })
+	return d.eachLine(func(line []byte) error { return d.checkCommand(line, inconsequential) })
 }
 
 // commandOf returns the directory and the arguments of a command that a line is about, if any.
@@ -277,19 +277,40 @@ func commandOf(line []byte) (string, []string) {
 	return "/" + string(match[1]), arguments
 }
 
-// extractedSymbols returns the libraries that Meson writes the symbols of to a file. It only
-// has these to find out whether to link others again.
-func (d *dryRun) extractedSymbols() (map[string]bool, error) {
-	result := map[string]bool{}
+// textrelCheck matches a shell command that has readelf tell whether the linker had to have a
+// library change its code when that gets loaded.
+var textrelCheck = regexp.MustCompile(`\breadelf -d ([^\s|;]+) *\| *grep (?:-\w+ )*TEXTREL\b`)
+
+// inconsequential has the paths of libraries that something inspects, but that doesn't affect
+// the result of the build.
+type inconsequential struct {
+	// extracted are those that Meson writes the symbols of to a file. It only has these to
+	// find out whether to link others again.
+	extracted map[string]bool
+	// checked are those of which it at most warns that these have text relocations.
+	checked map[string]bool
+}
+
+func (d *dryRun) findInconsequential() (*inconsequential, error) {
+	result := &inconsequential{extracted: map[string]bool{}, checked: map[string]bool{}}
 	return result, d.eachLine(func(line []byte) error {
-		directory, arguments := commandOf(line)
-		// It is followed by the build directory and the library.
-		i := slices.Index(arguments, "symbolextractor")
-		if i > 0 && arguments[i-1] == "--internal" && i+2 < len(arguments) {
-			result[absolute(directory, arguments[i+2])] = true
-		}
+		result.add(line)
 		return nil
 	})
+}
+
+func (n *inconsequential) add(line []byte) {
+	directory, arguments := commandOf(line)
+	if len(arguments) > 2 && arguments[1] == "-c" {
+		for _, match := range textrelCheck.FindAllStringSubmatch(arguments[2], -1) {
+			n.checked[absolute(directory, match[1])] = true
+		}
+	}
+	// It is followed by the build directory and the library.
+	i := slices.Index(arguments, "symbolextractor")
+	if i > 0 && arguments[i-1] == "--internal" && i+2 < len(arguments) {
+		n.extracted[absolute(directory, arguments[i+2])] = true
+	}
 }
 
 func absolute(directory, name string) string {
@@ -299,7 +320,7 @@ func absolute(directory, name string) string {
 	return path.Join(directory, name)
 }
 
-func (d *dryRun) checkCommand(line []byte, extracted map[string]bool) error {
+func (d *dryRun) checkCommand(line []byte, allowed *inconsequential) error {
 	directory, arguments := commandOf(line)
 	if len(arguments) == 0 {
 		return nil
@@ -334,10 +355,11 @@ func (d *dryRun) checkCommand(line []byte, extracted map[string]bool) error {
 			return nil
 		}
 	}
+	checksDynamic := tool[1] == "readelf" && slices.Equal(options, []string{"-d"})
 	for _, a := range arguments {
 		full := absolute(directory, a)
 		name, ok := strings.CutPrefix(full, d.Element.BuildRoot+"/")
-		if !ok || extracted[full] || strings.HasPrefix(path.Base(name), "conftest") {
+		if !ok || allowed.extracted[full] || checksDynamic && allowed.checked[full] || strings.HasPrefix(path.Base(name), "conftest") {
 			continue
 		}
 		isCompiled := compiled.MatchString(path.Base(name))
