@@ -196,6 +196,15 @@
    "mpc/doc/mpc.texi",
    "mpfr/doc/mpfr.texi"
   ],
+  "bootstrap/build/gcc-stage2.bst": [
+   "gmp/doc/gmp.texi",
+   "libffi/doc/libffi.texi",
+   "libgomp/libgomp.texi",
+   "libitm/libitm.texi",
+   "libquadmath/libquadmath.texi",
+   "mpc/doc/mpc.texi",
+   "mpfr/doc/mpfr.texi"
+  ],
   "bootstrap/build/python3.bst": [
    "Include/cpython/pyatomic.h",
    "Include/cpython/pyatomic_gcc.h",
@@ -275,12 +284,38 @@
    "bootstrap/build/binutils-stage1.bst",
    "bootstrap/build/python3.bst"
   ],
+  "bootstrap/build/gcc-stage2.bst": [
+   "bootstrap/base-sdk/flex.bst",
+   "bootstrap/base-sdk/gettext.bst",
+   "bootstrap/base-sdk/m4.bst",
+   "bootstrap/base-sdk/perl.bst",
+   "bootstrap/base-sdk/tar.bst",
+   "bootstrap/base-sdk/zstd.bst",
+   "bootstrap/build/binutils-stage1.bst",
+   "bootstrap/build/python3.bst",
+   "bootstrap/glibc.bst"
+  ],
   "bootstrap/build/python3.bst": [
    "bootstrap/gnu-config.bst"
   ],
   "bootstrap/build/rsync.bst": [
    "bootstrap/base-sdk/m4.bst",
    "bootstrap/base-sdk/perl.bst"
+  ],
+  "bootstrap/glibc.bst": [
+   "bootstrap/base-sdk/bison.bst",
+   "bootstrap/base-sdk/gettext.bst",
+   "bootstrap/base-sdk/m4.bst",
+   "bootstrap/base-sdk/perl.bst",
+   "bootstrap/base-sdk/texinfo.bst",
+   "bootstrap/base-sdk/zstd.bst",
+   "bootstrap/build/binutils-stage1.bst",
+   "bootstrap/build/debugedit-build.bst",
+   "bootstrap/build/dwz-build.bst",
+   "bootstrap/build/elfutils-build.bst",
+   "bootstrap/build/gcc-stage1.bst",
+   "bootstrap/build/python3.bst",
+   "bootstrap/build/stripper.bst"
   ],
   "bootstrap/linux-headers.bst": [
    "bootstrap/build/rsync.bst"
@@ -4086,22 +4121,7 @@
    "components/p11-kit.bst",
    "components/wayland.bst"
   ],
-  "integration/flatpak-builder-configuration.bst": [],
-  "bootstrap/glibc.bst": [
-   "bootstrap/base-sdk/bison.bst",
-   "bootstrap/base-sdk/gettext.bst",
-   "bootstrap/base-sdk/m4.bst",
-   "bootstrap/base-sdk/perl.bst",
-   "bootstrap/base-sdk/texinfo.bst",
-   "bootstrap/base-sdk/zstd.bst",
-   "bootstrap/build/binutils-stage1.bst",
-   "bootstrap/build/debugedit-build.bst",
-   "bootstrap/build/dwz-build.bst",
-   "bootstrap/build/elfutils-build.bst",
-   "bootstrap/build/gcc-stage1.bst",
-   "bootstrap/build/python3.bst",
-   "bootstrap/build/stripper.bst"
-  ]
+  "integration/flatpak-builder-configuration.bst": []
  },
  "partly_known": [
   "components/_private/apparmor-base.bst",
