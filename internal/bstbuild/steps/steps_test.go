@@ -211,12 +211,25 @@ func TestNeeded(t *testing.T) {
 	f.write("configure_sources/kept.json", `["version.h"]`)
 	f.write("configure_0/result/needed_sources.json", `["b", "a", "c", "d", "e", "f"]`)
 	f.write("configure_1/result/failure.json", `{"tier": 1, "code": "not-configured-separately", "message": "no"}`)
-	f.write("convert_0.times", "[    1.0] + make\n[   20.5] + make install\n[   21.0] Done\n")
+	f.write("convert_0.times", "[    1.0] + make\n[   20.5] + make install\n[   21.0] Done\ntotal 25\n")
 	err := Needed(&NeededInputs{
 		Element: "e.bst", Narrowed: "narrowed", Attempts: append(f.attempts, "other"),
 		Configured: []string{"configure_sources", "configure_0", "configure_1"}, Times: []string{"convert_0.times"},
 	})
-	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c","configure_1, so each one configures it again: no"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]},"times":{"e.bst":["convert_0: 20 s from \"+ make\" to \"+ make install\""]}}>`; err == nil || err.Error() != want {
+	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c","configure_1, so each one configures it again: no"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]},"times":{"e.bst":["convert_0: 20 s from \"+ make\" to \"+ make install\"","convert_0: 25 s in total"]}}>`; err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+}
+
+// TestNeededOfFailed is for when only an attempt with all sources succeeds.
+func TestNeededOfFailed(t *testing.T) {
+	f := newFixture(t, "code")
+	f.write("narrowed/narrowed.json", `["b.c"]`)
+	f.write("narrowed/kept.json", `["a.c"]`)
+	f.write("first/needs_code", "broken")
+	f.write("second/final", "")
+	err := Needed(&NeededInputs{Element: "e.bst", Narrowed: "narrowed", Attempts: []string{"first", "second"}})
+	if err == nil || !strings.Contains(err.Error(), `"first: all sources, as it failed without: broken"`) || !strings.Contains(err.Error(), `"sources":{"e.bst":["a.c"]}`) {
 		t.Errorf("got %v", err)
 	}
 }

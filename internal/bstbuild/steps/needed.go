@@ -3,6 +3,7 @@ package steps
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,6 +41,10 @@ func Needed(in *NeededInputs) error {
 	// Attempts also get sources that these don't turn out to need. Having the contents of one
 	// repeats the conversion if it gets edited.
 	var needed, elements []string
+	if slices.ContainsFunc(in.Attempts, func(directory string) bool { return artifact.Exists(directory + "/needs_code") }) {
+		// The last one doesn't tell, as it had all sources.
+		needed = append(needed, kept...)
+	}
 	for _, directory := range in.Attempts {
 		if artifact.Exists(directory + "/final") {
 			names, err := readNames(directory + "/built.json")
@@ -107,8 +112,8 @@ func repeated(attempts []string) ([]string, error) {
 			}
 			asked = append(asked, names...)
 		}
-		if artifact.Exists(directory + "/needs_code") {
-			asked = append(asked, "all sources")
+		if reason, err := os.ReadFile(directory + "/needs_code"); err == nil {
+			asked = []string{"all sources, as it failed without: " + string(reason)}
 		}
 		if len(asked) == 0 || artifact.Exists(directory+"/final") {
 			continue

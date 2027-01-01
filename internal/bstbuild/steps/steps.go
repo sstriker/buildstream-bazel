@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
@@ -150,6 +151,7 @@ func Attempt(in *AttemptInputs, output string, log *os.File) error {
 	if err := a.useEarlier(); err != nil {
 		return err
 	}
+	start := time.Now()
 	isFinal := false
 	if missing := slices.DeleteFunc(artifact.SortedKeys(a.built), a.isAvailable); len(missing) > 0 {
 		// An earlier action found that it takes these, so don't try without.
@@ -166,6 +168,7 @@ func Attempt(in *AttemptInputs, output string, log *os.File) error {
 		}
 	}
 	return errors.Join(
+		a.addTotal(start),
 		os.Rename(work+"/result", output+"/result"),
 		pyjson.WriteFile(output+"/built.json", artifact.SortedKeys(a.built)),
 	)
@@ -366,7 +369,7 @@ func (a *attempt) run(output string) (bool, error) {
 		if !artifact.Exists(a.work + "/result/needed.json") {
 			needsCode, err := a.needsCode()
 			if needsCode {
-				err = writeEmpty(output + "/needs_code")
+				err = a.writeReason(output + "/needs_code")
 			}
 			return err == nil && !needsCode, err
 		}
@@ -383,6 +386,15 @@ func (a *attempt) run(output string) (bool, error) {
 			return false, err
 		}
 	}
+}
+
+// writeReason copies the message of the failure, for [Needed].
+func (a *attempt) writeReason(name string) error {
+	failure, err := readFailure(a.work + "/result")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, []byte(failure.Message), 0o644)
 }
 
 // widen adds sources that are likely to be needed next, once a few attempts didn't suffice:
