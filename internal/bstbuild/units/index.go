@@ -3,7 +3,9 @@ package units
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -75,9 +77,10 @@ func Normalize(r *Recipe) {
 }
 
 // variables are those that affect what the compiler and linker do. Others of a build, such
-// as those of make, would only cause recipes to differ.
+// as those of make, would only cause recipes to differ. That goes for the language of messages as
+// well: make can get to a target in several ways, of which some set that.
 var variables = map[string]bool{
-	"C_INCLUDE_PATH": true, "COLLECT_GCC": true, "COLLECT_GCC_OPTIONS": true, "COMPILER_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true, "LANG": true, "LC_ALL": true,
+	"C_INCLUDE_PATH": true, "COLLECT_GCC": true, "COLLECT_GCC_OPTIONS": true, "COMPILER_PATH": true, "CPATH": true, "CPLUS_INCLUDE_PATH": true, "GCC_EXEC_PREFIX": true,
 	"LD_LIBRARY_PATH": true, "LD_RUN_PATH": true, "LIBRARY_PATH": true, "OBJC_INCLUDE_PATH": true, "PATH": true, "SOURCE_DATE_EPOCH": true,
 }
 
@@ -267,6 +270,11 @@ func (w *Writer) addRecipe(name string) (string, error) {
 			return "", err
 		}
 	}
+	if r.Headers == "" {
+		if r.Headers, err = w.includedBy(name); err != nil {
+			return "", err
+		}
+	}
 	if err := w.addHeaders(r.Headers); err != nil {
 		return "", err
 	}
@@ -351,6 +359,41 @@ func (w *Writer) addHeaders(digest string) error {
 	}
 	w.Index.Headers[digest] = names
 	return nil
+}
+
+// Included is the directory of the state that has which headers each recipe may include, as
+// digests of lists. These aren't part of the recipe, as that has to be the same in each dry run:
+// a parallel build may write a header while it already compiles files that could include
+// it. There are several if a build compiles something again.
+const Included = "included"
+
+// includedBy returns the digest of the list of headers of a recipe, or nothing if there is none.
+func (w *Writer) includedBy(name string) (string, error) {
+	lines := func(file string) ([]string, error) {
+		data, err := os.ReadFile(w.State + "/" + file)
+		return strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' }), err
+	}
+	digests, err := lines(Included + "/" + name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	if slices.Sort(digests); len(slices.Compact(digests)) == 1 {
+		return digests[0], nil
+	}
+	var all []string
+	for _, digest := range digests {
+		names, err := lines("headers/" + digest)
+		if err != nil {
+			return "", err
+		}
+		all = append(all, names...)
+	}
+	slices.Sort(all)
+	data := []byte(strings.Join(slices.Compact(all), "\n"))
+	digest := Digest(data)
+	return digest, os.WriteFile(w.State+"/headers/"+digest, data, 0o644)
 }
 
 // renamer returns a function that numbers temporary files, in the order in which it gets

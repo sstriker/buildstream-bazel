@@ -15,16 +15,35 @@ import (
 // store writes a recipe, and returns what placeholders contain to refer to it.
 func (s *standIn) store(r *units.Recipe) (string, error) {
 	units.Normalize(r)
+	headers := r.Headers
+	if r.Crate == nil {
+		// These can differ between builds, see units.Included.
+		r.Headers = ""
+	}
 	data, err := json.Marshal(r)
 	if err != nil {
 		return "", err
 	}
 	name := units.Digest(data)
+	if r.Crate == nil && headers != "" {
+		if err := s.addIncluded(name, headers); err != nil {
+			return "", err
+		}
+	}
 	path := s.state("recipes", name)
 	if _, err := os.Stat(path); err == nil {
 		return units.Marker + name, nil
 	}
 	return units.Marker + name, writeAtomically(path, data, 0o644)
+}
+
+// addIncluded adds a list of headers to those of a recipe, unless it has that.
+func (s *standIn) addIncluded(name, list string) error {
+	path := s.state(units.Included, name)
+	if data, err := os.ReadFile(path); err == nil && slices.Contains(strings.Split(string(data), "\n"), list) {
+		return nil
+	}
+	return appendLines(path, list)
 }
 
 // storeList writes the names of files that a recipe refers to, and returns the digest.

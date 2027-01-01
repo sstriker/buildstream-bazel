@@ -290,6 +290,35 @@ func mustRecipe(t *testing.T, p *project, name string) string {
 	return result
 }
 
+// TestSameRecipe compiles and links in another order than before, like a parallel build may: a
+// header that a file could include is there or not yet, and make sets another language.
+func TestSameRecipe(t *testing.T) {
+	p := newProject(t, map[string]string{
+		"x.c":      "#if 0\n#include <late.h>\n#endif\nint main(void) { return 0; }\n",
+		"Makefile": "x: x.o\n\tLC_ALL=$(LANGUAGE) gcc -o $@ $^\nx.o: x.c\n\tgcc -Iinclude -c x.c\n",
+	})
+	var objects, programs []string
+	for _, language := range []string{"C", "C.UTF-8"} {
+		if output, err := p.run("sh", "-c", "rm -f x x.o; make x LANGUAGE="+language); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		objects = append(objects, mustRecipe(t, p, "x.o"))
+		programs = append(programs, mustRecipe(t, p, "x"))
+		p.write("include/late.h", "")
+	}
+	if objects[0] != objects[1] {
+		t.Error("the recipe of the object depends on which headers exist")
+	}
+	if programs[0] != programs[1] {
+		t.Error("the recipe of the program depends on the language")
+	}
+	// What gets compiled still has the header, in case that is needed.
+	lists := strings.Fields(p.read("../state/" + units.Included + "/" + objects[0]))
+	if len(lists) != 2 || !strings.Contains(p.read("../state/headers/"+lists[1]), "/include/late.h") {
+		t.Errorf("the lists of headers are %q", lists)
+	}
+}
+
 // TestCheckOfLibrary has a check of whether a library that got built has a function, like that
 // of a project in a subdirectory. Nothing runs the output.
 func TestCheckOfLibrary(t *testing.T) {

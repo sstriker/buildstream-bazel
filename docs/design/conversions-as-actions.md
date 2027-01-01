@@ -523,6 +523,11 @@ its first conversion doesn't get to most files. The key `program_rounds` has the
 conversions that find out what is needed, if that isn't one. Each has what earlier ones asked
 for, and nothing gets compiled twice.
 
+That only works if each conversion refers to a file in the same way. A parallel build doesn't do
+everything in the same order: one may write a header while it compiles files that could include
+that. So which headers exist isn't part of what identifies how a file gets compiled, and neither
+is the language of messages.
+
 The stand-in takes the place of these tools only there. It doesn't ask about programs and
 libraries, as builds just check these.
 

@@ -163,6 +163,32 @@ func TestWriter(t *testing.T) {
 	}
 }
 
+// TestIncluded has recipes of which the headers are separate, and differ if a build runs again.
+func TestIncluded(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, directory := range []string{"state/headers", "state/" + Included} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, "state/headers/a", "/build/a.h")
+	write(t, "state/headers/b", "/build/a.h\n/build/b.h")
+	write(t, "state/"+Included+"/once", "b\nb\n")
+	write(t, "state/"+Included+"/twice", "b\na\n")
+	for name, want := range map[string]string{"never": "", "once": "b", "twice": Digest([]byte("/build/a.h\n/build/b.h"))} {
+		got, err := (&Writer{State: "state"}).includedBy(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s has list %q instead of %q", name, got, want)
+		}
+		if got != "" {
+			read(t, "state/headers/"+got)
+		}
+	}
+}
+
 // TestDescribePart describes the placeholder for a static library that is an output of a crate.
 func TestDescribePart(t *testing.T) {
 	t.Chdir(t.TempDir())
