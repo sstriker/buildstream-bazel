@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
@@ -77,8 +78,8 @@ func (d *dryRun) stagePrograms() error {
 }
 
 // inspectors is where programs are that the stand-in takes the place of for this. These may
-// be there for several machines.
-var inspectors = []string{"/usr/bin", "/usr/*/bin"}
+// be there for several machines, and next to a compiler that isn't in /usr.
+var inspectors = []string{"/*/bin", "/*/*/bin"}
 
 // inspector matches their names.
 var inspector = regexp.MustCompile(`^(.+-)?(nm|objdump|readelf)$`)
@@ -90,18 +91,31 @@ func isInspector(name string) bool {
 // changer matches the names of those that change objects.
 var changer = regexp.MustCompile(`^(.+-)?objcopy$`)
 
-func (d *dryRun) stageInspectors() error {
-	directories := map[string]bool{}
+// inspectorDirectories returns the directories below a root that could have inspectors, other
+// than those of the element.
+func inspectorDirectories(root string, own ...string) ([]string, error) {
+	result := map[string]bool{}
 	for _, pattern := range inspectors {
-		found, err := filepath.Glob(d.Stage.Root + pattern)
+		found, err := filepath.Glob(root + pattern)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, full := range found {
-			directories[artifact.Follow(d.Stage.Root, strings.TrimPrefix(full, d.Stage.Root))] = true
+			name := strings.TrimPrefix(full, root)
+			if !slices.ContainsFunc(own, func(o string) bool { return strings.HasPrefix(name, o+"/") }) {
+				result[artifact.Follow(root, name)] = true
+			}
 		}
 	}
-	for _, directory := range artifact.SortedKeys(directories) {
+	return artifact.SortedKeys(result), nil
+}
+
+func (d *dryRun) stageInspectors() error {
+	directories, err := inspectorDirectories(d.Stage.Root, d.Element.BuildRoot, d.Element.InstallRoot, bstbuild.Tracked)
+	if err != nil {
+		return err
+	}
+	for _, directory := range directories {
 		entries, err := os.ReadDir(d.Stage.Root + "/" + directory)
 		if err != nil {
 			return err
