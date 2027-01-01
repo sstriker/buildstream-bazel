@@ -159,11 +159,20 @@ fi
 # captured.
 for marker in \
     '"source": "libfoo.la"' \
-    '"source": "foo.h"' \
-    '"libfoo.a"' \
-    '"libfoo.so.0.0.0"'; do
+    '"source": "foo.h"'; do
     if ! grep -qF -- "$marker" "$mapping"; then
         echo "meta-autotools-libtool-shared: install-mapping.json missing marker: $marker" >&2
+        cat "$mapping" >&2
+        exit 1
+    fi
+done
+
+# libtool installs the libraries out of .libs/. Match source and dest
+# within one (flattened) mapping entry.
+for lib in libfoo.a libfoo.so.0.0.0; do
+    entry="\"source\": \".libs/$lib\", \"dest\": \"usr/local/lib/$lib\""
+    if ! tr -s ' \n' ' ' <"$mapping" | grep -qF -- "$entry"; then
+        echo "meta-autotools-libtool-shared: install-mapping.json missing entry: $entry" >&2
         cat "$mapping" >&2
         exit 1
     fi

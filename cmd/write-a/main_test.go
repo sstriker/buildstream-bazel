@@ -998,10 +998,16 @@ func TestWriter_AutotoolsNativeWraps(t *testing.T) {
 		`"//tools:build-tracer"`,
 		`"//tools:convert-element-trace"`,
 		// build-tracer is tool 0, convert-element-trace is tool 1.
-		`"@@TOOL:0@@"`,
+		// The tracer runs from $$BUILD_ROOT, so its exec-root-relative
+		// path must be anchored to $$EXEC_ROOT.
+		`"$$EXEC_ROOT/@@TOOL:0@@"`,
 		`--normalize-prefix="$$INSTALL_ROOT=/INSTALL_ROOT"`,
 		`--normalize-prefix="$$BUILD_ROOT=/BUILD_ROOT"`,
-		`--out="$$AUTOTOOLS_TRACE"`,
+		// Failures must fail the action: -e for the action's own
+		// shell, and for the traced child shell, which doesn't
+		// inherit it.
+		"\n        set -e\n",
+		`--out="$$AUTOTOOLS_TRACE" -- sh -e -c '`,
 		`"@@TOOL:1@@"`,
 		`( make -np 2>/dev/null || true )`,
 		`/^#[[:space:]]+Last modified /d`,

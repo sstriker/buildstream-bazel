@@ -118,7 +118,9 @@ buildifier_bin=""
 if command -v buildifier >/dev/null 2>&1; then
     buildifier_bin="$(command -v buildifier)"
 elif command -v go >/dev/null 2>&1; then
-    GOBIN="$work_dir/gobin" go install github.com/bazelbuild/buildtools/buildifier@latest \
+    # Pinned to go.mod's buildtools version: newer releases can need a
+    # newer Go than go.mod's.
+    GOBIN="$work_dir/gobin" go install github.com/bazelbuild/buildtools/buildifier@v0.0.0-20260319080235-05d2ebe49b0f \
         >"$work_dir/buildifier-install.log" 2>&1 || true
     if [ -x "$work_dir/gobin/buildifier" ]; then
         buildifier_bin="$work_dir/gobin/buildifier"

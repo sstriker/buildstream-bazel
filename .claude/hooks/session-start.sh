@@ -339,7 +339,9 @@ if command -v buildifier >/dev/null 2>&1; then
   log "buildifier already present; skipping"
 elif command -v go >/dev/null 2>&1; then
   log "installing buildifier (BUILD canonical-form check) via go install"
-  if go install github.com/bazelbuild/buildtools/buildifier@latest >&2; then
+  # Pinned to go.mod's buildtools version: newer releases can need a
+  # newer Go than go.mod's.
+  if go install github.com/bazelbuild/buildtools/buildifier@v0.0.0-20260319080235-05d2ebe49b0f >&2; then
     gobin="$(go env GOBIN)"
     [ -n "$gobin" ] || gobin="$(go env GOPATH)/bin"
     log "buildifier installed to $gobin"

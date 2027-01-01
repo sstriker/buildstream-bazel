@@ -145,8 +145,6 @@ for marker in \
     'cc_library(' 'name = "mathlib"' \
     'cc_binary(' 'name = "app"' \
     'cc_binary(' 'name = "helper"' \
-    'deps = [":appcore", ":mathlib"]' \
-    'deps = [":appcore"]' \
     'copts = ["-Wall"]'; do
     if ! grep -qF -- "$marker" "$build_out"; then
         echo "meta-autotools-multitarget: BUILD.bazel.out missing marker: $marker" >&2
@@ -154,6 +152,27 @@ for marker in \
         exit 1
     fi
 done
+
+# Link wiring, checked within each cc_binary's own block so swapped
+# deps can't pass. The converter's output is buildifier-formatted (a
+# multi-element list goes one element per line), so each block is
+# flattened to one line before matching.
+binary_block() {
+    awk -v name="$1" '
+        /^cc_binary\($/ { block = ""; in_rule = 1 }
+        in_rule { sub(/^ +/, ""); block = block $0 " " }
+        /^\)$/ { if (index(block, "name = \"" name "\",")) print block; in_rule = 0 }
+    ' "$build_out"
+}
+check_deps() {
+    if ! binary_block "$1" | grep -qF -- "$2"; then
+        echo "meta-autotools-multitarget: cc_binary $1 missing$2" >&2
+        cat "$build_out" >&2
+        exit 1
+    fi
+}
+check_deps app ' deps = [ ":appcore", ":mathlib", ]'
+check_deps helper ' deps = [":appcore"]'
 
 # install-mapping.json shape.
 for marker in \

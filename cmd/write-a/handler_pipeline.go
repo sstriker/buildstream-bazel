@@ -1181,6 +1181,10 @@ func renderPipelineCmdBody(p pipelinePhases, fuseSources bool, ext *pipelineExte
 	}
 
 	return fmt.Sprintf(`"""
+        # Any failing step fails the action. pipeline_install runs
+        # this through run_shell, which doesn't set -e by itself.
+        set -e
+
         # Snapshot the exec root before any cd. The rule resolves the
         # @@...@@ tokens to exec-root-relative paths, and the
         # user-provided commands below cd into the staged work dir,
@@ -1277,8 +1281,8 @@ func shellQuote(v string) string {
 // already variable-expanded (RenderA → substituteCmd), so the only
 // shaping this layer does is per-phase header comments and the
 // "no commands at all" fallthrough. Each command runs under `set -e`
-// (the genrule cmd block is a single shell script); failures at any
-// step abort the action.
+// (set at the top of the action's command, and again by the tracer
+// wrapper's child shell); failures at any step abort the action.
 func renderPipelineCommands(configure, build, install, strip []string) string {
 	var lines []string
 	for _, phase := range []struct {
