@@ -22,6 +22,7 @@ The things you actually run.
 | `cmd/convert-integration`, `cmd/plan-integration`, `cmd/create-index`, `cmd/compare-image` | Integration commands as actions, see [`design/artifacts-from-targets.md`](design/artifacts-from-targets.md). |
 | `cmd/update-needed` | Updates `needed.json` of a project after a build: which dependencies an element needs more of than their interface. |
 | `cmd/run-in-sandbox`, `cmd/copy-listed` | Used by these actions. |
+| `cmd/run-in-rootfs` | Enters the rootfs of `bonanza/rootfs` with a user namespace, for conversions. |
 | `cmd/test-element` | Runs the tests of an element as actions in the tree that it got built in: see `internal/bstbuild/builttree`. |
 | `cmd/assemble-artifact` | Puts together what an element installs, from what its converted targets build. |
 | `cmd/create-toolchain`, `cmd/create-rust-toolchain` | Make a compiler that elements consist of usable without a sandbox. |

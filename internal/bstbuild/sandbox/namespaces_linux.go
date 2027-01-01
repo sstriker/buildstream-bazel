@@ -12,8 +12,6 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
-
-	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 )
 
 // Go can't run code between fork() and execve(). So a sandbox starts with this
@@ -171,7 +169,7 @@ var Available = sync.OnceValue(func() bool {
 func Run(c Command) error {
 	for _, target := range c.Binds {
 		full := c.Root + target
-		if !artifact.IsDirectory(full) {
+		if _, err := os.Lstat(full); err != nil {
 			if err := os.Mkdir(full, 0o755); err != nil {
 				return err
 			}

@@ -29,9 +29,9 @@ def run_in_rootfs(rctx, arguments, binds = [], timeout = 3600):
             binds.append(str(arg.dirname))
     for marker, destination in rctx.attr.prefixes.items():
         binds.append("{}/prefix:{}".format(rctx.path(marker).dirname, destination))
-    enter = rctx.path(rctx.attr._enter)
+    rootfs = rctx.path(rctx.attr._enter).dirname
     result = rctx.execute(
-        [enter] + arguments,
+        [tools + "/bin/run-in-rootfs", rootfs] + arguments,
         environment = {
             "BIND": " ".join(binds),
             "ROOTFS_PATH": "{0}/cmake/bin:{0}/bin:/usr/bin:/usr/sbin".format(tools),

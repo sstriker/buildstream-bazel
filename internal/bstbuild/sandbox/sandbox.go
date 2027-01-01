@@ -77,7 +77,7 @@ func run(cmd *exec.Cmd, c Command) error {
 	return &ExitError{code, command[:min(len(command), maximumCommand)]}
 }
 
-// Proot runs commands without namespaces.
+// Proot runs commands without namespaces, but for tools if these are available.
 type Proot struct {
 	// Rootfs is the directory that has the program, and a root directory with
 	// tools. If empty, the current root directory is that already.
@@ -116,8 +116,12 @@ func (p *Proot) Tool(directory string, accessible []string, command ...string) e
 			binds[path] = path
 		}
 	}
-	return p.Run(Command{
-		Root: p.Rootfs + "/root", Binds: binds, Directory: directory, Arguments: command,
+	c := Command{
+		Root: p.Rootfs + "/root", Binds: binds, Directory: directory, Arguments: command, Output: p.Output,
 		Environment: map[string]string{"PATH": "/usr/bin", "HOME": "/tmp", "LC_ALL": "C.UTF-8"},
-	})
+	}
+	if Available() {
+		return RunInRootfs(c.Root, p.Temporary, c)
+	}
+	return p.Run(c)
 }

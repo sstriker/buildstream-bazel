@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/sandbox"
 )
 
@@ -111,27 +112,35 @@ func (s *Stager) Stage(sources []Source, root string) error {
 
 // normalize makes permissions and times what BuildStream makes these.
 func normalize(root string) error {
-	return artifact.Walk(root, func(name string, entry fs.DirEntry) error {
-		if entry.Type()&fs.ModeSymlink != 0 {
+	p := files.NewParallel()
+	return p.Wait(artifact.Walk(root, func(name string, entry fs.DirEntry) error {
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
 			return nil
+		case entry.IsDir():
+			// It can't be read without permission.
+			return normalizeOne(root + "/" + name)
 		}
-		full := root + "/" + name
-		info, err := os.Stat(full)
-		if err != nil {
+		return p.Run(func() error { return normalizeOne(root + "/" + name) })
+	}))
+}
+
+func normalizeOne(full string) error {
+	info, err := os.Stat(full)
+	if err != nil {
+		return err
+	}
+	// BuildStream only stores whether files are executable.
+	mode := fs.FileMode(0o644)
+	if info.IsDir() || info.Mode()&0o100 != 0 {
+		mode = 0o755
+	}
+	if info.Mode().Perm() != mode {
+		if err := os.Chmod(full, mode); err != nil {
 			return err
 		}
-		// BuildStream only stores whether files are executable.
-		mode := fs.FileMode(0o644)
-		if info.IsDir() || info.Mode()&0o100 != 0 {
-			mode = 0o755
-		}
-		if info.Mode().Perm() != mode {
-			if err := os.Chmod(full, mode); err != nil {
-				return err
-			}
-		}
-		return os.Chtimes(full, modificationTime, modificationTime)
-	})
+	}
+	return os.Chtimes(full, modificationTime, modificationTime)
 }
 
 // runProgram has another program stage a source:
@@ -311,21 +320,24 @@ func copyTree(from, to string) error {
 	if err := os.MkdirAll(to, 0o755); err != nil {
 		return err
 	}
-	return artifact.Walk(from, func(name string, entry fs.DirEntry) error {
-		switch {
-		case entry.IsDir():
+	p := files.NewParallel()
+	return p.Wait(artifact.Walk(from, func(name string, entry fs.DirEntry) error {
+		if entry.IsDir() {
 			return os.MkdirAll(to+"/"+name, 0o755)
-		case entry.Type()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(from + "/" + name)
+		}
+		return p.Run(func() error {
+			if entry.Type()&fs.ModeSymlink != 0 {
+				target, err := os.Readlink(from + "/" + name)
+				if err != nil {
+					return err
+				}
+				return os.Symlink(target, to+"/"+name)
+			}
+			info, err := entry.Info()
 			if err != nil {
 				return err
 			}
-			return os.Symlink(target, to+"/"+name)
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		return copyFile(from+"/"+name, to+"/"+name, info.Mode()&0o100 != 0)
-	})
+			return copyFile(from+"/"+name, to+"/"+name, info.Mode()&0o100 != 0)
+		})
+	}))
 }

@@ -187,10 +187,10 @@ transition cleanly.
   builds. The OCI and FUSE programs of `buildbox` need libcurl with the TLS library of
   grpc, and libfuse. `simpleCUFFT_callback` of `cuda-samples` needs `rules_cuda` to pass
   libraries to the linker for GPU code.
-- **Bonanza rules: convert the corpus without proot.** `bonanza/rootfs/enter.sh` traces
-  system calls, which is likely why `cuda-samples` takes over 4 minutes to convert on the
-  cluster and 46 seconds elsewhere. Enter the rootfs with a user namespace where workers
-  permit these, as `internal/bstbuild/sandbox` does for elements. Measure the gain.
+- **Bonanza rules: run commands of genrules without proot.** Conversions already enter the
+  rootfs with a user namespace. Commands of converted targets use `bonanza/rootfs/enter.sh`
+  still, which traces system calls. The comment there that workers don't permit user
+  namespaces is out of date. Changing it has everything built again, so do both at once.
 - **Bonanza: run the whole survey, with big projects in full.**
   `scripts/run-survey-bonanza.sh` converts and builds the corpus on a cluster. What is left:
   - Run the tests. These can't start yet, as Bonanza lacks the working directory for

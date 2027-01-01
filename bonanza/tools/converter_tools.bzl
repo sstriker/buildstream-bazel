@@ -43,6 +43,7 @@ _TOOLS = {
     "narrow-sources": "./cmd/narrow-sources",
     "plan-integration": "./cmd/plan-integration",
     "recognize-toolchain": "./converter/cmd/recognize-toolchain",
+    "run-in-rootfs": "./cmd/run-in-rootfs",
     "run-in-sandbox": "./cmd/run-in-sandbox",
     "stage-cargo2": "./cmd/stage-cargo2",
     "stage-go-mod-vendor": "./cmd/stage-go-mod-vendor",
@@ -102,7 +103,7 @@ converter_tools = repository_rule(
 
 def _cmake_install_tools_impl(rctx):
     tools = str(rctx.path(rctx.attr._tools).dirname)
-    result = rctx.execute(["sh", "-c", 'mkdir bin && cp -a "$0/cmake" . && cp -a "$0/bin/install-cmake-project" bin/', tools])
+    result = rctx.execute(["sh", "-c", 'mkdir bin && cp -a "$0/cmake" . && cp -a "$0/bin/install-cmake-project" "$0/bin/run-in-rootfs" bin/', tools])
     if result.return_code != 0:
         fail("Failed to copy files: " + result.stderr)
     rctx.file("BUILD.bazel")
