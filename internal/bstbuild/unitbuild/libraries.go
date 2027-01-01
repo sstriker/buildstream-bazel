@@ -74,7 +74,8 @@ func (s *selection) add(paths ...string) {
 	}
 }
 
-// needed returns the names of libraries that a file refers to.
+// needed returns the names of libraries that a file refers to. This includes its own, as those
+// that are linked to it refer to that. It may be another link than what the linker got.
 func needed(full string) ([]string, error) {
 	data, err := os.ReadFile(full)
 	if err != nil {
@@ -89,7 +90,12 @@ func needed(full string) ([]string, error) {
 		if file.Type != elf.ET_DYN {
 			return nil, nil
 		}
-		return file.ImportedLibraries()
+		own, err := file.DynString(elf.DT_SONAME)
+		if err != nil {
+			return nil, err
+		}
+		others, err := file.ImportedLibraries()
+		return append(own, others...), err
 	}
 	if units.IsArchive(data) || len(data) > maximumScript {
 		return nil, nil
