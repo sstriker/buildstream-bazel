@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
-	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/parallel"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/sandbox"
 )
 
@@ -112,7 +112,7 @@ func (s *Stager) Stage(sources []Source, root string) error {
 
 // normalize makes permissions and times what BuildStream makes these.
 func normalize(root string) error {
-	p := files.NewParallel()
+	p := parallel.New()
 	return p.Wait(artifact.Walk(root, func(name string, entry fs.DirEntry) error {
 		switch {
 		case entry.Type()&fs.ModeSymlink != 0:
@@ -320,7 +320,7 @@ func copyTree(from, to string) error {
 	if err := os.MkdirAll(to, 0o755); err != nil {
 		return err
 	}
-	p := files.NewParallel()
+	p := parallel.New()
 	return p.Wait(artifact.Walk(from, func(name string, entry fs.DirEntry) error {
 		if entry.IsDir() {
 			return os.MkdirAll(to+"/"+name, 0o755)

@@ -93,6 +93,8 @@ type Paths struct {
 	// Rootfs has proot, and tools to use outside of the sandbox.
 	Rootfs string
 	Output string
+	// Stage is where to create the sandbox. By default that's the directory stage.
+	Stage string
 	// Recording is where to write that. It is optional.
 	Recording string
 	// Tracer is the path of build-tracer, which Recording and placeholders need.
@@ -121,17 +123,20 @@ type Build struct {
 	integration *Integration
 }
 
-// New prepares a build. The sandbox becomes the directory stage.
+// New prepares a build.
 func New(element *Element, paths Paths, artifacts map[string]*artifact.Artifact, log io.Writer) (*Build, error) {
-	here, err := os.Getwd()
-	if err != nil {
-		return nil, err
+	if paths.Stage == "" {
+		here, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		paths.Stage = here + "/stage"
 	}
 	temporary, err := os.MkdirTemp("", "bst-")
 	if err != nil {
 		return nil, err
 	}
-	stage, err := artifact.NewTree(here + "/stage")
+	stage, err := artifact.NewTree(paths.Stage)
 	if err != nil {
 		return nil, err
 	}

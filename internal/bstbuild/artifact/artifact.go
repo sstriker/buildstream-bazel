@@ -1,7 +1,9 @@
 package artifact
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -9,7 +11,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/parallel"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
@@ -142,7 +146,7 @@ func (a *Artifact) Files() ([]string, error) {
 	return result, err
 }
 
-// Stage creates hard links to the files in a tree. If a function is given, it
+// Stage creates hard links to the files in a tree, or copies. If a function is given, it
 // tells which paths are to be there.
 func (a *Artifact) Stage(tree *Tree, location string, selected func(string) bool) error {
 	if selected == nil {
@@ -163,12 +167,24 @@ func (a *Artifact) Stage(tree *Tree, location string, selected func(string) bool
 	if err != nil {
 		return err
 	}
+	// Names can differ by only which symlink of the tree they go through.
+	sources := map[string]string{}
 	for _, name := range files {
 		if err := place(tree, prefix, name, selected, func(full string) error {
-			return os.Link(a.Path+"/files/"+name, full)
+			sources[full] = a.Path + "/files/" + name
+			return nil
 		}); err != nil {
 			return err
 		}
+	}
+	p := parallel.New()
+	for full, source := range sources {
+		if err := p.Run(func() error { return link(source, full) }); err != nil {
+			break
+		}
+	}
+	if err := p.Wait(nil); err != nil {
+		return err
 	}
 	for _, name := range SortedKeys(a.Links) {
 		if err := place(tree, prefix, name, selected, func(full string) error {
@@ -178,6 +194,29 @@ func (a *Artifact) Stage(tree *Tree, location string, selected func(string) bool
 		}
 	}
 	return nil
+}
+
+// link copies the file instead if the tree is on another file system.
+func link(source, target string) error {
+	err := os.Link(source, target)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	from, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(to, from)
+	return errors.Join(err, to.Chmod(info.Mode()), to.Close(), os.Chtimes(target, info.ModTime(), info.ModTime()))
 }
 
 func place(tree *Tree, prefix, name string, selected func(string) bool, create func(string) error) error {
@@ -292,10 +331,32 @@ func GlobToRegexp(glob string) string {
 	return result.String()
 }
 
+// move renames a directory, or copies what it has if that is on another file system.
+func move(from, to string) error {
+	err := os.Rename(from, to)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	if err := os.Mkdir(to, 0o755); err != nil {
+		return err
+	}
+	p := parallel.New()
+	return p.Wait(Walk(from, func(name string, entry fs.DirEntry) error {
+		switch {
+		case entry.IsDir():
+			return os.Mkdir(to+"/"+name, 0o755)
+		case entry.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(from + "/" + name)
+			return errors.Join(err, os.Symlink(target, to+"/"+name))
+		}
+		return p.Run(func() error { return link(from+"/"+name, to+"/"+name) })
+	}))
+}
+
 // Collect moves a directory to an output directory, as an artifact.
 func Collect(root, output string, public map[string]any) error {
 	files := output + "/files"
-	if err := os.Rename(root, files); err != nil {
+	if err := move(root, files); err != nil {
 		return err
 	}
 	directories, links := []string{}, map[string]string{}

@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/parallel"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
@@ -62,31 +64,44 @@ type content struct {
 // modification times.
 func snapshot(root string) (map[string]content, error) {
 	result := map[string]content{}
-	err := artifact.Walk(root, func(name string, entry fs.DirEntry) error {
+	var lock sync.Mutex
+	p := parallel.New()
+	err := p.Wait(artifact.Walk(root, func(name string, entry fs.DirEntry) error {
 		switch {
 		case entry.IsDir():
 			if entry.Name() == ".git" {
 				return filepath.SkipDir
 			}
-		case entry.Type()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(root + "/" + name)
-			result[name] = content{link: true, target: target}
-			return err
-		case entry.Type().IsRegular():
-			file, err := os.Open(root + "/" + name)
-			if err != nil {
-				return err
-			}
-			defer file.Close()
-			hash := sha256.New()
-			if _, err := io.Copy(hash, file); err != nil {
-				return err
-			}
-			result[name] = content{digest: [sha256.Size]byte(hash.Sum(nil))}
+			return nil
+		case entry.Type()&fs.ModeSymlink == 0 && !entry.Type().IsRegular():
+			return nil
 		}
-		return nil
-	})
+		return p.Run(func() error {
+			value, err := contentOf(root+"/"+name, entry.Type())
+			lock.Lock()
+			defer lock.Unlock()
+			result[name] = value
+			return err
+		})
+	}))
 	return result, err
+}
+
+func contentOf(name string, mode fs.FileMode) (content, error) {
+	if mode&fs.ModeSymlink != 0 {
+		target, err := os.Readlink(name)
+		return content{link: true, target: target}, err
+	}
+	file, err := os.Open(name)
+	if err != nil {
+		return content{}, err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return content{}, err
+	}
+	return content{digest: [sha256.Size]byte(hash.Sum(nil))}, nil
 }
 
 func firstBytes(name string, count int64) []byte {

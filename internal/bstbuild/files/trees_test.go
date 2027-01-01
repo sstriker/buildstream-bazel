@@ -37,22 +37,3 @@ func TestCopyTree(t *testing.T) {
 		t.Error("no error")
 	}
 }
-
-func TestParallelErrors(t *testing.T) {
-	first, last := errors.New("first"), errors.New("last")
-	p := NewParallel()
-	for range 100 {
-		if p.Run(func() error { return first }) != nil {
-			break
-		}
-	}
-	if err := p.Wait(last); !errors.Is(err, first) {
-		t.Errorf("got %v", err)
-	}
-	if err := NewParallel().Wait(last); err != last {
-		t.Errorf("got %v", err)
-	}
-	if err := NewParallel().Wait(nil); err != nil {
-		t.Errorf("got %v", err)
-	}
-}

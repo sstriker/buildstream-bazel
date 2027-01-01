@@ -35,6 +35,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -78,6 +79,8 @@ type configuration struct {
 	// contents has names of files that commands did more with than copying these.
 	contents map[string]bool
 	started  int64
+	// present has the names of files that aren't sources before that, by directory.
+	present map[string]string
 }
 
 // refusal is for elements that can't be configured separately.
@@ -125,6 +128,9 @@ func (c *configuration) execute() error {
 		return err
 	}
 	if c.before, err = c.snapshot(); err != nil {
+		return err
+	}
+	if err := c.listElsewhere(); err != nil {
 		return err
 	}
 	if c.started, err = c.now(); err != nil {
@@ -344,8 +350,9 @@ func copyOf(data []byte) string {
 	return name
 }
 
-// checkElsewhere refuses if commands changed files that are not sources.
-func (c *configuration) checkElsewhere() error {
+// elsewhere calls a function for all directories of the sandbox but the ones that commands
+// may change, with what these have.
+func (c *configuration) elsewhere(visit func(directory string, entries []fs.DirEntry) error) error {
 	skip := map[string]bool{}
 	for _, name := range []string{"/dev", "/proc", "/tmp", c.Element.BuildRoot} {
 		directory, err := c.Stage.Directory(name)
@@ -354,34 +361,63 @@ func (c *configuration) checkElsewhere() error {
 		}
 		skip[c.Stage.Root+"/"+directory] = true
 	}
-	return c.checkDirectory(c.Stage.Root, skip)
-}
-
-func (c *configuration) checkDirectory(directory string, skip map[string]bool) error {
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return err
-	}
-	isCached := false
-	for _, entry := range entries {
-		full := directory + "/" + entry.Name()
-		switch {
-		case !entry.IsDir():
-			err = c.checkTime(full)
-		case entry.Name() == "__pycache__":
-			// Python stores what it compiled.
-			isCached = true
-		case !skip[full]:
-			err = c.checkDirectory(full, skip)
-		}
+	var walk func(directory string) error
+	walk = func(directory string) error {
+		entries, err := os.ReadDir(directory)
 		if err != nil {
 			return err
 		}
-	}
-	if isCached {
+		// Python stores what it compiled there.
+		entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool { return entry.Name() == "__pycache__" })
+		if err := visit(directory, entries); err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if full := directory + "/" + entry.Name(); entry.IsDir() && !skip[full] {
+				if err := walk(full); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	}
-	return c.checkTime(directory)
+	return walk(c.Stage.Root)
+}
+
+func namesOf(entries []fs.DirEntry) string {
+	var names strings.Builder
+	for _, entry := range entries {
+		names.WriteString(entry.Name() + "\n")
+	}
+	return names.String()
+}
+
+// listElsewhere remembers which files there are that aren't sources.
+func (c *configuration) listElsewhere() error {
+	c.present = map[string]string{}
+	return c.elsewhere(func(directory string, entries []fs.DirEntry) error {
+		c.present[directory] = namesOf(entries)
+		return nil
+	})
+}
+
+// checkElsewhere refuses if commands changed files that are not sources. It doesn't matter if
+// one was there in the meantime, so this doesn't look at the times of directories.
+func (c *configuration) checkElsewhere() error {
+	return c.elsewhere(func(directory string, entries []fs.DirEntry) error {
+		if names, ok := c.present[directory]; !ok || names != namesOf(entries) {
+			return refusal("commands change " + strings.TrimPrefix(directory, c.Stage.Root))
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			if err := c.checkTime(directory + "/" + entry.Name()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (c *configuration) checkTime(full string) error {
@@ -391,7 +427,7 @@ func (c *configuration) checkTime(full string) error {
 	}
 	changed := info.ModTime().UnixNano()
 	// Other builds may add links to a file at the same time.
-	if status, ok := info.Sys().(*syscall.Stat_t); ok && status.Nlink == 1 && !info.IsDir() {
+	if status, ok := info.Sys().(*syscall.Stat_t); ok && status.Nlink == 1 {
 		changed = max(changed, status.Ctim.Nano())
 	}
 	if changed > c.started {

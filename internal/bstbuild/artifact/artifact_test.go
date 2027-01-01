@@ -1,12 +1,15 @@
 package artifact
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"reflect"
 	"regexp"
 	"slices"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, name, content string) {
@@ -117,16 +120,41 @@ func TestFilter(t *testing.T) {
 
 // An artifact has the same files after it got staged and collected again.
 func TestCollectAndStage(t *testing.T) {
-	tree := newTree(t)
+	testCollectAndStage(t, t.TempDir(), t.TempDir())
+}
+
+// It can't rename or link files then.
+func TestCollectAndStageAcrossFileSystems(t *testing.T) {
+	other, err := os.MkdirTemp("/dev/shm", "artifact-")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer os.RemoveAll(other)
+	here := t.TempDir()
+	write(t, here+"/file", "")
+	if err := os.Rename(here+"/file", other+"/file"); !errors.Is(err, syscall.EXDEV) {
+		t.Skip("there is only one file system")
+	}
+	testCollectAndStage(t, other, here)
+}
+
+func testCollectAndStage(t *testing.T, sandboxes, output string) {
+	tree, err := NewTree(sandboxes + "/first")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tree.Directory("usr/empty"); err != nil {
 		t.Fatal(err)
 	}
 	write(t, tree.Root+"/usr/file", "content")
+	changed := time.Unix(946684800, 0)
+	if err := errors.Join(os.Chmod(tree.Root+"/usr/file", 0o755), os.Chtimes(tree.Root+"/usr/file", changed, changed)); err != nil {
+		t.Fatal(err)
+	}
 	// Names don't have to be UTF-8.
 	if err := os.Symlink("file", tree.Root+"/usr/link\xff"); err != nil {
 		t.Fatal(err)
 	}
-	output := t.TempDir()
 	if err := Collect(tree.Root, output, map[string]any{"environment": map[string]any{"A": "b"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -139,9 +167,15 @@ func TestCollectAndStage(t *testing.T) {
 		!reflect.DeepEqual(a.Environment(), map[string]string{"A": "b"}) {
 		t.Errorf("the artifact is %+v", a)
 	}
-	staged := newTree(t)
+	staged, err := NewTree(sandboxes + "/second")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := a.Stage(staged, "/sub", nil); err != nil {
 		t.Fatal(err)
+	}
+	if info, err := os.Stat(staged.Root + "/sub/usr/file"); err != nil || info.Mode() != 0o755 || !info.ModTime().Equal(changed) {
+		t.Errorf("the file has %v, %v", info, err)
 	}
 	if data, err := os.ReadFile(staged.Root + "/sub/usr/link\xff"); err != nil || string(data) != "content" {
 		t.Errorf("the link refers to %q, %v", data, err)

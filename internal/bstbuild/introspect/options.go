@@ -168,6 +168,7 @@ func Main(execute func(c *Conversion) error) {
 			return err
 		}
 		defer os.RemoveAll(c.Temporary())
+		defer os.RemoveAll(c.Stage.Root)
 		err = execute(c)
 		if err == nil || isDueToWorker(err) {
 			return err
@@ -214,5 +215,14 @@ func load(arguments []string, log *os.File) (*Conversion, error) {
 	if err := os.MkdirAll(paths[3], 0o755); err != nil {
 		return nil, err
 	}
-	return New(options, paths[0], bstbuild.Paths{Sources: paths[1], Rootfs: paths[2], Output: paths[3]}, artifacts, log)
+	// Commands like configure scripts run many processes and create many files. That takes
+	// half as long as in the file system that workers give actions.
+	stage, err := os.MkdirTemp("", "stage-")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(stage, 0o755); err != nil {
+		return nil, err
+	}
+	return New(options, paths[0], bstbuild.Paths{Sources: paths[1], Rootfs: paths[2], Output: paths[3], Stage: stage}, artifacts, log)
 }

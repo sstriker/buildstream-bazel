@@ -46,12 +46,14 @@ package dryrun
 import (
 	_ "embed"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -244,6 +246,7 @@ func (d *dryRun) runWithoutCompiling() error {
 		return err
 	}
 	environment := introspect.WithLinkers(artifact.Environment(d.Element.Public))
+	useProcessors(environment, runtime.NumCPU())
 	if len(d.narrowed) > 0 || d.Options.Programs != nil {
 		// Whatever asks for something fails. This has Make go on with all that doesn't depend
 		// on that, which may ask for more.
@@ -260,6 +263,18 @@ func (d *dryRun) runWithoutCompiling() error {
 		d.commands = append(slices.Clone(d.commands), bstbuild.Tracked+"/ld/run-tests")
 	}
 	return d.Record(d.commands, environment, d.sibling("build-tracer"), d.recording(), d.runTraced)
+}
+
+var numberOfJobs = regexp.MustCompile(`(^|\s)-j\d+(\s|$)`)
+
+// useProcessors has Make run as many jobs as there are processors. Elements specify how many
+// to use for a build, but this hardly runs anything that needs much memory or time. Those
+// that can't run more than one keep that.
+func useProcessors(environment map[string]string, count int) {
+	flags := environment["MAKEFLAGS"]
+	if jobs := strings.TrimSpace(numberOfJobs.FindString(flags)); jobs != "" && jobs != "-j1" {
+		environment["MAKEFLAGS"] = numberOfJobs.ReplaceAllString(flags, fmt.Sprintf("${1}-j%d${2}", count))
+	}
 }
 
 func (d *dryRun) recording() string {
