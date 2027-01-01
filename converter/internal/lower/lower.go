@@ -3130,6 +3130,12 @@ func emitToIRDiagnostics(pkg *ir.Package, r *fileapi.Reply, g *ninja.Graph, opts
 	// standalone. Runs last so the synthesized libs aren't reprocessed above.
 	synthesizeTextualSourceIncludeLibs(pkg, hostSrc, hostSrcOnDisk, opts.DetectFusedSources, normalizeTextualIncludeExts(opts.TextualIncludeExts), opts.Warnings)
 
+	// Headers that sources find next to themselves, rather than in an include directory. This
+	// reads all sources too.
+	if opts.DetectFusedSources && hostSrcOnDisk {
+		declareNeighborHeaders(pkg, hostSrc, opts.Warnings)
+	}
+
 	// The same idiom in GENERATED form: a convert-time-baked wrapper source
 	// (configure_file / file(WRITE) → write_file) textually `#include`s a real
 	// in-tree source by its source-root-ABSOLUTE path — OpenBLAS's
