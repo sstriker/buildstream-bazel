@@ -33,7 +33,7 @@ func TestDeclareNeighborHeaders(t *testing.T) {
 	}
 	pkg := &ir.Package{Targets: []ir.Target{
 		// Its include directory is a private one.
-		{Name: "base", Kind: ir.KindCCLibrary, Srcs: []string{"lib/Target.cpp"}, Hdrs: []string{"lib/Target.h", "lib/Error.h"}, Copts: []string{"-Ilib"}},
+		{Name: "base", Kind: ir.KindCCLibrary, Srcs: []string{"lib/Target.cpp"}, Hdrs: []string{"lib/Target.h", "lib/Error.h"}, Includes: []string{"lib"}, PrivateIncludes: []string{"lib"}},
 		{Name: "api", Kind: ir.KindCCLibrary, Srcs: []string{"api/Api.cpp"}, Hdrs: []string{"api/Api.h"}, Includes: []string{"api"}},
 		{Name: "x86", Kind: ir.KindCCLibrary, Srcs: []string{"lib/X86/X86.cpp"}, Hdrs: []string{"lib/X86/X86.h"}, Deps: []string{":base"}},
 		{Name: "tool", Kind: ir.KindCCBinary, Srcs: []string{"tool/main.cpp"}, Deps: []string{":api", ":base"}},

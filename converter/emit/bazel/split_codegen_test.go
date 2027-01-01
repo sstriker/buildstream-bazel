@@ -58,6 +58,53 @@ func TestEmitSplit_GeneratedHeaderWrapper(t *testing.T) {
 	}
 }
 
+// Generated headers in a directory that only the consumer itself searches aren't for its
+// dependents, which could find them rather than their own of the same name.
+func TestEmitSplit_PrivateGeneratedHeaders(t *testing.T) {
+	library := func(name string) ir.Target {
+		return ir.Target{
+			Name: name, Kind: ir.KindCCLibrary, Srcs: []string{name + "/driver.cpp"},
+			Includes: []string{"gen/" + name, "gen/include"}, PrivateIncludes: []string{"gen/" + name},
+		}
+	}
+	program := library("program")
+	program.Kind = ir.KindCCBinary
+	tree, err := bazel.EmitSplit(&ir.Package{
+		Name:        "p",
+		Targets:     []ir.Target{library("coff"), program},
+		SubPackages: map[string]string{"coff": "coff", "program": "program"},
+		CodegenHeaderConsumers: map[string][]string{
+			"coff":    {"gen/coff/options.inc", "gen/include/version.inc"},
+			"program": {"gen/program/options.inc"},
+		},
+	}, bazel.Options{BazelPackagePath: "elements/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for directory, want := range map[string]string{
+		"coff": `    implementation_deps = [
+        "//elements/p/gen/coff:gen_coff_headers",
+        "//elements/p/gen/coff:generated_includes",  # keep
+    ],
+    deps = [
+        "//elements/p/gen/include:gen_include_headers",
+        "//elements/p/gen/include:generated_includes",  # keep
+    ],
+`,
+		// Programs have no dependents, nor implementation_deps.
+		"program": `    deps = [
+        "//elements/p/gen/include:gen_include_headers",
+        "//elements/p/gen/program:gen_program_headers",
+        "//elements/p/gen/program:generated_includes",  # keep
+    ],
+`,
+	} {
+		if got := string(tree[directory]); !strings.Contains(got, want) {
+			t.Errorf("%s/ is missing\n%s\nin\n%s", directory, want, got)
+		}
+	}
+}
+
 // When a producing package already declares a real target with the reserved
 // wrapper name, EmitSplit fails fast with a clear error rather than emit a
 // duplicate Bazel target (load error).

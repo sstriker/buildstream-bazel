@@ -5003,8 +5003,15 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 	// PRIVATE has to ride on -I in copts to preserve
 	// encapsulation.
 	seenInc := map[string]bool{}
+	// The target doesn't export the directory, if it's known what it does export.
+	notExported := func(path string) bool {
+		return privateIncludeDirs[path] || interfaceIncludeDirs.active && !interfaceIncludeDirs.public[path]
+	}
 	for _, inc := range cg.Includes {
 		if rel, ok := relativeIfInsideRelaxed(cmakeBuild, inc.Path); ok {
+			if notExported(inc.Path) {
+				irt.PrivateIncludes = appendUnique(irt.PrivateIncludes, rel)
+			}
 			recordBuildDirInclude(irt, rel, umbrellaPrefix, seenInc, targetBuildIncs, cc)
 			continue
 		}
@@ -5022,6 +5029,9 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 			// the label root, so they fall through to the umbrella handling
 			// below.)
 			if wrel, inside := relativeIfInside(workspaceRoot, inc.Path); inside && wrel != "" && wrel != "." {
+				if notExported(inc.Path) {
+					irt.PrivateIncludes = appendUnique(irt.PrivateIncludes, wrel)
+				}
 				if !seenInc[wrel] {
 					seenInc[wrel] = true
 					irt.Includes = append(irt.Includes, wrel)
@@ -5128,8 +5138,7 @@ func partitionTargetIncludeDirs(irt *ir.Target, t *fileapi.Target, cg fileapi.Co
 		// handled by earlier branches that `continue`), and a dir the target
 		// re-exports stays in `public`. Generalizes the trace-only
 		// dirScopedPrivate to every private-include mechanism.
-		ifacePrivate := interfaceIncludeDirs.active && !interfaceIncludeDirs.public[inc.Path]
-		if privateIncludeDirs[inc.Path] || dirScopedPrivate || ifacePrivate {
+		if dirScopedPrivate || notExported(inc.Path) {
 			// Compile-only — don't propagate to consumers.
 			// target_include_directories(... SYSTEM PRIVATE ...)
 			// keeps its system flavour as -isystem so header
@@ -6512,6 +6521,7 @@ func splitCompileGroups(t *fileapi.Target, irt *ir.Target, cc *codegenContext, c
 			Srcs:               subSrcs,
 			Hdrs:               subHdrs,
 			Includes:           sharedIncludes,
+			PrivateIncludes:    slices.Clone(irt.PrivateIncludes),
 			Copts:              copts,
 			Defines:            defs,
 			Tags:               subTags,
@@ -7628,6 +7638,7 @@ func retagFortranTargets(pkg *ir.Package, srcRoot string) {
 			ImplementationDeps: append([]string(nil), t.ImplementationDeps...),
 			Copts:              append([]string(nil), t.Copts...),
 			Includes:           append([]string(nil), t.Includes...),
+			PrivateIncludes:    append([]string(nil), t.PrivateIncludes...),
 			Defines:            append([]string(nil), t.Defines...),
 			LocalDefines:       append([]string(nil), t.LocalDefines...),
 			Visibility:         []string{"//visibility:private"},

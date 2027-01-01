@@ -101,6 +101,7 @@ func EmitSplit(pkg *ir.Package, opts Options) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	genHdrWrapperDirs := plan.wrapperDirs(genHdrWrappers)
 
 	for _, t := range pkg.Targets {
 		dir := plan.targetDirT(t)
@@ -152,10 +153,7 @@ func EmitSplit(pkg *ir.Package, opts Options) (map[string][]byte, error) {
 		// keep-marker pass tags them `# keep` so a gazelle maintenance pass
 		// — which can't resolve the generated .inc to a target — preserves
 		// the edge.
-		if labels := genHdrLabels[t.Name]; len(labels) > 0 {
-			rt.Deps = append(append([]string(nil), rt.Deps...), labels...)
-			sort.Strings(rt.Deps)
-		}
+		addGeneratedHeaderDeps(&rt, src, genHdrLabels[t.Name], genHdrWrapperDirs)
 		// A filegroup / pkg_files whose only srcs were bare packaged
 		// directories (dropped above) would render as an empty, useless
 		// rule — and pkg_files/filegroup both require a non-empty srcs
@@ -819,6 +817,34 @@ func (p *splitPlan) generatedHeaderWrappers(pkg *ir.Package) (byDir map[string][
 		labelsFor[cons] = labels
 	}
 	return byDir, labelsFor, nil
+}
+
+// wrapperDirs returns the directories of the wrappers of generatedHeaderWrappers by label.
+func (p *splitPlan) wrapperDirs(wrappers map[string][]ir.Target) map[string]string {
+	dirs := make(map[string]string, len(wrappers))
+	for dir := range wrappers {
+		dirs[crossPkgLabel(p, dir, generatedIncludesName)] = dir
+	}
+	return dirs
+}
+
+// addGeneratedHeaderDeps makes rt, which t became, depend on the libraries with generated
+// headers in labels. Those in directories that its dependents don't search stay private: these
+// could have a header of the same name themselves, such as the options of each linker in LLD.
+func addGeneratedHeaderDeps(rt *ir.Target, t ir.Target, labels []string, wrapperDirs map[string]string) {
+	if len(labels) == 0 {
+		return
+	}
+	rt.Deps, rt.ImplementationDeps = slices.Clone(rt.Deps), slices.Clone(rt.ImplementationDeps)
+	for _, label := range labels {
+		if dir, isWrapper := wrapperDirs[label]; isWrapper && hasPrivateHeadersFrom(t, dir) {
+			rt.ImplementationDeps = append(rt.ImplementationDeps, label)
+		} else {
+			rt.Deps = append(rt.Deps, label)
+		}
+	}
+	sort.Strings(rt.Deps)
+	sort.Strings(rt.ImplementationDeps)
 }
 
 // globSrcName derives a deterministic, package-unique filegroup name for a
@@ -1584,7 +1610,9 @@ func splitFileLabel(plan *splitPlan, dir, path string, exportsByDir map[string]m
 // generated outputs → cycle). The tool never #includes the generated
 // headers, so dropping the root is correct, not just cycle-avoidance.
 // incRoots carries the matched roots for the hdr ownership check below.
-func splitHeaderLibDeps(t ir.Target, plan *splitPlan, toolRoots map[string]bool) (headerDeps []string, incRoots map[string]struct{}) {
+//
+// The ones for directories that dependents of the target don't search are in privHeaderDeps.
+func splitHeaderLibDeps(t ir.Target, plan *splitPlan, toolRoots map[string]bool) (headerDeps, privHeaderDeps []string, incRoots map[string]struct{}) {
 	incRoots = map[string]struct{}{}
 	for _, inc := range t.Includes {
 		n := normDir(inc)
@@ -1593,10 +1621,37 @@ func splitHeaderLibDeps(t ir.Target, plan *splitPlan, toolRoots map[string]bool)
 		}
 		if name, ok := plan.headerLibs[n]; ok {
 			incRoots[n] = struct{}{}
-			headerDeps = append(headerDeps, crossPkgLabel(plan, n, name))
+			if label := crossPkgLabel(plan, n, name); isPrivateInclude(t, n) {
+				privHeaderDeps = append(privHeaderDeps, label)
+			} else {
+				headerDeps = append(headerDeps, label)
+			}
 		}
 	}
-	return headerDeps, incRoots
+	return headerDeps, privHeaderDeps, incRoots
+}
+
+// isPrivateInclude returns whether dependents of t don't search dir, which t does. Only
+// libraries can keep that to themselves, and others don't need to.
+func isPrivateInclude(t ir.Target, dir string) bool {
+	return (t.Kind == ir.KindCCLibrary || t.Kind == ir.KindCCInterface) &&
+		slices.ContainsFunc(t.PrivateIncludes, func(private string) bool { return normDir(private) == dir })
+}
+
+// hasPrivateHeadersFrom returns whether t only finds the headers in the package dir through
+// directories that its dependents don't search.
+func hasPrivateHeadersFrom(t ir.Target, dir string) bool {
+	private := false
+	for _, inc := range slices.Concat(t.Includes, t.PrivateIncludes) {
+		root := normDir(inc)
+		if _, below := relUnder(root, dir); below {
+			if !isPrivateInclude(t, root) {
+				return false
+			}
+			private = true
+		}
+	}
+	return private
 }
 
 // rewriteSplitHdrs drops headers now owned by a synthesized header lib and
@@ -1793,9 +1848,8 @@ func rewriteTarget(t ir.Target, dir string, plan *splitPlan, local bool, exports
 	// headerDeps feed the consumer-visible deps (PUBLIC/INTERFACE
 	// includes, which propagate); privHeaderDeps feed the non-propagating
 	// implementation_deps (PRIVATE includes — see the copt scan below).
-	var privHeaderDeps []string
 	toolRoots := plan.codegenToolRoots[t.Name]
-	headerDeps, incRoots := splitHeaderLibDeps(t, plan, toolRoots)
+	headerDeps, privHeaderDeps, incRoots := splitHeaderLibDeps(t, plan, toolRoots)
 	rt.Includes = nil
 
 	// PRIVATE target_include_directories ride in Copts as "-I<dir>" /

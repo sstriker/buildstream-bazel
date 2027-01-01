@@ -3,6 +3,8 @@ package lower_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sstriker/buildstream-bazel/converter/internal/cmakerun"
@@ -116,6 +118,47 @@ func TestExportedDirectoryInclude_StaysPublic(t *testing.T) {
 		if containsStr(got.Includes, "priv") != want || containsStr(got.Copts, "-Ipriv") == want {
 			t.Errorf("exported %q: includes = %v, copts = %v", exported, got.Includes, got.Copts)
 		}
+	}
+}
+
+// TestPrivateIncludes covers directories with generated headers, and ones next to CMake's
+// top-level directory. These are in Includes, but PrivateIncludes has those that the target
+// doesn't export: each linker of LLD has its own Options.inc.
+func TestPrivateIncludes(t *testing.T) {
+	r, opts, root := systemIncludeReply(t, false)
+	build := t.TempDir()
+	opts.TraceRaw = nil
+	// Makes root the directory that labels are relative to.
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.Codemodel.Paths = fileapi.CodemodelPaths{Source: filepath.Join(root, "llvm"), Build: build}
+	foo := r.Targets["foo::@a"]
+	foo.Sources[0].Path = filepath.Join(root, "a.c")
+	foo.CompileGroups[0].Includes = nil
+	var exported []string
+	for _, dir := range []string{"lld/COFF", "lld/include"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{filepath.Join(root, dir), filepath.Join(build, "tools", dir)} {
+			foo.CompileGroups[0].Includes = append(foo.CompileGroups[0].Includes, fileapi.CompileInclude{Path: path})
+			if filepath.Base(dir) == "include" {
+				exported = append(exported, path)
+			}
+		}
+	}
+	opts.GenexProbes = []cmakerun.GenexProbe{{Name: "foo", Interface: map[string]string{"INCLUDE_DIRECTORIES": strings.Join(exported, ";")}}}
+	pkg, err := lower.ToIR(r, nil, opts)
+	if err != nil {
+		t.Fatalf("ToIR: %v", err)
+	}
+	got := pkg.Targets[0]
+	if want := []string{"lld/COFF", "tools/lld/COFF", "lld/include", "tools/lld/include"}; !slices.Equal(got.Includes, want) {
+		t.Errorf("includes: got %q, want %q", got.Includes, want)
+	}
+	if want := []string{"lld/COFF", "tools/lld/COFF"}; !slices.Equal(got.PrivateIncludes, want) {
+		t.Errorf("private includes: got %q, want %q", got.PrivateIncludes, want)
 	}
 }
 

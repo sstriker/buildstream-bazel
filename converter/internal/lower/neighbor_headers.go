@@ -150,11 +150,16 @@ func (h targetHeaders) visible(t *ir.Target) func(name string) bool {
 }
 
 // includeDirectories returns the include directories of a target that CMake passes on, and the
-// ones that it doesn't, which are options of the compiler.
+// ones that it doesn't, most of which are options of the compiler.
 func includeDirectories(t *ir.Target) (public, private map[string]bool) {
 	public, private = map[string]bool{}, map[string]bool{}
+	for _, directory := range t.PrivateIncludes {
+		private[path.Clean(directory)] = true
+	}
 	for _, directory := range t.Includes {
-		public[path.Clean(directory)] = true
+		if directory = path.Clean(directory); !private[directory] {
+			public[directory] = true
+		}
 	}
 	if t.RootInclude {
 		public["."] = true

@@ -878,7 +878,7 @@ func markAttrsKeep(call *build.CallExpr, attrNames map[string]bool) {
 	}
 }
 
-// markGeneratedHeaderDeps tags each `deps` list item that references a
+// markGeneratedHeaderDeps tags each `deps` or `implementation_deps` list item that references a
 // synthesized generated-header wrapper library (label suffix
 // `:generated_includes`, see split.go's generatedIncludesName) with a
 // per-item `# keep`. gazelle's cc extension resolves deps from #include
@@ -893,7 +893,7 @@ func markGeneratedHeaderDeps(call *build.CallExpr) {
 			continue
 		}
 		ident, ok := assign.LHS.(*build.Ident)
-		if !ok || ident.Name != "deps" {
+		if !ok || ident.Name != "deps" && ident.Name != "implementation_deps" {
 			continue
 		}
 		// deps may render as a plain list, a select(), or `[flat] +

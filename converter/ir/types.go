@@ -498,6 +498,12 @@ type Target struct {
 	// path of dependents.
 	Includes []string
 
+	// PrivateIncludes are directories that only this target itself searches, not
+	// its dependents. If Includes has one of these as well, that is because the
+	// target can only search it that way: it's one with generated headers. The
+	// split emitter can keep it private, by depending on its headers privately.
+	PrivateIncludes []string
+
 	// LocalIncludes are directories (package-relative) to search for headers
 	// when compiling this target only, in this order. Older versions of rules_cc
 	// lack the attribute, so a converter only uses it if told to.
