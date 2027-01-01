@@ -494,7 +494,10 @@ func autotoolsDepExtractCmd() string {
 // pipeline_install rule's `tools` attr (write-a controls the order
 // via the extension's ExtraTools). The command references the tracer
 // binary via the @@TOOL:<toolIdx>@@ sentinel the rule substitutes
-// with the binary's exec-root path.
+// with the binary's exec-root-relative path. The prelude has already
+// cd'd into $$BUILD_ROOT by the time this runs, so the reference is
+// anchored to $$EXEC_ROOT; unanchored, the shell can't find the tracer
+// and the whole configure/build/install pipeline silently never runs.
 func wrapAutotoolsPipelineCmds(cmds, outputPrefix string, toolIdx int) string {
 	generatedHeaders := "@@OUT:generated-headers.txt@@"
 	if outputPrefix != "" {
@@ -558,7 +561,7 @@ func wrapAutotoolsPipelineCmds(cmds, outputPrefix string, toolIdx int) string {
             done
             IFS="$$_ifs"
         fi
-        "@@TOOL:%[4]d@@" \
+        "$$EXEC_ROOT/@@TOOL:%[4]d@@" \
             --normalize-prefix="$$INSTALL_ROOT=/INSTALL_ROOT" \
             --normalize-prefix="$$BUILD_ROOT=/BUILD_ROOT" \
             $$DEP_NORMALIZE%[1]s \

@@ -145,7 +145,6 @@ for marker in \
     'cc_library(' 'name = "mathlib"' \
     'cc_binary(' 'name = "app"' \
     'cc_binary(' 'name = "helper"' \
-    'deps = [":appcore", ":mathlib"]' \
     'deps = [":appcore"]' \
     'copts = ["-Wall"]'; do
     if ! grep -qF -- "$marker" "$build_out"; then
@@ -154,6 +153,15 @@ for marker in \
         exit 1
     fi
 done
+
+# app links both libs. The converter's output is buildifier-formatted,
+# which puts a multi-element list on one line per element, so match
+# against a whitespace-collapsed copy.
+if ! tr -s ' \n' ' ' <"$build_out" | grep -qF -- 'deps = [ ":appcore", ":mathlib", ]'; then
+    echo "meta-autotools-multitarget: BUILD.bazel.out missing app deps on appcore + mathlib" >&2
+    cat "$build_out" >&2
+    exit 1
+fi
 
 # install-mapping.json shape.
 for marker in \

@@ -156,12 +156,12 @@ if grep -q 'libfoo\.so' "$build_out"; then
 fi
 
 # install-mapping.json shape: all four install destinations
-# captured.
+# captured. libtool installs the archives out of .libs/.
 for marker in \
     '"source": "libfoo.la"' \
     '"source": "foo.h"' \
-    '"libfoo.a"' \
-    '"libfoo.so.0.0.0"'; do
+    '"source": ".libs/libfoo.a"' \
+    '"source": ".libs/libfoo.so.0.0.0"'; do
     if ! grep -qF -- "$marker" "$mapping"; then
         echo "meta-autotools-libtool-shared: install-mapping.json missing marker: $marker" >&2
         cat "$mapping" >&2
