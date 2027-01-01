@@ -45,14 +45,20 @@ func (c *conversion) writeUmbrellas() error {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(directory+"/"+buildfile.Name, []byte(fmt.Sprintf(`load("@rules_cc//cc:defs.bzl", "cc_library")
+		if err := os.WriteFile(directory+"/"+buildfile.Name, []byte(fmt.Sprintf(`load("@bonanza_rules//:repository_includes.bzl", "repository_includes")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+repository_includes(
+    name = %[2]s,
+    deps = %[3]s,
+)
 
 cc_library(
-    name = %s,
+    name = %[1]s,
     visibility = ["//visibility:public"],
-    deps = %s,
+    deps = [%[4]s] + %[3]s,
 )
-`, buildfile.Quote(name), buildfile.QuoteList(element.Deps))), 0o644); err != nil {
+`, buildfile.Quote(name), buildfile.Quote(name+"_includes"), buildfile.QuoteList(element.Deps), buildfile.Quote(":"+name+"_includes"))), 0o644); err != nil {
 			return err
 		}
 		for _, dep := range element.Deps {

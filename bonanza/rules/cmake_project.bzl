@@ -35,6 +35,7 @@ def _run(rctx, diagnose):
         "diagnose": diagnose,
         "element": rctx.attr.element,
         "external_root": "external/{}/".format(rctx.name),
+        "extra_deps": rctx.attr.extra_deps,
         "install_export": rctx.attr.install_export,
         "prefixes": {directory: str(marker) for marker, directory in rctx.attr.prefixes.items()},
         "prune_subdirs": rctx.attr.prune_subdirs,
@@ -75,6 +76,9 @@ _ATTRS = ROOTFS_ATTRS | {
     "element": attr.string(mandatory = True, doc = "Name of the package below elements/."),
     "extra_archives": attr.string_list_dict(
         doc = "Other archives to extract: directory in the repository to [url, sha256, strip prefix].",
+    ),
+    "extra_deps": attr.string_list_dict(
+        doc = "Dependencies that the project doesn't declare, such as headers that it assumes are in /usr/include: label of a target to labels.",
     ),
     "imports_manifest": attr.label(doc = "Maps targets of other projects to labels."),
     "install_export": attr.bool(default = True, doc = "Convert install(EXPORT)."),

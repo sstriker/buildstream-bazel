@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,13 +34,19 @@ func TestUseExternalRoot(t *testing.T) {
 	}
 }
 
-func adjusted(t *testing.T, c *conversion, text string) string {
+// fakeCMake puts a program in PATH that can only be found.
+func fakeCMake(t *testing.T) {
 	t.Helper()
 	programs := testtree.Write(t, t.TempDir(), map[string]string{"cmake": ""})
 	if err := os.Chmod(programs+"/cmake", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", programs)
+}
+
+func adjusted(t *testing.T, c *conversion, text string) string {
+	t.Helper()
+	fakeCMake(t)
 	result, err := c.adjust(strings.SplitAfter(text, "\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +129,8 @@ func TestUmbrellas(t *testing.T) {
 	if err := c.writeUmbrellas(); err != nil {
 		t.Fatal(err)
 	}
-	if file := testtree.Read(t, "umbrella/a")[buildfile.Name]; !strings.Contains(file, `"@a//:x"`) {
+	if file := testtree.Read(t, "umbrella/a")[buildfile.Name]; !strings.Contains(file, `"@a//:x"`) ||
+		!strings.Contains(file, "repository_includes(\n    name = \"all_includes\"") || !strings.Contains(file, `":all_includes"`) {
 		t.Error(file)
 	}
 	result := adjusted(t, c, `cc_library(
@@ -146,5 +154,32 @@ func TestUmbrellas(t *testing.T) {
 )
 `; result != expected {
 		t.Error(result)
+	}
+}
+
+func TestExtraDeps(t *testing.T) {
+	t.Chdir(testtree.Write(t, t.TempDir(), map[string]string{"elements/p/d/" + buildfile.Name: `cc_library(
+    name = "a",
+)
+
+cc_library(
+    name = "b",
+    deps = [":a"],
+)
+`}))
+	fakeCMake(t)
+	c := newConversion()
+	c.project = "elements/p"
+	c.root, _ = filepath.Abs(c.project)
+	c.ExtraDeps = map[string][]string{"//elements/p/d:b": {"@x//:y"}}
+	if err := c.adjustBuildFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if file := testtree.Read(t, "elements/p/d")[buildfile.Name]; strings.Count(file, "@x//:y") != 1 || strings.Index(file, "@x//:y") < strings.Index(file, `"b"`) {
+		t.Error(file)
+	}
+	c.ExtraDeps = map[string][]string{"//elements/p:b": nil}
+	if err := c.adjustBuildFiles(); err == nil {
+		t.Error("expected an error for a target that doesn't exist")
 	}
 }

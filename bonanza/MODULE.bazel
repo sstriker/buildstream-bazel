@@ -117,11 +117,64 @@ corpus.install(
     url = "https://github.com/bloomberg/bde-tools/archive/refs/tags/4.38.0.0.tar.gz",
 )
 corpus.install(
+    name = "benchmark",
+    defines = ["BENCHMARK_ENABLE_TESTING=OFF"],
+    destination = "/tmp/benchmark-install",
+    sha256 = "b334658edd35efcf06a99d9be21e4e93e092bd5f95074c1673d5c8705d95c104",
+    strip_prefix = "benchmark-1.9.4",
+    url = "https://github.com/google/benchmark/archive/refs/tags/v1.9.4.tar.gz",
+)
+corpus.install(
     name = "catch2",
     destination = "/tmp/catch2-install",
     sha256 = "8d723b0535c94860ef8cf6231580fa47d67a3416757ecb10639e40d748ab6c71",
     strip_prefix = "Catch2-3.5.3",
     url = "https://github.com/catchorg/Catch2/archive/refs/tags/v3.5.3.tar.gz",
+)
+corpus.install(
+    name = "googletest",
+    destination = "/tmp/googletest-install",
+    sha256 = "65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c",
+    strip_prefix = "googletest-1.17.0",
+    url = "https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz",
+)
+corpus.install(
+    name = "grpc",
+    defines = [
+        "gRPC_BUILD_TESTS=OFF",
+        "gRPC_DOWNLOAD_ARCHIVES=OFF",
+        "gRPC_BUILD_GRPC_CSHARP_PLUGIN=OFF",
+        "gRPC_BUILD_GRPC_NODE_PLUGIN=OFF",
+        "gRPC_BUILD_GRPC_OBJECTIVE_C_PLUGIN=OFF",
+        "gRPC_BUILD_GRPC_PHP_PLUGIN=OFF",
+        "gRPC_BUILD_GRPC_PYTHON_PLUGIN=OFF",
+        "gRPC_BUILD_GRPC_RUBY_PLUGIN=OFF",
+        "gRPC_ABSL_PROVIDER=package",
+        "gRPC_CARES_PROVIDER=package",
+        "gRPC_PROTOBUF_PROVIDER=package",
+        "gRPC_RE2_PROVIDER=package",
+        "gRPC_SSL_PROVIDER=package",
+        "gRPC_ZLIB_PROVIDER=package",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install;/tmp/protobuf-install;/tmp/re2-install",
+        "CMAKE_CXX_STANDARD=17",
+    ],
+    destination = "/tmp/grpc-install",
+    prefixes = {
+        "abseil": "/tmp/absl-install",
+        "protobuf": "/tmp/protobuf-install",
+        "re2": "/tmp/re2-install",
+    },
+    sha256 = "38f58596277fa632064cc0719b9ece4381c8c77461cb51e9b66ca149574b7865",
+    strip_prefix = "grpc-1.80.0",
+    url = "https://github.com/grpc/grpc/archive/refs/tags/v1.80.0.tar.gz",
+)
+corpus.install(
+    name = "nlohmann_json",
+    defines = ["JSON_BuildTests=OFF"],
+    destination = "/tmp/nlohmann-json-install",
+    sha256 = "0d8ef5af7f9794e3263480193c491549b2ba6cc74bb018906202ada498a79406",
+    strip_prefix = "json-3.11.3",
+    url = "https://github.com/nlohmann/json/archive/refs/tags/v3.11.3.tar.gz",
 )
 corpus.install(
     name = "protobuf",
@@ -208,6 +261,16 @@ corpus.project(
     url = "https://github.com/bloomberg/bde/archive/refs/tags/4.38.0.0.tar.gz",
 )
 corpus.project(
+    name = "benchmark",
+    convert_flags = [
+        "--cmake-define",
+        "BENCHMARK_ENABLE_TESTING=OFF",
+    ],
+    sha256 = "b334658edd35efcf06a99d9be21e4e93e092bd5f95074c1673d5c8705d95c104",
+    strip_prefix = "benchmark-1.9.4",
+    url = "https://github.com/google/benchmark/archive/refs/tags/v1.9.4.tar.gz",
+)
+corpus.project(
     name = "boost-core",
     sha256 = "0444b7741bcf20f80ff6a4d191a920f6aba92d26734c81fa481f8fd0a274b487",
     strip_prefix = "core-boost-1.90.0",
@@ -218,6 +281,45 @@ corpus.project(
     sha256 = "816c96e8e8f193b40151dad7e8ff37b1221d019dbcb9c35cd3fadbfe6477dfec",
     strip_prefix = "brotli-1.2.0",
     url = "https://github.com/google/brotli/archive/refs/tags/v1.2.0.tar.gz",
+)
+corpus.project(
+    name = "buildbox",
+    convert_flags = [
+        # These need libcurl with the TLS library of grpc, and libfuse.
+        "--cmake-define",
+        "OCI=OFF",
+        "--cmake-define",
+        "FUSE=OFF",
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/absl-install;/tmp/protobuf-install;/tmp/re2-install;/tmp/grpc-install;/tmp/benchmark-install;/tmp/googletest-install;/tmp/nlohmann-json-install;/usr",
+    ],
+    extra_deps = {
+        # It assumes that the header is in /usr/include.
+        "//elements/buildbox/casd-wrap:buildbox-casd-wrap": ["@corpus_nlohmann_json//elements/nlohmann-json:nlohmann_json"],
+    },
+    imports_manifest = "@buildstream_bazel//:scripts/build-lens/buildbox-imports.json",
+    prefixes = {
+        "abseil": "/tmp/absl-install",
+        "benchmark": "/tmp/benchmark-install",
+        "googletest": "/tmp/googletest-install",
+        "grpc": "/tmp/grpc-install",
+        "nlohmann_json": "/tmp/nlohmann-json-install",
+        "protobuf": "/tmp/protobuf-install",
+        "re2": "/tmp/re2-install",
+    },
+    replace_labels = {
+        "@google_benchmark//:benchmark": "@corpus_benchmark//elements/benchmark/src:benchmark",
+        "@grpc": "@corpus_grpc//elements/grpc:grpc",
+        "@grpc//:": "@corpus_grpc//elements/grpc:",
+        "@grpc//src/compiler:grpc_cpp_plugin": "@corpus_grpc//elements/grpc:grpc_cpp_plugin",
+        "@nlohmann_json//:json": "@corpus_nlohmann_json//elements/nlohmann-json:nlohmann_json",
+        "@protobuf": "@corpus_protobuf//elements/protobuf:libprotobuf",
+        "@protobuf//:protoc": "@corpus_protobuf//elements/protobuf:protoc",
+        "@protobuf//src/google/protobuf:": "@corpus_protobuf//elements/protobuf/src:google/protobuf/",
+    },
+    sha256 = "fcee720e886953607d2f12e05ad0d60acabdc3857d251635308b887592cfebf1",
+    strip_prefix = "buildbox-1.4.8",
+    url = "https://gitlab.com/BuildGrid/buildbox/buildbox/-/archive/1.4.8/buildbox-1.4.8.tar.gz",
 )
 corpus.project(
     name = "catch2",
@@ -453,6 +555,9 @@ corpus.project(
         "--cmake-define",
         "LLVM_APPEND_VC_REV=OFF",
         "--cmake-script-bake",
+        # libclang, libLTO and others refuse undefined symbols, so these have to
+        # contain the static libraries that they use.
+        "--emit-shared-libraries",
     ],
     # The limit is 100 000 files per action. Tests alone exceed that, and other
     # projects aren't enabled.
@@ -632,8 +737,10 @@ use_repo(
     "corpus_abseil",
     "corpus_bde",
     "corpus_bde_full",
+    "corpus_benchmark",
     "corpus_boost_core",
     "corpus_brotli",
+    "corpus_buildbox",
     "corpus_catch2",
     "corpus_cryptoauthlib",
     "corpus_curl",

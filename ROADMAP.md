@@ -184,14 +184,14 @@ transition cleanly.
   of workers reports a block size of zero, which OSTree divides by. Fix that in
   Buildbarn.
 - **Bonanza rules: the rest of the corpus.** `bonanza/README.md` lists what
-  builds. `buildbox` needs its wrapper of `protoc` to use the converted protobuf
-  and grpc. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit.
+  builds. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit. The
+  OCI and FUSE programs of `buildbox` need libcurl with the TLS library of grpc, and
+  libfuse.
 - **Bonanza: run the whole survey, with big projects in full.**
   `scripts/run-survey-bonanza.sh` converts and builds the corpus on a cluster. What is left:
   - Run the tests. These can't start yet, as Bonanza lacks the working directory for
     tests in external repositories, and doesn't pass `args`.
-  - Build what is left out because it wouldn't fit on one computer: `llvm-full` (every
-    backend and program, with Clang and LLD), all of buildbox, and the tests of protobuf,
+  - Build what is left out because it wouldn't fit on one computer: the tests of protobuf,
     re2, mbedtls, grpc, eigen and LLVM.
   - The lenses for fidelity. `cmake_install()` already builds projects with CMake on a
     worker, so an action can compare the symbols and ELF files of both.
@@ -207,8 +207,14 @@ transition cleanly.
   Needs a way for an action to have files provided on demand, or a conversion
   that can be interrupted and resumed cheaply.
 
+- **Compare what two versions of the converter produce for the corpus.** A change of the
+  converter for one project can break another, which only a build of the whole corpus
+  shows. A fast check would convert every project with the version on `main` and with the
+  new one, and list headers that sources include and no longer get, labels that don't
+  exist, and include directories that libraries no longer pass on.
+
 - **Faithful SHARED-library conversion (`cc_shared_library`) — remaining:
-  LLVM re-green + edge cases.** The WHOLE POINT of shared is FIDELITY —
+  edge cases.** The WHOLE POINT of shared is FIDELITY —
   to build what cmake would actually build (the survey forces
   `BUILD_SHARED_LIBS=OFF` for simplicity, but static is NOT the project's
   default; that forced-static is the deviation this work removes). The lift
@@ -223,8 +229,8 @@ transition cleanly.
   wrappers). Default emit is byte-identical (opt-in).
   **Remaining:** grpc (blocked on the lens regression tracked under Now —
   its red is mode-independent, so it neither blocks nor validates shared),
-  the heavy LLVM (needs a bigger-disk host — the one member not coverable
-  in a web-session container); and consider flipping `SURVEY_SHARED`
+  LLVM in the survey with Bazel (needs a bigger-disk host; `llvm-full` of
+  `bonanza/` has its shared libraries); and consider flipping `SURVEY_SHARED`
   to the DEFAULT once the corpus is green under it (so green + the fidelity
   lens run against the config cmake produces). (`MODULE_LIBRARY` dlopen
   filename fidelity is done — the `cc_shared_library` keeps cmake's exact
@@ -433,9 +439,12 @@ transition cleanly.
       - **MODULE deps + gRPC services:** protoc recognizer needs `@protobuf`
         (+ `rules_proto` for the `proto_library` load, or load from `@protobuf`).
         The `.grpc.pb.*` service side emits `cc_grpc_library` (its own
-        recognizer). BuildBox's non-proto find_package deps (`absl::*`,
-        `OpenSSL::*`, `gRPC::grpc++` runtime) still need a `buildbox-imports.json`
-        → `@BCR` mapping + `EXTRA_BAZEL_DEPS`, mirroring `grpc.conf`.
+        recognizer). `buildbox-imports.json` maps BuildBox's non-proto
+        find_package deps (`absl::*`, `OpenSSL::*`, `gRPC::grpc++`), for
+        `bonanza/`. `buildbox.conf` still has to use it, with `EXTRA_BAZEL_DEPS`,
+        mirroring `grpc.conf`. `#include <absl/...>` needs the root of
+        that repository as an include directory too, like
+        `bonanza/rules/repository_includes.bzl` adds.
       - **cc-fidelity boundary (unchanged):** there is NO recognizer for plain
         `cc_library` — the converter seeds those faithfully from the codemodel
         (real target boundaries / copts / defines / deps); gazelle_cc MAINTAINS

@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
@@ -33,8 +34,10 @@ type options struct {
 	Diagnose bool   `json:"diagnose"`
 	Element  string `json:"element"`
 	// ExternalRoot is what commands of actions refer to the repository by.
-	ExternalRoot  string `json:"external_root"`
-	InstallExport bool   `json:"install_export"`
+	ExternalRoot string `json:"external_root"`
+	// ExtraDeps has dependencies that the project doesn't declare, by the label of a target.
+	ExtraDeps     map[string][]string `json:"extra_deps"`
+	InstallExport bool                `json:"install_export"`
 	// Prefixes has the directories of installed projects, and a label in the repository
 	// that has each.
 	Prefixes map[string]string `json:"prefixes"`
@@ -164,7 +167,28 @@ func (c *conversion) runConverter() error {
 	return nil
 }
 
+// addDeps adds the ExtraDeps of targets in a package, and returns their labels.
+func (c *conversion) addDeps(directory string, lines buildfile.Lines) ([]string, error) {
+	var added []string
+	return added, lines.Rules(func(begin, end int) error {
+		for _, line := range lines[begin:end] {
+			name, ok := strings.CutPrefix(line, `    name = "`)
+			if !ok {
+				continue
+			}
+			label := "//" + directory + ":" + strings.TrimSuffix(name, "\",\n")
+			if deps, ok := c.ExtraDeps[label]; ok {
+				lines.AddTo(begin, end, "deps", deps...)
+				added = append(added, label)
+			}
+			break
+		}
+		return nil
+	})
+}
+
 func (c *conversion) adjustBuildFiles() error {
+	var extended []string
 	directories, err := buildfile.Directories(c.root)
 	if err != nil {
 		return err
@@ -175,11 +199,25 @@ func (c *conversion) adjustBuildFiles() error {
 		if err != nil {
 			return err
 		}
+		relative, err := filepath.Rel(c.root, directory)
+		if err != nil {
+			return err
+		}
+		labels, err := c.addDeps(path.Join(c.project, relative), lines)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		extended = append(extended, labels...)
 		if lines, err = c.adjust(lines); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if err := errors.Join(lines.Write(name), buildfile.Compact(directory)); err != nil {
 			return err
+		}
+	}
+	for label := range c.ExtraDeps {
+		if !slices.Contains(extended, label) {
+			return fmt.Errorf("extra_deps: there is no target %s", label)
 		}
 	}
 	return nil

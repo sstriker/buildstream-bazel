@@ -5,4 +5,4 @@ module(name = "bonanza_tools")
 bazel_dep(name = "buildstream_bazel")
 
 tools = use_extension("//:extensions.bzl", "tools")
-use_repo(tools, "converter_tools")
+use_repo(tools, "cmake_install_tools", "converter_tools")

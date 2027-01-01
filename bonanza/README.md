@@ -35,8 +35,10 @@ its workers.
 | abseil | 20260107.1 |  |
 | bde | 4.38.0.0 | only the package group `bsl` |
 | bde-full | 4.38.0.0 | all package groups, with 1,347 test programs |
+| benchmark | 1.9.4 | without tests |
 | boost-core | 1.90.0 |  |
 | brotli | 1.2.0 |  |
+| buildbox | 1.4.8 | with its test programs; uses the converted grpc, protobuf, benchmark and nlohmann-json; without the OCI and FUSE programs |
 | catch2 | 3.5.3 |  |
 | cryptoauthlib | 3.8.0 |  |
 | curl | 8.11.1 |  |
@@ -50,6 +52,7 @@ its workers.
 | libpng | 1.6.43 |  |
 | libxml2 | 2.15.3 |  |
 | llvm | 20.1.8 | only the libraries of LLVM itself, for x86 |
+| llvm-full | 20.1.8 | every backend and program of LLVM, Clang and LLD |
 | mbedtls | 3.6.2 |  |
 | nlohmann-json | 3.11.3 |  |
 | openblas | 0.3.28 |  |
@@ -62,12 +65,10 @@ its workers.
 | zlib | 1.3.1 |  |
 | zstd | 1.5.7 |  |
 
-Not green, or not included:
+Not included:
 
 | Project | Reason |
 | --- | --- |
-| llvm-full | Not built yet. All of LLVM, Clang and LLD: every backend and program. |
-| buildbox | Not included. Needs to generate code using its own wrapper of `protoc`. |
 | cutlass, cuda-samples | Not included. These need the CUDA toolkit, which `rootfs` lacks. |
 
 `scripts/run-survey-bonanza.sh` runs the [survey](../docs/survey-corpus.md#with-bonanza) for all

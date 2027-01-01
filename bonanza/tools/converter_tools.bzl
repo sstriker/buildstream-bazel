@@ -99,3 +99,19 @@ converter_tools = repository_rule(
     implementation = _converter_tools_impl,
     attrs = {"_go_mod": attr.label(default = "@buildstream_bazel//:go.mod")},
 )
+
+def _cmake_install_tools_impl(rctx):
+    tools = str(rctx.path(rctx.attr._tools).dirname)
+    result = rctx.execute(["sh", "-c", 'mkdir bin && cp -a "$0/cmake" . && cp -a "$0/bin/install-cmake-project" bin/', tools])
+    if result.return_code != 0:
+        fail("Failed to copy files: " + result.stderr)
+    rctx.file("BUILD.bazel")
+
+cmake_install_tools = repository_rule(
+    implementation = _cmake_install_tools_impl,
+    doc = """What cmake_install() needs of converter_tools().
+
+Repository rules that run commands depend on all files of the repositories that they use.
+This prevents that changing any other program installs all projects again.""",
+    attrs = {"_tools": attr.label(default = "@converter_tools//:BUILD.bazel")},
+)

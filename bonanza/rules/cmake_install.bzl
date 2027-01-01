@@ -39,5 +39,6 @@ cmake_install = repository_rule(
         "sha256": attr.string(mandatory = True),
         "strip_prefix": attr.string(),
         "url": attr.string(mandatory = True),
+        "_tools": attr.label(default = "@cmake_install_tools//:BUILD.bazel"),
     },
 )

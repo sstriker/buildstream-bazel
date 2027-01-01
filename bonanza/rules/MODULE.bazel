@@ -46,4 +46,4 @@ rootfs = use_extension("@bonanza_rootfs//:extensions.bzl", "rootfs")
 use_repo(rootfs, "ubuntu_rootfs")
 
 tools = use_extension("@bonanza_tools//:extensions.bzl", "tools")
-use_repo(tools, "converter_tools")
+use_repo(tools, "cmake_install_tools", "converter_tools")
