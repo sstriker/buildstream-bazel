@@ -208,8 +208,10 @@ func TestNeeded(t *testing.T) {
 	f.write("attempt2/result/used_sources.json", `["a.c"]`)
 	f.write("other/result/needed_sources.json", `["b.c", "x/1.c", "x/2.c"]`)
 	f.write("other/result/used_sources.json", `["x/1.c", "x/2.c", "x/3.c"]`)
-	err := Needed("e.bst", "narrowed", append(f.attempts, "other"))
-	if want := `NEEDED<{"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]}}>`; err == nil || err.Error() != want {
+	f.write("configure_sources/kept.json", `["version.h"]`)
+	f.write("configure_0/result/needed_sources.json", `["b", "a", "c", "d", "e", "f"]`)
+	err := Needed("e.bst", "narrowed", append(f.attempts, "other"), []string{"configure_sources", "configure_0"})
+	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]}}>`; err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
 }

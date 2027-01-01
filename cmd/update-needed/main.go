@@ -19,10 +19,12 @@
 // interfaces aren't accurate, and don't get used for that reason.
 //
 // With -sources, this instead updates which sources the conversion of an element needs the
-// contents of, and which elements it needs if that isn't known. That is for conversions that are actions, see bonanza/rules/element_actions.bzl.
+// contents of, and the commands that configure it, and which elements it needs if that isn't
+// known. That is for conversions that are actions, see bonanza/rules/element_actions.bzl.
 // Each time that one asks for more, it takes another attempt. That matters most to elements
 // that compile and run many programs. It takes a build of just that element. A list that is
-// out of date costs such an attempt again, but doesn't affect the result.
+// out of date costs such an attempt again, but doesn't affect the result. What configuring an
+// element no longer needs remains listed, so delete its entry first to find out.
 package main
 
 import (
@@ -46,9 +48,11 @@ const parts = 8
 
 // findings is what the error of a needed_elements() has.
 type findings struct {
-	Needed      map[string][]string `json:"needed"`
-	Sources     map[string][]string `json:"sources"`
-	Differences map[string][]string `json:"differences"`
+	Attempts         map[string][]string `json:"attempts"`
+	ConfigureSources map[string][]string `json:"configure_sources"`
+	Needed           map[string][]string `json:"needed"`
+	Sources          map[string][]string `json:"sources"`
+	Differences      map[string][]string `json:"differences"`
 }
 
 var marked = regexp.MustCompile(`(?s)NEEDED<(\{.*?\})>`)
@@ -108,10 +112,12 @@ func findSources(known map[string]json.RawMessage, names []string, elements map[
 	if err := json.Unmarshal(known["needed"], &needed); err != nil {
 		return err
 	}
-	sources := map[string][]string{}
-	if data := known["sources"]; data != nil {
-		if err := json.Unmarshal(data, &sources); err != nil {
-			return err
+	sources, configureSources := map[string][]string{}, map[string][]string{}
+	for key, value := range map[string]*map[string][]string{"configure_sources": &configureSources, "sources": &sources} {
+		if data := known[key]; data != nil {
+			if err := json.Unmarshal(data, value); err != nil {
+				return err
+			}
 		}
 	}
 	for _, name := range names {
@@ -124,17 +130,25 @@ func findSources(known map[string]json.RawMessage, names []string, elements map[
 			return err
 		}
 		fmt.Printf("%s needs %d files or patterns, of which %d were known\n", name, len(found.Sources[name]), len(sources[name]))
-		sources[name] = found.Sources[name]
+		fmt.Printf("%s needs %d to configure it, of which %d were known\n", name, len(found.ConfigureSources[name]), len(configureSources[name]))
+		for _, attempt := range found.Attempts[name] {
+			fmt.Println("  it took another attempt after", attempt)
+		}
+		sources[name], configureSources[name] = found.Sources[name], found.ConfigureSources[name]
 		if _, ok := needed[name]; !ok {
 			fmt.Printf("%s needs %s\n", name, strings.Join(found.Needed[name], ", "))
-			needed[name] = found.Needed[name]
+			// Nothing is an empty list rather than null, which rules can't read.
+			needed[name] = append([]string{}, found.Needed[name]...)
 		}
 	}
-	maps.DeleteFunc(sources, func(name string, files []string) bool { return elements[name] == nil || len(files) == 0 })
-	var err, neededErr error
+	isObsolete := func(name string, files []string) bool { return elements[name] == nil || len(files) == 0 }
+	maps.DeleteFunc(sources, isObsolete)
+	maps.DeleteFunc(configureSources, isObsolete)
+	var err, configureErr, neededErr error
 	known["sources"], err = json.Marshal(sources)
+	known["configure_sources"], configureErr = json.Marshal(configureSources)
 	known["needed"], neededErr = json.Marshal(needed)
-	return errors.Join(err, neededErr)
+	return errors.Join(err, configureErr, neededErr)
 }
 
 func run(directory string, sourcesOf, command []string) error {

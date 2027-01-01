@@ -306,12 +306,13 @@ func IsExecutable(file string) bool {
 // ForConfigure leaves the path of each file that configuring doesn't tend to read, instead
 // of its contents. That way build-tracer notices if anything reads them, whereas the path
 // tells what they are a copy of. Files that CMake and Meson run or read by name remain.
-func ForConfigure(root string) error {
+func ForConfigure(root string, needed []string) ([]string, error) {
 	keep, err := findConfiguredSources(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return artifact.Walk(root, func(file string, entry fs.DirEntry) error {
+	kept := []string{}
+	err = artifact.Walk(root, func(file string, entry fs.DirEntry) error {
 		// Commands may look at whether files are empty, or run them.
 		if !entry.Type().IsRegular() || configures.MatchString(entry.Name()) || keep.match(entry.Name()) || strings.Contains(file, "\n") || IsExecutable(root+"/"+file) {
 			return nil
@@ -320,8 +321,13 @@ func ForConfigure(root string) error {
 		if err != nil || info.Size() == 0 {
 			return err
 		}
+		if slices.Contains(needed, file) {
+			kept = append(kept, file)
+			return nil
+		}
 		return rewrite(root+"/"+file, []byte(artifact.Marker+file+"\n"))
 	})
+	return kept, err
 }
 
 // RemoveOutsideLinks removes links to what isn't in the project, or all of them, and returns

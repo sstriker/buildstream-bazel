@@ -23,7 +23,7 @@
 //
 // For configure-element, the option for_configure leaves out much more, as it takes few
 // files to find out what the system supports. All others consist of a line with a marker
-// and their own path.
+// and their own path, except for the ones that needed has.
 package main
 
 import (
@@ -49,7 +49,8 @@ type options struct {
 	ForConfigure bool   `json:"for_configure"`
 	Git          string `json:"git"`
 	KeepCode     bool   `json:"keep_code"`
-	// Needed has sources that remain as they are, see narrow.Patterns.
+	// Needed has sources that remain as they are, see narrow.Patterns. With ForConfigure,
+	// these are names.
 	Needed    []string `json:"needed"`
 	ListCode  bool     `json:"list_code"`
 	RunTools  bool     `json:"run_tools"`
@@ -150,7 +151,7 @@ func write(o *options, root, output string) error {
 	}
 	narrowed, kept := []string{}, []string{}
 	if o.ForConfigure {
-		err = narrow.ForConfigure(root)
+		kept, err = narrow.ForConfigure(root, o.Needed)
 	} else if !o.KeepCode {
 		narrowed, kept, err = narrow.Narrow(root, o.purpose(), o.Needed)
 	}
@@ -158,9 +159,13 @@ func write(o *options, root, output string) error {
 		return err
 	}
 	if o.ListCode {
-		if err := errors.Join(pyjson.WriteFile(output+"/narrowed.json", narrowed), pyjson.WriteFile(output+"/kept.json", kept)); err != nil {
-			return err
-		}
+		err = pyjson.WriteFile(output+"/narrowed.json", narrowed)
+	}
+	if o.ListCode || o.ForConfigure {
+		err = errors.Join(err, pyjson.WriteFile(output+"/kept.json", kept))
+	}
+	if err != nil {
+		return err
 	}
 	if o.KeepCode {
 		if err := os.WriteFile(output+"/has_code", nil, 0o644); err != nil {

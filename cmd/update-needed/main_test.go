@@ -44,25 +44,26 @@ exit 1
 
 func TestSources(t *testing.T) {
 	directory := testtree.Write(t, t.TempDir(), map[string]string{
-		"elements.json": `{"elements": {"x/a.bst": {}, "y.bst:x/a.bst": {}}}`,
+		"elements.json": `{"elements": {"x/a.bst": {}, "y.bst:x/a.bst": {}, "z.bst": {}}}`,
 		"needed.json":   `{"needed": {"y.bst:x/a.bst": ["b.bst"]}, "sources": {"gone.bst": ["a.c"], "x/a.bst": ["a.c"]}}`,
 		"build": `#!/bin/sh
 case "$2" in
 @requested_sdk//x/a:a) echo 'NEEDED<{"needed": {"x/a.bst": ["c.bst"]}, "sources": {"x/a.bst": ["a.c", "x/*.c"]}}>' ;;
 @requested_sdk//y.bst/x/a:a) echo 'NEEDED<{"needed": {"y.bst:x/a.bst": []}, "sources": {"y.bst:x/a.bst": []}}>' ;;
+@requested_sdk//z:z) echo 'NEEDED<{"needed": {}, "sources": {"z.bst": ["a.c"]}, "configure_sources": {"z.bst": ["v"]}}>' ;;
 esac
 exit 1
 `,
 	})
 	command := []string{"sh", directory + "/build", "build"}
-	if err := run(directory, []string{"x/a.bst", "y.bst:x/a.bst"}, command); err != nil {
+	if err := run(directory, []string{"x/a.bst", "y.bst:x/a.bst", "z.bst"}, command); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(directory + "/needed.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(strings.Fields(string(data)), ""), `{"needed":{"x/a.bst":["c.bst"],"y.bst:x/a.bst":["b.bst"]},"sources":{"x/a.bst":["a.c","x/*.c"]}}`; got != want {
+	if got, want := strings.Join(strings.Fields(string(data)), ""), `{"configure_sources":{"z.bst":["v"]},"needed":{"x/a.bst":["c.bst"],"y.bst:x/a.bst":["b.bst"],"z.bst":[]},"sources":{"x/a.bst":["a.c","x/*.c"],"z.bst":["a.c"]}}`; got != want {
 		t.Errorf("got %s", got)
 	}
 	if err := run(directory, []string{"other.bst"}, command); err == nil {

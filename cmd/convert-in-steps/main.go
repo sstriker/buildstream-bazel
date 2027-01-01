@@ -5,14 +5,15 @@
 //	convert-in-steps attempt <inputs.json> <output>
 //	convert-in-steps combine <inputs.json> <output>
 //	convert-in-steps interface <output> <attempt>...
-//	convert-in-steps needed <element> <output of narrow-sources> <attempt>...
+//	convert-in-steps needed <element> <output of narrow-sources> <attempt>... [configured [<output of narrow-sources> <attempt>...]]
 //
-// The last one always fails, see [steps.NeededSources].
+// The last one always fails, see [steps.Needed].
 package main
 
 import (
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/steps"
@@ -42,7 +43,11 @@ func run(command string, arguments []string, log *os.File) error {
 	case "interface":
 		return steps.Interface(arguments[1:], arguments[0])
 	case "needed":
-		return steps.Needed(arguments[0], arguments[1], arguments[2:])
+		attempts, configured := arguments[2:], []string(nil)
+		if i := slices.Index(attempts, "configured"); i >= 0 {
+			attempts, configured = attempts[:i], attempts[i+1:]
+		}
+		return steps.Needed(arguments[0], arguments[1], attempts, configured)
 	}
 	return errors.New("the first argument has to be provide, attempt, combine, interface or needed")
 }

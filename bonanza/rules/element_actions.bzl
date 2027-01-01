@@ -13,6 +13,7 @@ BstElementInfo = provider(
     fields = {
         "artifact": "Directory with all that it installs, in the format of internal/bstbuild/artifact.",
         "attempts": "Outputs of narrow-sources and of all attempts to convert it, or None.",
+        "configured": "The same for the attempts to configure it, if it has a separate command for that.",
         "interface": "The same with placeholders for what needs to be built, or None if there is no such thing.",
         "steps": "What element_tests() uses of a converted_element(), or None.",
     },
@@ -33,7 +34,7 @@ _EXECUTION_REQUIREMENTS = {"no-sandbox": "1"}
 def _prebuilt_element_impl(ctx):
     return [
         DefaultInfo(files = depset([ctx.file.artifact])),
-        BstElementInfo(artifact = ctx.file.artifact, attempts = None, interface = None, steps = None),
+        BstElementInfo(artifact = ctx.file.artifact, attempts = None, configured = [], interface = None, steps = None),
     ]
 
 prebuilt_element = rule(
@@ -199,13 +200,15 @@ def _convert(ctx, tested):
         }
     settings = {"element": element, "repositories": {n: n for n in dependencies}}
     configured = tested.configured if tested else []
+    configure_sources = None
     if element.get("configure") and not tested:
+        configure_sources = narrow("configure_sources", for_configure = True, needed = ctx.attr.needed_configure_sources)
         configured = attempts(
             "configure",
             _CONFIGURE_ATTEMPTS,
             [f for f in ctx.files._configure_tools if f.basename == "configure-element"][0],
             [f for f in ctx.files._configure_tools if f.basename == "build-tracer"][0],
-            narrow("configure_sources", for_configure = True),
+            configure_sources,
             # An edit of other commands doesn't repeat it.
             settings | {"element": element | {"commands": element["commands"][:element["configure"]]}},
             ctx.files._configure_tools,
@@ -355,6 +358,7 @@ def _convert(ctx, tested):
     return BstElementInfo(
         artifact = built.artifact,
         attempts = [narrowed] + (programs.attempts if programs else []) + converted,
+        configured = [configure_sources] + configured if configure_sources else [],
         interface = interface,
         steps = struct(
             complete = complete,
@@ -447,7 +451,7 @@ def _combined_element_impl(ctx):
             interface = combine("interface", ctx.file._filter_interface, [filtered], [], interface = filtered.path)
     return [
         DefaultInfo(files = depset([artifact])),
-        BstElementInfo(artifact = artifact, attempts = None, interface = interface, steps = None),
+        BstElementInfo(artifact = artifact, attempts = None, configured = [], interface = interface, steps = None),
     ]
 
 # What rules for elements have in common.
@@ -483,6 +487,7 @@ _CONVERTED_ATTRS = (
         "runs_programs": attr.bool(doc = "Whether it runs programs that it builds itself, and that take long to compile."),
         "integrates": attr.bool(doc = "Whether integration commands run in its sandbox."),
         "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
+        "needed_configure_sources": attr.string_list(doc = "Names of sources that commands which configure it need the contents of. It takes these another attempt as well."),
         "needed_sources": attr.string_list(doc = "Sources that conversions need the contents of, as names or patterns like src/*.c. It takes them another attempt to ask for one that this lacks."),
         "staging": attr.string(mandatory = True, doc = "The parts of the element about its sources."),
         "used_by_own_compiler": attr.string_list(doc = "Names of other elements in deps that what it compiles with a compiler that it builds has in its sandbox."),
@@ -519,12 +524,12 @@ tests. The other attributes are those of the converted_element().""",
 
 def _requested_sources_impl(ctx):
     output = ctx.actions.declare_file(ctx.label.name)
-    attempts = ctx.attr.element[BstElementInfo].attempts
+    info = ctx.attr.element[BstElementInfo]
     ctx.actions.run(
         mnemonic = "Requested",
-        arguments = ["needed", ctx.attr.element_name] + [a.path for a in attempts],
+        arguments = ["needed", ctx.attr.element_name] + [a.path for a in info.attempts] + ["configured"] + [c.path for c in info.configured],
         executable = ctx.file._convert_in_steps,
-        inputs = attempts,
+        inputs = info.attempts + info.configured,
         outputs = [output],
         progress_message = "Requested by {}".format(ctx.attr.element_name),
     )
@@ -621,7 +626,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_sources, own_compiler, prebuilt, runs_programs, sources, tests = False):
+def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, runs_programs, sources, tests = False):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -635,6 +640,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
       integrates: Whether integration commands run in its sandbox.
       modules: Names of repositories with programs that stage these.
       needed: Which elements it needs the artifact of, or None if that isn't known.
+      needed_configure_sources: Likewise, but for the commands that configure it.
       needed_sources: Which sources its conversion needs the contents of, as far as that is known.
       own_compiler: Names of the elements that a compiler that it provides consists of, if any.
       prebuilt: The names of elements that have a prebuilt_element().
@@ -668,6 +674,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
                 "groups": groups,
                 "integrates": integrates,
                 "needed": needed or [],
+                "needed_configure_sources": needed_configure_sources,
                 "needed_sources": needed_sources,
                 "runs_programs": runs_programs,
                 "used_by_own_compiler": [d for d in dependencies if d in own_compiler and d not in compiler] if runs_programs else [],

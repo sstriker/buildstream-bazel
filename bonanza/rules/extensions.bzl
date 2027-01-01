@@ -503,6 +503,7 @@ def _elements_impl(module_ctx):
                 integrates = element["type"] == "build" and runs_integration(element, elements),
                 modules = source_programs(element),
                 needed = needed.get(name),
+                needed_configure_sources = known.get("configure_sources", {}).get(name, []),
                 needed_sources = known.get("sources", {}).get(name, []),
                 own_compiler = compilers.get(name, []),
                 prebuilt = prebuilt,

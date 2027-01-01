@@ -417,6 +417,9 @@ did read, and not the others that attempts bring along. To update it, run this i
 go run ../cmd/update-needed -sources bootstrap/build/gcc-stage1.bst freedesktop_sdk
 ```
 
+This also updates `configure_sources`, which is the same for the commands that configure the
+element. It prints after which attempts it took another one, and what these asked for.
+
 A build can't return files to clients of Bonanza. So this builds the target of the element in
 `@requested_sdk`, which always fails with an error that has the list. If `needed` doesn't have
 the element yet, this adds the artifacts that its conversion needed as well.

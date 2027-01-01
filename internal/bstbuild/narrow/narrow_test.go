@@ -95,14 +95,18 @@ func TestNarrow(t *testing.T) {
 func TestForConfigure(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{"configure.ac": "AC_INIT\n", "README": "x\n", "src/a.c": "int a;\n", "empty.c": "", "run.py": "print()\n",
-		"meson.build": "run_command(python, 'version.py')\n", "version.py": "print(1)\n", "module.py": "x = 1\n",
+		"meson.build": "run_command(python, 'version.py')\n", "version.py": "print(1)\n", "module.py": "x = 1\n", "other.py": "x = 2\n",
 		"sub/CMakeLists.txt": "file(STRINGS version.h v)\n", "sub/version.h": "#define V 1\n", "sub/x.h": "\n"}
 	write(t, root, files)
 	if err := os.Chmod(root+"/run.py", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := ForConfigure(root); err != nil {
+	kept, err := ForConfigure(root, []string{"absent", "other.py"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(kept, []string{"other.py"}) {
+		t.Errorf("kept %q", kept)
 	}
 	for _, name := range []string{"src/a.c", "module.py", "sub/x.h"} {
 		files[name] = artifact.Marker + name + "\n"
