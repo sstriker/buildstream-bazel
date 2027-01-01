@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -243,6 +244,15 @@ type codegenContext struct {
 	// degrade to "no orphans" (the lift declines).
 	ConsumedBuildRel map[string]bool
 	NinjaOuts        map[string]bool
+	// BuildCommands has the programs that the build runs, see
+	// execute_process_repeated.go.
+	BuildCommands map[string]bool
+
+	// BuildOutputs has the files that custom commands of the build make. Unlike OutToGenrule
+	// it also has those that there isn't a rule for yet.
+	BuildOutputs map[string]bool
+	// Utilities has the names of custom targets.
+	Utilities []string
 
 	// Nested-cmake lift state (see nested_cmake.go). NestedConfigureSink
 	// maps each detected nested build dir (outer-build-relative) to its
@@ -1411,9 +1421,43 @@ func normalizeInput(in, cmakeSrc, buildDir, umbrellaPrefix string) string {
 			return rel
 		}
 	}
+	if root := labelRootAbove(cmakeSrc, umbrellaPrefix); root != "" {
+		if rel, ok := relativeIfInside(root, in); ok {
+			return rel
+		}
+	}
 	// Fallback: basename. Documented as a known under-qualification
 	// site; M5's converted_pkg_repo layer will need to surface these.
 	return filepath.Base(in)
+}
+
+// labelRootAbove returns the directory that labels are relative to if CMake's top-level
+// source directory is only a part of that: directories next to it have sources as well,
+// like clang/ next to llvm/.
+func labelRootAbove(cmakeSrc, umbrellaPrefix string) string {
+	if umbrellaPrefix == "" {
+		return ""
+	}
+	root, _ := strings.CutSuffix(cmakeSrc, "/"+umbrellaPrefix)
+	if root == cmakeSrc {
+		return ""
+	}
+	return root
+}
+
+// cleanCommandPaths resolves "." and ".." in the paths below root in a command. An action
+// only has the directories with its inputs, so a path through any other doesn't work there,
+// and outputs are recognized by their names.
+func cleanCommandPaths(cmd, root string) string {
+	if root == "" || !strings.Contains(cmd, "/.") {
+		return cmd
+	}
+	return regexp.MustCompile(regexp.QuoteMeta(root)+`/[^\s"';|&<>]*`).ReplaceAllStringFunc(cmd, func(name string) string {
+		if !strings.Contains(name+"/", "/../") && !strings.Contains(name+"/", "/./") {
+			return name
+		}
+		return path.Clean(name)
+	})
 }
 
 // genruleTags computes the cmake-codegen-* tag set for one recovered build.

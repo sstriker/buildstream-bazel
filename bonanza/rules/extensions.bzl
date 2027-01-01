@@ -35,6 +35,7 @@ _install = tag_class(attrs = _ARCHIVE_ATTRS | {
 })
 
 _project = tag_class(attrs = _ARCHIVE_ATTRS | {
+    "command_srcs": attr.string_list_dict(),
     "convert_flags": attr.string_list(),
     "delete": attr.string_list(),
     "diagnose_defaults": attr.bool(doc = "Whether the survey leaves out convert_flags, as CMake can configure the project without."),
@@ -75,6 +76,7 @@ def _corpus_impl(module_ctx):
             )
         for tag in module.tags.project:
             attributes = dict(
+                command_srcs = tag.command_srcs,
                 convert_flags = tag.convert_flags,
                 delete = tag.delete,
                 element = tag.name,

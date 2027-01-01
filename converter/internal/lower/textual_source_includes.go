@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -22,6 +23,18 @@ import (
 // converter's include handling — not a full preprocessor.
 var quoteIncludeRe = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include[ \t]*"([^"]+)"`)
 
+// Code can also include what a macro names, as the decimal library that BDE has does:
+//
+//	#define FOUR_OVER_PI_BUILD_FILE_NAME dpml_four_over_pi.c
+//	#include STR(FOUR_OVER_PI_BUILD_FILE_NAME)
+//
+// Without a preprocessor it's unknown which one that is. So if a target has such an include,
+// all sources that its files define macros as count.
+var (
+	macroIncludeRe = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include[ \t]+[A-Za-z_]`)
+	macroSourceRe  = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*define[ \t]+\w+[ \t]+"?([\w./-]+\.\w+)"?[ \t\r]*$`)
+)
+
 // textualFileScan is the cached result of scanning ONE includer file for
 // quote-includes of other sources: the resolved element-root-relative includes
 // it pulls (may repeat across files; the caller dedups) and whether the file's
@@ -31,6 +44,10 @@ var quoteIncludeRe = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include[ \t]*"([^"]+)
 type textualFileScan struct {
 	includes []string
 	reader   bool
+	// named are the sources that macros have the names of, and includesMacro is whether the
+	// file includes what a macro expands to.
+	named         []string
+	includesMacro bool
 }
 
 // findTextualSourceIncludes scans a target's compiled source files for
@@ -81,17 +98,30 @@ func findTextualSourceIncludesCached(hostSrc string, srcs []string, cache map[st
 	seen := map[string]bool{}
 	var out []string
 	var read []string
-	for _, s := range srcs {
+	includesMacro := slices.ContainsFunc(srcs, func(s string) bool {
+		return scanTextualFile(hostSrc, s, cache).includesMacro
+	})
+	// The list grows: included files include others themselves (sljitLir.c in PCRE2).
+	files := slices.Clone(srcs)
+	for i := 0; i < len(files); i++ {
+		s := files[i]
 		fs := scanTextualFile(hostSrc, s, cache)
-		if fs.reader {
+		found := fs.includes
+		if includesMacro {
+			found = slices.Concat(fs.includes, fs.named)
+		}
+		if fs.reader || includesMacro && (fs.includesMacro || len(fs.named) > 0) {
 			read = append(read, filepath.ToSlash(filepath.Clean(s)))
 		}
-		for _, rel := range fs.includes {
+		for _, rel := range found {
 			if seen[rel] {
 				continue
 			}
 			seen[rel] = true
 			out = append(out, rel)
+			if !slices.Contains(srcs, rel) {
+				files = append(files, rel)
+			}
 		}
 	}
 	sort.Strings(out)
@@ -148,7 +178,17 @@ func computeTextualFileScan(hostSrc, s string) textualFileScan {
 		}
 		includes = append(includes, rel)
 	}
-	return textualFileScan{includes: includes, reader: len(includes) > 0}
+	var named []string
+	for _, m := range macroSourceRe.FindAllSubmatch(data, -1) {
+		if inc := string(m[1]); cclang.IsCompiledSource(inc) && !filepath.IsAbs(inc) {
+			if rel := resolveTextualInclude(hostSrc, dir, inc, s); rel != "" {
+				named = append(named, rel)
+			}
+		}
+	}
+	return textualFileScan{
+		includes: includes, reader: len(includes) > 0, named: named, includesMacro: macroIncludeRe.Match(data),
+	}
 }
 
 // resolveTextualInclude resolves a quote-include `inc` (a compiled-source path)

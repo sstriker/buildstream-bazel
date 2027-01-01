@@ -39,7 +39,7 @@ func TestLowerDirectoryInstallers_FileInstaller(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 filegroup; got %d (%+v)", len(got), got)
 	}
@@ -91,7 +91,7 @@ func TestLowerDirectoryInstallers_GroupsByDestination(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 filegroup (merged); got %d", len(got))
 	}
@@ -124,7 +124,7 @@ func TestLowerDirectoryInstallers_SanitizeNameCollisionDisambiguated(t *testing.
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 2 {
 		t.Fatalf("want 2 distinct targets; got %d (%v)", len(got), got)
 	}
@@ -167,7 +167,7 @@ func TestLowerDirectoryInstallers_SkipsNonFileNonDirectoryTypes(t *testing.T) {
 			},
 		},
 	}
-	if got := lowerDirectoryInstallers(r, false, nil); got != nil {
+	if got := lowerDirectoryInstallers(r, false, nil, ""); got != nil {
 		t.Errorf("expected nil for target/export only; got %v", got)
 	}
 }
@@ -192,7 +192,7 @@ func TestLowerDirectoryInstallers_DirectoryInstaller_ObjectPath(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 filegroup; got %d", len(got))
 	}
@@ -241,7 +241,7 @@ func TestLowerDirectoryInstallers_DirectoryInstaller_StringShortForm(t *testing.
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 filegroup; got %d", len(got))
 	}
@@ -277,7 +277,7 @@ func TestLowerDirectoryInstallers_DirectoryTree_RootDir(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 target; got %d", len(got))
 	}
@@ -311,7 +311,7 @@ func TestLowerDirectoryInstallers_FileRename(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 target; got %d", len(got))
 	}
@@ -351,7 +351,7 @@ func TestLowerDirectoryInstallers_SkipsExcludeAndOptional(t *testing.T) {
 			},
 		},
 	}
-	if got := lowerDirectoryInstallers(r, false, nil); got != nil {
+	if got := lowerDirectoryInstallers(r, false, nil, ""); got != nil {
 		t.Errorf("expected nil for excluded/optional installers; got %v", got)
 	}
 }
@@ -374,7 +374,7 @@ func TestLowerDirectoryInstallers_SkipsOutOfTreePaths(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	if len(got) != 1 {
 		t.Fatalf("want 1 filegroup; got %d", len(got))
 	}
@@ -403,7 +403,7 @@ func TestLowerDirectoryInstallers_DeterministicOrder(t *testing.T) {
 			},
 		},
 	}
-	got := lowerDirectoryInstallers(r, false, nil)
+	got := lowerDirectoryInstallers(r, false, nil, "")
 	wantOrder := []string{"install_files__alpha", "install_files__middle", "install_files__zeta"}
 	if len(got) != len(wantOrder) {
 		t.Fatalf("len: %d", len(got))

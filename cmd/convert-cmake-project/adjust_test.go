@@ -79,6 +79,26 @@ func TestUseProtobuf(t *testing.T) {
 	}
 }
 
+func TestUsePrefixes(t *testing.T) {
+	c := newConversion()
+	c.Prefixes = map[string]string{"/tmp/tools": "@@x+tools//:BUILD.bazel"}
+	for command, expected := range map[string]string{
+		"python3 /tmp/tools/a.py --lib=/tmp/tools/lib": "python3 external/x+tools/prefix/a.py --lib=external/x+tools/prefix/lib",
+		"/tmp/tools/a b":                         "external/x+tools/prefix/a b",
+		"/tmp/toolsets/a":                        "",
+		`root=\"$$PWD\"; cd b && /tmp/tools/a b`: `root=\"$$PWD\"; cd b && $$root/external/x+tools/prefix/a b`,
+	} {
+		result := adjusted(t, c, "genrule(\n    name = \"a\",\n    cmd = \""+command+"\",\n)\n")
+		if expected == "" {
+			if !strings.Contains(result, command) || strings.Contains(result, ":prefix") {
+				t.Errorf("%s: %s", command, result)
+			}
+		} else if !strings.Contains(result, expected+`"`) || !strings.Contains(result, `"@@x+tools//:prefix"`) {
+			t.Errorf("%s: %s", command, result)
+		}
+	}
+}
+
 func TestUseCMake(t *testing.T) {
 	directory := testtree.Write(t, t.TempDir(), map[string]string{"cmake": ""})
 	if err := os.Chmod(directory+"/cmake", 0o755); err != nil {

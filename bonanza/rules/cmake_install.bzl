@@ -6,6 +6,15 @@ conversion. The build uses the converted or BCR version of the dependency.
 
 load(":in_rootfs.bzl", "ROOTFS_ATTRS", "run_in_rootfs")
 
+# Commands of a converted project may use scripts of its dependencies.
+_BUILD_FILE = """\
+filegroup(
+    name = "prefix",
+    srcs = glob(["prefix/**"]),
+    visibility = ["//visibility:public"],
+)
+"""
+
 def _cmake_install_impl(rctx):
     rctx.download_and_extract(
         url = rctx.attr.url,
@@ -15,11 +24,11 @@ def _cmake_install_impl(rctx):
     )
     if not rctx.attr.build:
         rctx.execute(["mv", "src", "prefix"])
-        rctx.file("BUILD.bazel", "")
+        rctx.file("BUILD.bazel", _BUILD_FILE)
         return
     run_in_rootfs(rctx, ["install-cmake-project", "src", "prefix", rctx.attr.destination] + rctx.attr.defines)
     rctx.delete("src")
-    rctx.file("BUILD.bazel", "")
+    rctx.file("BUILD.bazel", _BUILD_FILE)
 
 cmake_install = repository_rule(
     implementation = _cmake_install_impl,

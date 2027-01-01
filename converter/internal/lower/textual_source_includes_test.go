@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -393,5 +394,36 @@ func TestNormalizeTextualIncludeExts(t *testing.T) {
 	}
 	if normalizeTextualIncludeExts(nil) != nil {
 		t.Error("nil input should yield nil")
+	}
+}
+
+func TestFindTextualSourceIncludesByMacro(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"lib/reduce.c": "#define STR(x) #x\n#include STR(TABLE)\n",
+		"lib/names.h":  "#define TABLE table.c\n#  define OTHER \"missing.c\"\n#define VERSION 1.0\n",
+		"lib/table.c":  "",
+		"lib/plain.c":  "",
+		"lib/chain.c":  "#include \"first.c\"\n",
+		"lib/first.c":  "#include \"plain.c\"\n",
+	} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	includes, readers := findTextualSourceIncludes(root, []string{"lib/reduce.c", "lib/table.c", "lib/names.h"})
+	if !slices.Equal(includes, []string{"lib/table.c"}) || !slices.Equal(readers, []string{"lib/names.h", "lib/reduce.c"}) {
+		t.Errorf("got %v, read %v", includes, readers)
+	}
+	includes, _ = findTextualSourceIncludes(root, []string{"lib/chain.c"})
+	if !slices.Equal(includes, []string{"lib/first.c", "lib/plain.c"}) {
+		t.Errorf("got %v for included files that include others", includes)
+	}
+	if includes, _ := findTextualSourceIncludes(root, []string{"lib/plain.c", "lib/names.h"}); len(includes) != 0 {
+		t.Errorf("nothing includes a macro, but got %v", includes)
 	}
 }

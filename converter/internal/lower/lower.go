@@ -9,6 +9,7 @@
 package lower
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -2251,6 +2252,9 @@ func recoverConfigureTimeArtifacts(r *fileapi.Reply, g *ninja.Graph, opts Option
 	// from the codemodel, minus anything a ninja edge produces, are the
 	// orphans only configure-time codegen can explain.
 	cc.NinjaOuts = ninjaOutputSet(g)
+	cc.BuildCommands = buildCommands(g, cmakeBuild)
+	cc.BuildOutputs = buildOutputs(g, cmakeBuild)
+	cc.Utilities = utilityNames(r)
 	// ToIR seeds cc.ConsumedBuildRel before the nested lift (so the outer demand
 	// threads into a nested satellite); reuse it here rather than re-deriving. The
 	// orphan pass below also reads cc.OuterBuildDirs / cc.OuterConsumedBuildRel —
@@ -2468,6 +2472,8 @@ func emitStandaloneCustomCommands(pkg *ir.Package, g *ninja.Graph, opts Options,
 			fileGlobs = decodedTrace.FileGlobs
 		}
 		traceCtx := standaloneTraceContext{
+			HostSrc:         hostSrc,
+			Utilities:       cc.Utilities,
 			CustomCommands:  decodedAddCustomCommands,
 			CustomTargets:   decodedAddCustomTargets,
 			AddDependencies: decodedAddDependencies,
@@ -2496,6 +2502,9 @@ func emitStandaloneCustomCommands(pkg *ir.Package, g *ninja.Graph, opts Options,
 		// codegen genrules to their srcs (their `.td` deps live only in
 		// cmake's dynamic DEPFILE, not the static reply). hostSrc is the
 		// labelRoot the genrules' anchored `-I` paths resolve against.
+		// The same goes for the genrules of outputs that targets have as sources, like
+		// the headers of Clang.
+		recordCodegenIncludeClosure(pkg.Targets, hostSrc, opts.BazelPackagePath)
 		recordCodegenIncludeClosure(stand, hostSrc, opts.BazelPackagePath)
 		// Fold cmake file(GLOB)/file(GLOB_RECURSE)-sourced genrule inputs
 		// back into build-time glob() filegroups (split-synthesized), so a
@@ -2728,7 +2737,7 @@ func assembleLoweredPackage(pkg *ir.Package, r *fileapi.Reply, g *ninja.Graph, o
 	// fmt-config.cmake, which the converter doesn't lift, must NOT be packaged
 	// until a producer exists; see the Config.cmake-generation follow-up).
 	produced := producedOutputs(pkg.Targets)
-	pkg.Targets = append(pkg.Targets, lowerDirectoryInstallers(r, opts.EmitInstallExportConfig, produced)...)
+	pkg.Targets = append(pkg.Targets, lowerDirectoryInstallers(r, opts.EmitInstallExportConfig, produced, cc.SourceLabelPrefix)...)
 	// install(TARGETS) → pkg_files: package each built library / binary under
 	// its install destination (the per-target Install slot otherwise only feeds
 	// the cc_import facade + round-2 tree, leaving the artifact in no install
@@ -9042,7 +9051,8 @@ func rewriteGenruleCmd(cmd, cmakeSrc, buildDir, umbrellaPrefix, bazelPackagePath
 	// targets (cmake records `> LLVMHello.exports` as relative
 	// to the cd dir; after the cd-strip the basename is in the
 	// wrong cwd unless qualified).
-	cmd, strippedCdSubdir := stripLeadingCd(cmd, buildDir, cmakeSrc)
+	labelRoot := labelRootAbove(cmakeSrc, umbrellaPrefix)
+	cmd, strippedCdSubdir := stripLeadingCd(cmd, buildDir, cmp.Or(labelRoot, cmakeSrc))
 	// Strip cmakeSrc and buildDir prefixes from the cmd body.
 	// Two variants per anchor:
 	//
@@ -9082,9 +9092,15 @@ func rewriteGenruleCmd(cmd, cmakeSrc, buildDir, umbrellaPrefix, bazelPackagePath
 		srcRepl = srcBase + "/"
 		srcBareRepl = srcBase
 	}
+	rootRepl, rootBareRepl := "", "."
+	if bazelPackagePath != "" {
+		rootRepl, rootBareRepl = bazelPackagePath+"/", bazelPackagePath
+	}
+	cmd = cleanCommandPaths(cleanCommandPaths(cmd, cmp.Or(labelRoot, cmakeSrc)), buildDir)
 	for _, a := range []struct{ anchor, repl, bareRepl string }{
 		{cmakeSrc, srcRepl, srcBareRepl},
 		{buildDir, "", "."},
+		{labelRoot, rootRepl, rootBareRepl},
 	} {
 		if a.anchor == "" {
 			continue
@@ -10005,7 +10021,10 @@ func subPackageDirFromFile(declFile, cmakeSrc, workspaceRoot string) (string, bo
 	}
 	rel, inside := relativeIfInside(cmakeSrc, filepath.Dir(declFile))
 	if !inside {
-		return "", false
+		if workspaceRoot == "" {
+			return "", false
+		}
+		return relativeIfInside(workspaceRoot, filepath.Dir(declFile))
 	}
 	rel = filepath.ToSlash(rel)
 	if rel == "." {
@@ -10035,6 +10054,14 @@ func subPackageDir(cfg fileapi.Configuration, dirIndex int, cmakeSrc, workspaceR
 		src = ""
 	}
 	src = strings.TrimSuffix(src, "/")
+	// The File API has absolute paths for directories that aren't below cmakeSrc.
+	if filepath.IsAbs(src) {
+		rel, inside := relativeIfInside(workspaceRoot, src)
+		if !inside || workspaceRoot == "" {
+			return ""
+		}
+		return rel
+	}
 	// Re-anchor to workspaceRoot when it sits strictly above cmakeSrc,
 	// matching lowerTarget's labelRoot pick.
 	if workspaceRoot != "" && workspaceRoot != cmakeSrc {

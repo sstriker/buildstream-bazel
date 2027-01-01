@@ -33,6 +33,8 @@ its workers.
 | Project | Version | |
 | --- | --- | --- |
 | abseil | 20260107.1 |  |
+| bde | 4.38.0.0 | only the package group `bsl` |
+| bde-full | 4.38.0.0 | all package groups, with 1,347 test programs |
 | boost-core | 1.90.0 |  |
 | brotli | 1.2.0 |  |
 | catch2 | 3.5.3 |  |
@@ -65,7 +67,6 @@ Not green, or not included:
 | Project | Reason |
 | --- | --- |
 | llvm-full | Not built yet. All of LLVM, Clang and LLD: every backend and program. |
-| bde | The converter refuses it, as `configure` generates code. |
 | buildbox | Not included. Needs to generate code using its own wrapper of `protoc`. |
 | cutlass, cuda-samples | Not included. These need the CUDA toolkit, which `rootfs` lacks. |
 

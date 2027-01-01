@@ -25,13 +25,19 @@ import (
 )
 
 type options struct {
-	ConvertFlags []string `json:"convert_flags"`
+	// CommandSrcs has patterns of files that commands read without declaring that, by text
+	// in these commands.
+	CommandSrcs  map[string][]string `json:"command_srcs"`
+	ConvertFlags []string            `json:"convert_flags"`
 	// Diagnose has it only report what the converter can't express, instead of convert.
 	Diagnose bool   `json:"diagnose"`
 	Element  string `json:"element"`
 	// ExternalRoot is what commands of actions refer to the repository by.
 	ExternalRoot  string `json:"external_root"`
 	InstallExport bool   `json:"install_export"`
+	// Prefixes has the directories of installed projects, and a label in the repository
+	// that has each.
+	Prefixes map[string]string `json:"prefixes"`
 	// PruneSubdirs has <CMakeLists.txt>:<subdir> pairs of calls to leave out.
 	PruneSubdirs  []string          `json:"prune_subdirs"`
 	QuoteIncludes []string          `json:"quote_includes"`
@@ -47,6 +53,8 @@ type conversion struct {
 	project, root, source string
 	manifest              string
 	umbrellas             map[string]umbrella
+	// commandSrcs has the labels for CommandSrcs.
+	commandSrcs map[string][]string
 }
 
 func (c *conversion) prune() error {
@@ -195,7 +203,7 @@ func convert(log *os.File, arguments []string) error {
 		return err
 	}
 	steps := []func() error{
-		func() error { return buildfile.DeleteForeign(c.root) }, c.prune, c.runConverter, c.writeUmbrellas, c.adjustBuildFiles,
+		func() error { return buildfile.DeleteForeign(c.root) }, c.prune, c.runConverter, c.writeUmbrellas, c.writeCommandSrcs, c.adjustBuildFiles,
 	}
 	if c.Diagnose {
 		steps = []func() error{c.prune, c.diagnose}

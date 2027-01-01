@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sstriker/buildstream-bazel/converter/internal/fileapi"
 	"github.com/sstriker/buildstream-bazel/converter/internal/ninja"
 	"github.com/sstriker/buildstream-bazel/converter/internal/todos"
 	"github.com/sstriker/buildstream-bazel/converter/ir"
@@ -44,6 +45,11 @@ import (
 // common "library X uses generator Y in the same CMakeLists" case
 // that produces the bulk of real-world refusal noise.
 type standaloneTraceContext struct {
+	// HostSrc is the directory that labels are relative to, if the sources exist.
+	HostSrc string
+	// Utilities has the names of all custom targets. CustomTargets lacks the ones that
+	// CMake code outside of the project declares, like that of BdeBuildSystem.
+	Utilities []string
 	// CustomCommands and CustomTargets carry the user's
 	// source-level call sites for OUTPUT-form
 	// add_custom_command and add_custom_target events,
@@ -151,6 +157,29 @@ func customTargetStampIsNonAll(outs []string, allByName map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// customTargetAll maps the names of custom targets to whether they have ALL. That is true
+// for those that the trace lacks, as nothing tells then.
+func (c standaloneTraceContext) customTargetAll() map[string]bool {
+	result := map[string]bool{}
+	for _, name := range c.Utilities {
+		result[name] = true
+	}
+	for _, target := range c.CustomTargets {
+		result[target.Name] = target.All
+	}
+	return result
+}
+
+func utilityNames(r *fileapi.Reply) []string {
+	var names []string
+	for _, target := range r.Targets {
+		if target.Type == "UTILITY" {
+			names = append(names, target.Name)
+		}
+	}
+	return names
 }
 
 // customTargetStampName returns the add_custom_target NAME whose completion
@@ -372,10 +401,8 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 	// `$TFLAGS` and produce no real file — out of the default build
 	// instead of breaking its analysis. Empty when the trace has no
 	// add_custom_target records (offline-replay-no-trace path).
-	customTargetAll := map[string]bool{}
-	for _, ct := range traceCtx.CustomTargets {
-		customTargetAll[ct.Name] = ct.All
-	}
+	customTargetAll := traceCtx.customTargetAll()
+	byDefault := builtByDefault(g)
 
 	// Pre-scan: the .proto basenames that have a `protoc --cpp_out` call in this
 	// package — the protos whose proto_library + cc_proto_library a cpp/combined
@@ -399,7 +426,8 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 		// from the add_custom_command trace (no-op for every other edge), so the
 		// nested-configure check, bake, and refusal all act on the real script.
 		cmd = cc.realCmakeCommandForEdge(b, cmd, buildDir)
-		outs, customTargetNonAll := standaloneEdgeOuts(b, buildDir, cc, customTargetAll)
+		outs, notByDefault := standaloneEdgeOuts(b, buildDir, cc, customTargetAll)
+		notByDefault = notByDefault || len(byDefault) > 0 && !byDefault[b]
 		if len(outs) == 0 {
 			continue
 		}
@@ -418,7 +446,14 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 		// event_rpcgen.py → test/regress.gen.{c,h}). Handled by reconstructing the
 		// working dir in a mktemp scratch dir — see tryInSourceWorkdirGenrule.
 		if t, ok := tryInSourceWorkdirGenrule(b, cmd, srcs, outs, cmakeSrc, buildDir, umbrellaPrefix, bazelPackagePath, cc); ok {
-			out = append(out, t)
+			out = append(out, manualUnless(!notByDefault, t))
+			continue
+		}
+
+		if file := committedOutput(outs, cmakeSrc, filepath.Join(traceCtx.HostSrc, umbrellaPrefix)); file != "" {
+			if filteredInternal != nil {
+				filteredInternal[file] = "committed-output"
+			}
 			continue
 		}
 
@@ -426,7 +461,7 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 		// (VTK's proj.db). Reconstructs both trees in scratch dirs —
 		// see tryWorkdirBuildOutGenrule.
 		if t, ok := tryWorkdirBuildOutGenrule(b, cmd, srcs, outs, cmakeSrc, buildDir, umbrellaPrefix, bazelPackagePath, artifactToName, cc); ok {
-			out = append(out, t)
+			out = append(out, manualUnless(!notByDefault, t))
 			continue
 		}
 
@@ -565,7 +600,7 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 		// now-redundant build artifact (e.g. the multi-config
 		// `<cfg>/bin/<tool>`) from srcs so it doesn't survive as a
 		// dangling file input with no producing package.
-		srcs = dropLiftedToolSrcs(srcs, tools, artifactToName)
+		srcs = artifactSrcLabels(dropLiftedToolSrcs(srcs, tools, artifactToName), artifactToName)
 		// Re-anchor build-dir-relative output paths in the cmd to
 		// $(RULEDIR)/<out> so the genrule writes its declared outs
 		// under bazel-out rather than to a bare relative path (which
@@ -588,7 +623,8 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 		// through $(location) (and the @BSB_GENDIR@ sed preamble for
 		// marker-carrying bakes) so the action reads staged paths.
 		rewrittenCmd = dropNinjaDepfilePlumbing(rewrittenCmd, outs)
-		rewrittenCmd = rewriteGeneratedSrcRefs(rewrittenCmd, srcs, cc)
+		generated := slices.DeleteFunc(slices.Clone(srcs), func(src string) bool { return inPlaceRenames[src] != "" })
+		rewrittenCmd = rewriteGeneratedSrcRefs(rewrittenCmd, generated, cc)
 		// The response files' -I roots expose the build dir's generated
 		// headers AND the source dirs' helper headers implicitly in
 		// cmake; mirror both visibilities as srcs (generated outs
@@ -607,8 +643,9 @@ func lowerStandaloneCustomCommands(g *ninja.Graph, existing []ir.Target, cmakeSr
 		}
 		// A non-ALL add_custom_target's stamp → `manual` (not in the
 		// default build; see customTargetAll above). Computed before the stamp
-		// was filtered from outs.
-		if customTargetNonAll {
+		// was filtered from outs. The same goes for commands that only such
+		// targets need.
+		if notByDefault {
 			tags = append(tags, "manual")
 		}
 		if len(inPlaceRenames) > 0 {
@@ -1034,6 +1071,43 @@ func standaloneEdgeFiltered(cmd string, outs, srcs []string, filteredInternal ma
 	return false
 }
 
+// artifactSrcLabels replaces the files that targets build among the inputs of a command by
+// labels of these targets, as Bazel has no label for the file: llvm-locstats depends on
+// bin/llvm-dwarfdump, which it runs later.
+func artifactSrcLabels(srcs []string, artifactToName map[string]string) []string {
+	out := make([]string, 0, len(srcs))
+	for _, src := range srcs {
+		if name, ok := artifactToName[src]; ok {
+			src = ":" + name
+		}
+		out = append(out, src)
+	}
+	return out
+}
+
+// builtByDefault returns what "ninja all" builds. It's empty if nothing is known about that.
+func builtByDefault(g *ninja.Graph) map[*ninja.Build]bool {
+	found := map[*ninja.Build]bool{}
+	todo := []string{"all"}
+	for len(todo) > 0 {
+		b := g.BuildFor(todo[len(todo)-1])
+		todo = todo[:len(todo)-1]
+		if b == nil || found[b] {
+			continue
+		}
+		found[b] = true
+		todo = slices.Concat(todo, b.Inputs, b.ImplicitInputs, b.OrderOnly)
+	}
+	return found
+}
+
+func manualUnless(byDefault bool, t ir.Target) ir.Target {
+	if !byDefault {
+		t.Tags = append(t.Tags, "manual")
+	}
+	return t
+}
+
 // dropLiftedToolSrcs removes srcs that rewriteToolFromTarget already
 // hoisted into the genrule's `tools` attribute. The lift rewrites a
 // build-dir-relative artifact reference in the cmd (e.g.
@@ -1081,6 +1155,22 @@ func inSourceOutputs(outs []string, cmakeSrc string) (rel []string, ok bool) {
 		rel = append(rel, filepath.ToSlash(r))
 	}
 	return rel, true
+}
+
+// committedOutput returns the first output of a custom command that only updates files
+// which the sources already have, like the _cpp03 variants of sources in BDE. Bazel can't
+// write to these, so they remain as they are.
+func committedOutput(outs []string, cmakeSrc, hostSrc string) string {
+	files, ok := inSourceOutputs(outs, cmakeSrc)
+	if !ok {
+		return ""
+	}
+	for _, file := range files {
+		if _, err := os.Stat(filepath.Join(hostSrc, file)); err != nil {
+			return ""
+		}
+	}
+	return files[0]
 }
 
 // tryInSourceWorkdirGenrule emits the genrule for an in-source WORKING_DIRECTORY
@@ -1454,11 +1544,14 @@ func anchorGenruleOutputsToRuledir(cmd string, outs []string) string {
 		for s := o; strings.Contains(s, "/"); {
 			s = s[strings.Index(s, "/")+1:]
 			if containsBoundaryToken(cmd, s) {
-				tokenSet[s] = true
+				if !namedWithDirectory(cmd, o) {
+					tokenSet[s] = true
+				}
 				break
 			}
 		}
 	}
+	cmd = anchorTopLevelDirs(cmd, outs)
 	sorted := make([]string, 0, len(tokenSet))
 	for tkn := range tokenSet {
 		sorted = append(sorted, tkn)
@@ -1632,6 +1725,38 @@ func anchorGenruleOutputDirsPositional(cmd string, outs []string) string {
 		cmd = b.String()
 	}
 	return cmd
+}
+
+// anchorTopLevelDirs anchors the directories directly below the build directory that a
+// command creates or copies an output into: "mkdir -p bin && cp scan-build bin/". Only these
+// two forms are certain to be that directory.
+func anchorTopLevelDirs(cmd string, outs []string) string {
+	for _, out := range outs {
+		dir, _, found := strings.Cut(out, "/")
+		if !found || dir == "" || path.Dir(out) != dir {
+			continue
+		}
+		words := strings.Split(cmd, " ")
+		for i, word := range words {
+			if word == dir+"/" || word == dir && i >= 2 && words[i-1] == "-p" && words[i-2] == "mkdir" {
+				words[i] = "$(RULEDIR)/" + word
+			}
+		}
+		cmd = strings.Join(words, " ")
+	}
+	return cmd
+}
+
+// namedWithDirectory reports whether a program gets the directory and the name of an
+// output as separate arguments, as in "split -o lib/a_split -s a.stamp". Such a name is
+// relative to that directory, and not to where the command runs.
+func namedWithDirectory(cmd, out string) bool {
+	for _, part := range strings.Split(cmd, " && ") {
+		if containsBoundaryToken(part, path.Dir(out)) && containsBoundaryToken(part, path.Base(out)) {
+			return true
+		}
+	}
+	return false
 }
 
 // anchorGenruleOutputs anchors a recovered genrule's declared outputs to

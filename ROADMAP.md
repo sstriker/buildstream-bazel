@@ -187,12 +187,12 @@ transition cleanly.
   builds. `buildbox` needs its wrapper of `protoc` to use the converted protobuf
   and grpc. `cutlass` and `cuda-samples` need a rootfs that has the CUDA toolkit.
 - **Bonanza: run the whole survey, with big projects in full.**
-  `scripts/run-survey-bonanza.sh` has the lenses for convertibility, the build and tests, but
-  has not run on a cluster as a whole yet. This comes after building freedesktop-sdk without
-  whole builds. What it needs then:
+  `scripts/run-survey-bonanza.sh` converts and builds the corpus on a cluster. What is left:
+  - Run the tests. These can't start yet, as Bonanza lacks the working directory for
+    tests in external repositories, and doesn't pass `args`.
   - Build what is left out because it wouldn't fit on one computer: `llvm-full` (every
-    backend and program, with Clang and LLD), the other groups of bde, all of buildbox, and
-    the tests of protobuf, re2, mbedtls, grpc, eigen and LLVM.
+    backend and program, with Clang and LLD), all of buildbox, and the tests of protobuf,
+    re2, mbedtls, grpc, eigen and LLVM.
   - The lenses for fidelity. `cmake_install()` already builds projects with CMake on a
     worker, so an action can compare the symbols and ELF files of both.
 - **Bonanza rules: let conversions ask for their inputs.** `bonanza/rules`
@@ -594,38 +594,17 @@ transition cleanly.
       operator-`tools`-map territory until one exists. This thread is COMPLETE;
       the gRPC-service recognizer (`cc_grpc_library`, combined-call shape) is
       shipped too (tracked above), including the grpc-only-call variant.
-  - **BDE** (`github.com/bloomberg/bde`) — ONBOARDED (scoped to `groups/bsl`),
-    structural lenses run; build-lens follow-on below. Metadata-driven target
-    construction via the BdeBuildSystem (BBS): each group builds via one
-    `bbs_setup_target_uor(${target})` that reads `*.mem`/`*.dep` metadata
-    instead of explicit `add_library(...)`. Landed (`make fetch-bde` clones
-    BOTH bde + bde-tools at the same tag — the top-level
-    `find_package(BdeBuildSystem REQUIRED)` resolves via `CMAKE_PREFIX_PATH`
-    pointed at the bde-tools checkout; `scripts/build-lens/bde.conf` surveys at
-    the BDE root with the other groups + `standalones/` + bsl-irrelevant
-    thirdparty (inteldfp/pcre2) pruned via `CONFIGURE_PRUNE_SUBDIRS`, bbryu
-    kept). As the HONEST CAVEAT predicted, the metadata is invisible to the
-    converter (the File-API codemodel resolves `.mem`/`.dep` + the `bbs_*`
-    functions); the real stress is SCALE — `groups/bsl` alone emits 53
-    `cc_library` + **729 per-component `.t.cpp` test-driver `cc_binary`s** from
-    a tiny CMakeLists. Structural lenses: rejections 1, idiom 0, coverage 7,
-    todos 2. The follow-ups it surfaced:
-    - **`bde_xt_cpp_splitter.py` / `sim_cpp11_features.pl` codegen recovery.**
-      The 1 rejection is `unsupported-execute-process` (9 calls): BBS runs
-      these as a configure-time `execute_process` to split large `.xt.cpp`
-      drivers + generate `_cpp03` variants — a side-effect file generator with
-      no captured output channel, so it's not liftable as a configure value.
-      Recover as a genrule (the host-codegen-tool hermeticization path) so the
-      build lens stops self-skipping (`skip(rej)`).
+  - **BDE** (`github.com/bloomberg/bde`): `groups/bsl` is part of the corpus, and builds
+    completely with Bonanza, as do all groups (`bonanza/README.md`). What is left:
+    - **The build lens of `run-survey.sh`.** Actions need the splitter's undeclared inputs and
+      the programs of bde-tools. `cmake_project()` adds these with `command_srcs` and
+      `prefixes`, which the script has no equivalent for.
     - **`bsl+bslhdrs` umbrella interface deps (coverage 7).** The aggregate
       header package's interface lib drops its 7 edges to the sibling package
       interface libs (`bsla`/`bslfmt`/`bslma`/`bslmf`/`bsls`/`bslstl`/`bslstp`)
       — the abseil-INTERFACE-deps class (#302); chase whether it's a real
       dropped edge or a benign trace-synth case.
-    Build lens self-skips until the splitter codegen is recovered. `groups/bsl`
-    is the bounded scope; the rest of the tree (bdl/bal/bbl/standalones) is the
-    stretch once these land.
-  BuildBox still needs the build-lens follow-on above; both members are wired
+  BuildBox still needs the build-lens follow-on above too; both members are wired
   with the standard corpus pieces (`make fetch-<member>` +
   `scripts/build-lens/<member>.conf` — see `docs/survey-corpus.md`'s roster).
 

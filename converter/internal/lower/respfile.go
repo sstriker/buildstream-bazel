@@ -105,7 +105,8 @@ func dropMFDepfileFlag(seg string, outs map[string]bool) string {
 }
 
 // rewriteGeneratedSrcRefs rewrites cmd references to GENERATED srcs
-// (entries another recovered rule produces, per cc.OutToGenrule) so
+// (entries another recovered rule produces, per cc.OutToGenrule, or will
+// produce, per cc.BuildOutputs) so
 // the action reads them from their real staged paths:
 //
 //   - plain generated srcs: `@<src>` → `@$(location <src>)`, bare
@@ -124,7 +125,7 @@ func rewriteGeneratedSrcRefs(cmd string, srcs []string, cc *codegenContext) stri
 	}
 	gen := make([]string, 0, len(srcs))
 	for _, s := range srcs {
-		if cc.OutToGenrule[s] != "" {
+		if cc.OutToGenrule[s] != "" || cc.BuildOutputs[s] {
 			gen = append(gen, s)
 		}
 	}

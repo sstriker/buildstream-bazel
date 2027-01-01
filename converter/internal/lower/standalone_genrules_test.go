@@ -1,7 +1,11 @@
 package lower
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -938,5 +942,73 @@ func TestCodegenCheckpointRestore(t *testing.T) {
 	}
 	if len(cc.bakeTodoDisposition) != 0 {
 		t.Errorf("bakeTodoDisposition not restored to empty: %v", cc.bakeTodoDisposition)
+	}
+}
+
+func TestCommittedOutput(t *testing.T) {
+	sources := t.TempDir()
+	if err := os.WriteFile(filepath.Join(sources, "a_cpp03.h"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		outs []string
+		want string
+	}{
+		{[]string{"/src/a_cpp03.h"}, "a_cpp03.h"},
+		{[]string{"/src/a_cpp03.h", "/src/b_cpp03.h"}, ""},
+		{[]string{"a_cpp03.h"}, ""},
+	} {
+		if got := committedOutput(test.outs, "/src", sources); got != test.want {
+			t.Errorf("%v: got %q, want %q", test.outs, got, test.want)
+		}
+	}
+}
+
+func TestAnchorGenruleOutputsNamedWithDirectory(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"split -o lib/a_split -s a.stamp lib/a.cpp":          "split -o $(RULEDIR)/lib/a_split -s a.stamp lib/a.cpp",
+		"cmake -E make_directory lib/a_split && gen a.stamp": "cmake -E make_directory $(RULEDIR)/lib/a_split && gen $(RULEDIR)/a.stamp",
+	} {
+		if got := anchorGenruleOutputs(cmd, []string{"lib/a_split/a.stamp"}); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
+func TestStandaloneCustomTargetWithoutTrace(t *testing.T) {
+	g := mustParseNinja(t, `
+rule CUSTOM_COMMAND
+  command = $COMMAND
+
+build lib/CMakeFiles/a.check: CUSTOM_COMMAND lib/CMakeFiles/a.check.txt
+  COMMAND = /usr/bin/check --file-list lib/CMakeFiles/a.check.txt
+`)
+	tc := standaloneTraceContext{Utilities: []string{"a.check"}}
+	if got := lowerStandaloneCustomCommands(g, nil, "", "/build", "", "", nil, tc, nil, nil); len(got) != 0 {
+		t.Errorf("a target without outputs became %v", got)
+	}
+}
+
+// A custom command that only a target outside of CMake's default build needs is manual, and
+// a program it only depends on is a label.
+func TestLowerStandaloneCustomCommandsNotByDefault(t *testing.T) {
+	g := mustParseNinja(t, `rule CUSTOM_COMMAND
+  command = $COMMAND
+build stats: CUSTOM_COMMAND stats.py bin/dump
+  COMMAND = cp /src/stats.py stats
+build help: CUSTOM_COMMAND help.py
+  COMMAND = python3 /src/help.py > help
+build update-help: phony help
+build all: phony stats
+`)
+	manual := map[string]bool{}
+	for _, target := range lowerStandaloneCustomCommands(g, nil, "/src", "/build", "", "", map[string]string{"bin/dump": "dump"}, standaloneTraceContext{}, nil, nil) {
+		manual[target.GenruleOuts[0]] = slices.Contains(target.Tags, "manual")
+		if target.GenruleOuts[0] == "stats" && !slices.Contains(target.Srcs, ":dump") {
+			t.Errorf("inputs are %v", target.Srcs)
+		}
+	}
+	if want := map[string]bool{"stats": false, "help": true}; !maps.Equal(manual, want) {
+		t.Errorf("got %v", manual)
 	}
 }

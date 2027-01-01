@@ -74,7 +74,7 @@ func (c *conversion) adjust(lines buildfile.Lines) (buildfile.Lines, error) {
 		}
 	}
 	c.adjustResponseFiles(lines)
-	for _, step := range []func(buildfile.Lines) error{useCMake, useProtobuf, buildfile.Lines.UseRootfs, c.replaceLabels, c.preferHeaders} {
+	for _, step := range []func(buildfile.Lines) error{useCMake, useProtobuf, c.addCommandSrcs, c.usePrefixes, buildfile.Lines.UseRootfs, c.replaceLabels, c.preferHeaders} {
 		if err := step(lines); err != nil {
 			return nil, err
 		}
@@ -150,6 +150,15 @@ func commands(lines buildfile.Lines, visit func(line, begin, end int)) error {
 	})
 }
 
+// workspace returns what relative paths need to begin with. Commands that change the
+// directory keep the original one in $root.
+func workspace(command string) string {
+	if strings.Contains(command, `root=\"$$PWD\"`) {
+		return "$$root/"
+	}
+	return ""
+}
+
 // useCMake replaces the path of the CMake that the project got converted with.
 func useCMake(lines buildfile.Lines) error {
 	program, err := exec.LookPath("cmake")
@@ -161,11 +170,7 @@ func useCMake(lines buildfile.Lines) error {
 		if !cmake.MatchString(lines[line]) {
 			return
 		}
-		// Commands that change the directory keep the original one in $root.
-		root := ""
-		if strings.Contains(lines[line], `root=\"$$PWD\"`) {
-			root = "$$root/"
-		}
+		root := workspace(lines[line])
 		lines[line] = cmake.ReplaceAllStringFunc(lines[line], func(match string) string {
 			return root + "$(execpath @converter_tools//:cmake/bin/cmake)" + match[len(match)-1:]
 		})
@@ -198,6 +203,27 @@ func useProtobuf(lines buildfile.Lines) error {
 			lines.AddTo(begin, end, "srcs", labels...)
 		}
 	})
+}
+
+// usePrefixes gives commands the files of other projects that they use, like scripts. These
+// are only at the path that the project got configured with while that happens.
+func (c *conversion) usePrefixes(lines buildfile.Lines) error {
+	for _, directory := range artifact.SortedKeys(c.Prefixes) {
+		repository, _, _ := strings.Cut(c.Prefixes[directory], "//")
+		installed := regexp.MustCompile(`([ "'=])` + regexp.QuoteMeta(directory) + "/")
+		if err := commands(lines, func(line, begin, end int) {
+			if !installed.MatchString(lines[line]) {
+				return
+			}
+			lines[line] = installed.ReplaceAllString(lines[line], "${1}"+
+				strings.ReplaceAll(workspace(lines[line]), "$", "$$")+
+				"external/"+strings.TrimLeft(repository, "@")+"/prefix/")
+			lines.AddTo(begin, end, "srcs", repository+"//:prefix")
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // preferHeaders finds headers in some directories before those of other projects.

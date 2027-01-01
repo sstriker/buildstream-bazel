@@ -1,10 +1,12 @@
 package lower
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,7 +49,7 @@ func tryWorkdirBuildOutGenrule(b *ninja.Build, cmd string, srcs, outs []string, 
 	if wdAbs == "" {
 		return ir.Target{}, false
 	}
-	wd, inside := relativeIfInside(cmakeSrc, wdAbs)
+	wd, inside := relativeIfInside(cmp.Or(labelRootAbove(cmakeSrc, umbrellaPrefix), cmakeSrc), wdAbs)
 	if !inside {
 		return ir.Target{}, false
 	}
@@ -68,17 +70,14 @@ func tryWorkdirBuildOutGenrule(b *ninja.Build, cmd string, srcs, outs []string, 
 		}
 	}
 	// The $$root re-anchoring keys on the exec-root source prefix that
-	// rewriteGenruleCmd spells onto source-tree paths — the join of the
-	// element's landing package and the umbrella segment (its srcBase).
+	// rewriteGenruleCmd spells onto source-tree paths — the element's
+	// landing package, or else the umbrella segment.
 	// When BOTH are empty (convert-at-root / fidelity-harness mode),
 	// source paths come out bare-relative, indistinguishable from the
 	// stripped build-dir paths this lift re-points under $$bld — the
 	// emitted genrule would point the script and its source reads at an
 	// empty scratch dir. Decline instead.
-	srcBase := umbrellaPrefix
-	if bazelPackagePath != "" {
-		srcBase = filepath.ToSlash(filepath.Join(bazelPackagePath, umbrellaPrefix))
-	}
+	srcBase := cmp.Or(bazelPackagePath, umbrellaPrefix)
 	if strings.Trim(srcBase, "/") == "" {
 		return ir.Target{}, false
 	}
@@ -94,13 +93,16 @@ func tryWorkdirBuildOutGenrule(b *ninja.Build, cmd string, srcs, outs []string, 
 	body, tools, toolchains := rewriteToolFromTarget(body, artifactToName, cc.ExecArtifacts, cc.Imports, cc.HostPrefixDir, cc.toolchainTools())
 	srcs = dropLiftedToolSrcs(srcs, tools, artifactToName)
 
+	// Programs that the command doesn't name can't be at the place it expects.
+	files := slices.DeleteFunc(slices.Clone(srcs), func(src string) bool { return artifactToName[src] != "" })
+
 	name := genruleNameFor(b, buildDir)
 	gen := ir.Target{
 		Name:              name,
 		Kind:              ir.KindGenrule,
-		Srcs:              srcs,
+		Srcs:              artifactSrcLabels(srcs, artifactToName),
 		GenruleOuts:       outs,
-		GenruleCmd:        buildWorkdirBuildOutGenrule(body, filepath.ToSlash(wd), srcs, outs, srcBase),
+		GenruleCmd:        buildWorkdirBuildOutGenrule(body, filepath.ToSlash(wd), files, outs, srcBase),
 		GenruleTools:      tools,
 		GenruleToolchains: toolchains,
 		Tags:              []string{"cmake-codegen-standalone-custom-command", "cmake-codegen-workdir-buildout"},
@@ -170,8 +172,8 @@ func appendScriptTraceReads(cmd string, srcs, outs []string, cmakeSrc, buildDir,
 //
 //   - $(location/execpath …) and <srcBase>/… exec-root references
 //     absolutize via $$root (the pre-cd exec root); srcBase is the
-//     same package+umbrella join rewriteGenruleCmd anchored the
-//     source-tree paths with (the caller guarantees it's non-empty);
+//     prefix that rewriteGenruleCmd anchored the source-tree paths
+//     with (the caller guarantees it's non-empty);
 //   - relative path tokens — build-tree references whose absolute
 //     prefix rewriteGenruleCmd stripped — re-point under $$bld,
 //     path.Clean'd (cmake spells outputs with `lib/../` noise);

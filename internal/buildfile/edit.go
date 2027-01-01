@@ -102,8 +102,10 @@ func (l Lines) extend(begin, end int, attribute string, single *regexp.Regexp, o
 			l[i] = first + "        " + match[1] + ",\n" + entries + "    " + closing + "," + match[2] + "\n"
 			return
 		}
-		if l[i] == first {
-			l[i] += entries
+		// An earlier call may have added the attribute to the end of another line.
+		if at := strings.Index("\n"+l[i], "\n"+first); at >= 0 {
+			at += len(first)
+			l[i] = l[i][:at] + entries + l[i][at:]
 			return
 		}
 	}

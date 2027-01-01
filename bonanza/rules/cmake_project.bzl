@@ -30,11 +30,13 @@ def _run(rctx, diagnose):
         rctx.delete("{}/{}".format(root, path))
 
     options = {
+        "command_srcs": rctx.attr.command_srcs,
         "convert_flags": rctx.attr.convert_flags,
         "diagnose": diagnose,
         "element": rctx.attr.element,
         "external_root": "external/{}/".format(rctx.name),
         "install_export": rctx.attr.install_export,
+        "prefixes": {directory: str(marker) for marker, directory in rctx.attr.prefixes.items()},
         "prune_subdirs": rctx.attr.prune_subdirs,
         "quote_includes": rctx.attr.quote_includes,
         "replace_labels": rctx.attr.replace_labels,
@@ -63,6 +65,9 @@ filegroup(
 """)
 
 _ATTRS = ROOTFS_ATTRS | {
+    "command_srcs": attr.string_list_dict(
+        doc = "Files that commands read without CMake knowing: text in the commands to patterns of files.",
+    ),
     "convert_flags": attr.string_list(doc = "Extra flags of convert-element-cmake."),
     "delete": attr.string_list(
         doc = "Paths in the archive to leave out, for projects that exceed the worker's limits.",

@@ -272,6 +272,9 @@ func recoverExecuteProcess(calls []shadow.ExecuteProcessCall, hostSrcDir, record
 				recordCaptureRefusal(orig, cc)
 			}
 		default:
+			if v.Bucket == BucketRefuse && repeatedByBuild(call, cc.BuildCommands) {
+				continue
+			}
 			// Codegen recovery can OVERRIDE a probe/stamp classification: a call
 			// the driver-name gate bucketed as a probe — a dual-use python/perl/
 			// compiler carrying a side OUTPUT_VARIABLE/RESULT_VARIABLE capture

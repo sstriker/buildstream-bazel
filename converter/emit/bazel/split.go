@@ -1481,6 +1481,9 @@ func ascendToOutputRoots(cmd, dir string) string {
 func relocateGenruleSrcs(rt *ir.Target, t ir.Target, dir string, plan *splitPlan) {
 	cmd := rt.GenruleCmd
 	for _, s := range t.Srcs {
+		if strings.HasPrefix(s, ":") {
+			continue
+		}
 		d := plan.deepestPkg(s)
 		var newRef string
 		if d == dir {
@@ -1549,6 +1552,13 @@ func relocateGenruleTools(rt *ir.Target, t ir.Target, plan *splitPlan) {
 // preserved for byte-identical output. Don't assume ok implies a usable
 // label.
 func splitFileLabel(plan *splitPlan, dir, path string, exportsByDir map[string]map[string]struct{}) (string, bool) {
+	if name, ok := strings.CutPrefix(path, ":"); ok {
+		// A target of the element, which the split may have put in another package.
+		if d, known := plan.placed[name]; known && d != dir {
+			return crossPkgLabel(plan, d, name), true
+		}
+		return path, true
+	}
 	d := plan.deepestPkg(path)
 	if d == dir {
 		rel, _ := relUnder(dir, path)
@@ -1692,29 +1702,6 @@ func rewriteSplitSrcsAttr(rt *ir.Target, t ir.Target, dir string, plan *splitPla
 	}
 }
 
-// relabelSplitTargetRefSrcs relabels a filegroup's / pkg_files' intra-element
-// target-ref srcs (":<name>") whose producers the split re-homed into a
-// sub-package (install-export's cmake_config_bundle references the per-file
-// write_file generators, which land in the install dir's package by their
-// output path while the filegroup stays at root; an install(TARGETS)
-// pkg_files lands at root with srcs = [":<lib>"] while the split re-homes
-// <lib>). The src-list rewrite leaves a ":<name>" ref untouched (deepestPkg
-// sees no package), so relabel via the target's landing dir here.
-// Same-package and non-target srcs pass through.
-func relabelSplitTargetRefSrcs(rt *ir.Target, dir string, plan *splitPlan) {
-	srcs := make([]string, len(rt.Srcs))
-	for i, s := range rt.Srcs {
-		if name, ok := strings.CutPrefix(s, ":"); ok {
-			if d, known := plan.placed[name]; known && d != dir {
-				srcs[i] = crossPkgLabel(plan, d, name)
-				continue
-			}
-		}
-		srcs[i] = s
-	}
-	rt.Srcs = srcs
-}
-
 // rewriteSplitGeneratedOut re-homes the single-output generator kinds into
 // their placed package. Genrule outs are element-root-relative on the IR
 // target; once the genrule is placed in its output's package (EmitSplit's
@@ -1836,9 +1823,6 @@ func rewriteTarget(t ir.Target, dir string, plan *splitPlan, local bool, exports
 	// EmitWithOptions prefixes them with @src_<key>//: unchanged.)
 	if local {
 		rewriteSplitSrcsAttr(&rt, t, dir, plan, exportsByDir)
-	}
-	if local && (rt.Kind == ir.KindFilegroup || rt.Kind == ir.KindPkgFiles) && len(rt.Srcs) > 0 {
-		relabelSplitTargetRefSrcs(&rt, dir, plan)
 	}
 
 	rewriteSplitGeneratedOut(&rt, t, dir, plan, local, exportsByDir)

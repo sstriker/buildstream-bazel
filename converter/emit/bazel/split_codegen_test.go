@@ -104,7 +104,7 @@ func TestEmitSplit_CodegenGenrule_OutputRootAndToolRelabel(t *testing.T) {
 				GenruleOuts:  []string{"gens/src/proto/x.grpc.pb.cc", "gens/src/proto/x.grpc.pb.h"},
 				GenruleCmd:   "$(execpath @protobuf//:protoc) --grpc_out=:$(RULEDIR)/gens --cpp_out=$(RULEDIR)/gens --plugin=protoc-gen-grpc=$(execpath grpc_cpp_plugin) -I elements/p elements/p/src/proto/x.proto",
 				GenruleTools: []string{"@protobuf//:protoc", "grpc_cpp_plugin"},
-				Srcs:         []string{"src/proto/x.proto"},
+				Srcs:         []string{":grpc_cpp_plugin", "src/proto/x.proto"},
 				Visibility:   []string{"//visibility:private"},
 			},
 			// Consumer compiles the generated .cc and carries the gens output
@@ -142,6 +142,10 @@ func TestEmitSplit_CodegenGenrule_OutputRootAndToolRelabel(t *testing.T) {
 	}
 	if !strings.Contains(body, `"//elements/p:grpc_cpp_plugin"`) {
 		t.Errorf("bare tool not relabeled in tools:\n%s", body)
+	}
+	if !strings.Contains(body, `"//elements/p:grpc_cpp_plugin",
+        "//elements/p:src/proto/x.proto"`) {
+		t.Errorf("program among the inputs not relabeled:\n%s", body)
 	}
 	if !strings.Contains(body, "$(execpath @protobuf//:protoc)") {
 		t.Errorf("absolute tool ref should be preserved:\n%s", body)

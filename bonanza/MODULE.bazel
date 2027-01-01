@@ -159,6 +159,14 @@ corpus.project(
 )
 corpus.project(
     name = "bde",
+    command_srcs = {
+        # It looks up macros in the headers of components, which these list.
+        "bde_xt_cpp_splitter.py": [
+            "groups/bsl/**/*.mem",
+            "groups/bsl/bslstl/*.xte.cpp",
+            "groups/bsl/bsltf/bsltf_templatetestfacility.h",
+        ],
+    },
     convert_flags = [
         "--cmake-define",
         "CMAKE_PREFIX_PATH=/tmp/bde-tools",
@@ -174,6 +182,27 @@ corpus.project(
         "thirdparty/CMakeLists.txt:\"inteldfp/LIBRARY\"",
         "thirdparty/CMakeLists.txt:pcre2",
     ],
+    sha256 = "0a8eba6db1a643208f91d3c806bd51a3e7bf6f77ad7c58c200097d4dd961d323",
+    strip_prefix = "bde-4.38.0.0",
+    url = "https://github.com/bloomberg/bde/archive/refs/tags/4.38.0.0.tar.gz",
+)
+corpus.project(
+    name = "bde-full",
+    command_srcs = {
+        # It looks up macros in the headers of components, which these list.
+        "bde_xt_cpp_splitter.py": [
+            "groups/bsl/**/*.mem",
+            "groups/bsl/bslstl/*.xte.cpp",
+            "groups/bsl/bsltf/bsltf_templatetestfacility.h",
+        ],
+    },
+    convert_flags = [
+        "--cmake-define",
+        "CMAKE_PREFIX_PATH=/tmp/bde-tools",
+        "--cmake-define",
+        "CMAKE_INSTALL_LIBDIR=lib",
+    ],
+    prefixes = {"bde_tools": "/tmp/bde-tools"},
     sha256 = "0a8eba6db1a643208f91d3c806bd51a3e7bf6f77ad7c58c200097d4dd961d323",
     strip_prefix = "bde-4.38.0.0",
     url = "https://github.com/bloomberg/bde/archive/refs/tags/4.38.0.0.tar.gz",
@@ -602,6 +631,7 @@ use_repo(
     corpus,
     "corpus_abseil",
     "corpus_bde",
+    "corpus_bde_full",
     "corpus_boost_core",
     "corpus_brotli",
     "corpus_catch2",

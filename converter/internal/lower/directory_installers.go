@@ -1,6 +1,7 @@
 package lower
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -106,7 +107,7 @@ func producedOutputs(targets []ir.Target) map[string]bool {
 //
 // Returns IR targets in deterministic order (sorted by target name)
 // so downstream emit produces byte-stable BUILD output.
-func lowerDirectoryInstallers(r *fileapi.Reply, emitConfig bool, produced map[string]bool) []ir.Target {
+func lowerDirectoryInstallers(r *fileapi.Reply, emitConfig bool, produced map[string]bool, umbrellaPrefix string) []ir.Target {
 	if r == nil || len(r.Directories) == 0 {
 		return nil
 	}
@@ -127,7 +128,7 @@ func lowerDirectoryInstallers(r *fileapi.Reply, emitConfig bool, produced map[st
 	// packages — the converter already emits it as a same-package rule output.
 	cmakeBuild := r.Codemodel.Paths.Build
 
-	byKey := accumulateInstallerBuckets(r, cmakeSrc, cmakeBuild, produced)
+	byKey := accumulateInstallerBuckets(r, cmakeSrc, cmakeBuild, umbrellaPrefix, produced)
 
 	if len(byKey) == 0 && len(exportTargets) == 0 {
 		return nil
@@ -270,15 +271,10 @@ type installerBucket struct {
 // and groups its decoded paths by (type, destination) into installerBuckets.
 // install(TARGETS) (Type=="target"), destination-less, and EXCLUDE_FROM_ALL /
 // OPTIONAL installers are skipped (see the inline notes).
-func accumulateInstallerBuckets(r *fileapi.Reply, cmakeSrc, cmakeBuild string, produced map[string]bool) map[string]*installerBucket {
+func accumulateInstallerBuckets(r *fileapi.Reply, cmakeSrc, cmakeBuild, umbrellaPrefix string, produced map[string]bool) map[string]*installerBucket {
 	byKey := map[string]*installerBucket{}
+	labelRoot := cmp.Or(labelRootAbove(cmakeSrc, umbrellaPrefix), cmakeSrc)
 	for _, dir := range r.Directories {
-		dirSrc := dir.Paths.Source
-		if dirSrc == "" {
-			dirSrc = cmakeSrc
-		} else if !filepath.IsAbs(dirSrc) {
-			dirSrc = filepath.Join(cmakeSrc, dirSrc)
-		}
 		for _, inst := range dir.Installers {
 			if inst.Type != "file" && inst.Type != "directory" {
 				// install(TARGETS) (Type=="target") rides through the
@@ -308,7 +304,7 @@ func accumulateInstallerBuckets(r *fileapi.Reply, cmakeSrc, cmakeBuild string, p
 				byKey[key] = b
 			}
 			for _, raw := range inst.Paths {
-				rel, info, ok := decodeInstallerPath(raw, dirSrc, cmakeSrc, cmakeBuild, produced, inst.Type)
+				rel, info, ok := decodeInstallerPath(raw, labelRoot, cmakeSrc, cmakeBuild, produced, inst.Type)
 				if !ok {
 					continue
 				}
@@ -532,7 +528,7 @@ type instFile struct {
 // by an absolute path under the cmake build dir (e.g. a configure_file output).
 // ok is false when the entry can't be decoded or resolves outside BOTH the
 // source tree and the build dir.
-func decodeInstallerPath(raw json.RawMessage, dirSrc, cmakeSrc, cmakeBuild string, produced map[string]bool, instType string) (rel string, info instFile, ok bool) {
+func decodeInstallerPath(raw json.RawMessage, labelRoot, cmakeSrc, cmakeBuild string, produced map[string]bool, instType string) (rel string, info instFile, ok bool) {
 	// Try plain string first (un-renamed file installer; directory
 	// installer's no-trailing-slash short form).
 	var s string
@@ -540,7 +536,7 @@ func decodeInstallerPath(raw json.RawMessage, dirSrc, cmakeSrc, cmakeBuild strin
 		if s == "" {
 			return "", instFile{}, false
 		}
-		rel = projectToSourceRoot(s, dirSrc, cmakeSrc)
+		rel = projectToSourceRoot(s, labelRoot, cmakeSrc)
 		if rel == "" && instType == "file" {
 			// Generated-file fallback is FILES-only: a generated FILE
 			// resolves to a same-package rule output, but a build-tree
@@ -570,7 +566,7 @@ func decodeInstallerPath(raw json.RawMessage, dirSrc, cmakeSrc, cmakeBuild strin
 	if err := json.Unmarshal(raw, &obj); err != nil || obj.From == "" {
 		return "", instFile{}, false
 	}
-	rel = projectToSourceRoot(obj.From, dirSrc, cmakeSrc)
+	rel = projectToSourceRoot(obj.From, labelRoot, cmakeSrc)
 	if rel == "" && instType == "file" {
 		// FILES-only build-dir fallback (see the string-form site): a
 		// generated FILE resolves to a same-package rule output, but a
@@ -616,25 +612,23 @@ func decodeInstallerPath(raw json.RawMessage, dirSrc, cmakeSrc, cmakeBuild strin
 // directives live in the top-level CMakeLists where dirSrc = ".".
 //
 // p may be absolute (typically when cmake recorded an out-of-tree
-// path); those resolve via filepath.Rel against cmakeSrc unchanged.
-// Returns "" when p resolves to a location outside cmakeSrc —
+// path); those resolve via filepath.Rel against labelRoot unchanged.
+// Returns "" when p resolves to a location outside labelRoot —
 // those can't be addressed as a Bazel label in the converted
 // package.
 //
-// dirSrc is kept in the signature for back-compat with existing
-// callers (the value is no longer consulted).
-func projectToSourceRoot(p, dirSrc, cmakeSrc string) string {
-	_ = dirSrc
+// labelRoot is cmakeSrc, or the directory above it that labels are relative to.
+func projectToSourceRoot(p, labelRoot, cmakeSrc string) string {
 	abs := p
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(cmakeSrc, p)
 	}
 	abs = filepath.Clean(abs)
-	rel, err := filepath.Rel(cmakeSrc, abs)
+	rel, err := filepath.Rel(labelRoot, abs)
 	if err != nil {
 		return ""
 	}
-	// filepath.Rel returns a "../" sequence when abs is outside cmakeSrc;
+	// filepath.Rel returns a "../" sequence when abs is outside labelRoot;
 	// reject those — Bazel labels can't traverse up the source root. Match the
 	// ".." path ELEMENT, not a mere "..foo" prefix.
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
