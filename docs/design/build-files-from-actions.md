@@ -134,6 +134,30 @@ targets, and then converts and builds a Make project that links to it. That take
 is fetching modules, and 21 s after an edit of one source of brotli. The same works for libsrtp with
 Meson.
 
+On a cluster, one command builds the targets of `flex`, `m4` and `tar` of `bootstrap/base-sdk`, which
+takes the conversions of Perl, Autoconf, Automake and Libtool as well:
+
+| Build | Time |
+|---|---|
+| Nothing cached of the conversions | 920 s |
+| After an edit of a function in `m4` | 96 s |
+| No changes | 5 s |
+
+Converting `flex` runs `m4` and Autoconf, so after the edit its conversion and those of Autoconf, Automake and
+Libtool repeat. They yield the same files, so nothing of these gets compiled. Perl and `tar` don't
+repeat anything.
+
+`bonanza_bazel query` shows the targets of files that the same build generates, in two seconds:
+
+```
+bonanza_bazel query --output=label_kind 'kind("cc_.* rule", deps(@converted_sdk//bootstrap/base-sdk/m4))'
+```
+
+The first build did build Perl and `m4` as a whole, though nothing used that: with these builds made to
+fail, all targets still build. The likely cause is that Bonanza first evaluates what a cached result
+depended on the last time, and the cluster had results of conversions by repository rules. So this
+would only happen once after turning on `single_build_platform`.
+
 Limits:
 
 - Only elements that `@described_sdk` supports: those with Autotools, CMake, Make, Meson and
