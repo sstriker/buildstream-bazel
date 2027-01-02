@@ -129,6 +129,11 @@ similar flag would suit Bonanza, so that projects can rule this out.
   default, as plain Bazel can't do it. There, `update-descriptions` stores what the actions yield,
   see [stored BUILD files](conversions-as-actions.md#stored-build-files).
 
+In a test on one machine, a single build converts brotli (CMake) with its own converter, builds its
+targets, and then converts and builds a Make project that links to it. That takes 64 s, of which part
+is fetching modules, and 21 s after an edit of one source of brotli. The same works for libsrtp with
+Meson.
+
 Limits:
 
 - Only elements that `@described_sdk` supports: those with Autotools, CMake, Make, Meson and

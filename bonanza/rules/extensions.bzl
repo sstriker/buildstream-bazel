@@ -3,7 +3,7 @@
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "lock_elements", "source_programs", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "rust_layout", "stages")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS", "RUST_COMPILER", "SINGLE_BUILD_PLATFORM")
-load(":authored_element.bzl", "authored_build_file", "authored_name", "authored_sources")
+load(":authored_sources.bzl", "authored_build_file", "authored_name", "authored_sources")
 load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
