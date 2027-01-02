@@ -31,6 +31,10 @@ ElementDescriptionInfo = provider(
 
 # How often commands can ask for contents of sources that they turn out to need.
 _CONFIGURE_ATTEMPTS = 3
+
+# Without needed.json, each attempt only finds the next element that it needs, such as Perl, then
+# M4, then a compiler. If none of them suffices, each conversion has to configure the element.
+_CONFIGURE_ATTEMPTS_TO_DISCOVER = 8
 _CONVERT_ATTEMPTS = 4
 
 # Elements like GCC run many programs, some of which run others in turn. Each of these can
@@ -250,7 +254,7 @@ def _convert(ctx, tested, described = None):
         configure_sources = narrow("configure_sources", for_configure = True, needed = ctx.attr.needed_configure_sources)
         configured = attempts(
             "configure",
-            _CONFIGURE_ATTEMPTS,
+            _CONFIGURE_ATTEMPTS_TO_DISCOVER if ctx.attr.discover else _CONFIGURE_ATTEMPTS,
             [f for f in ctx.files._configure_tools if f.basename == "configure-element"][0],
             [f for f in ctx.files._configure_tools if f.basename == "build-tracer"][0],
             configure_sources,
