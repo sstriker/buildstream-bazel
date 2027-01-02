@@ -139,9 +139,9 @@ transition cleanly.
     Bazel, [stored BUILD files](docs/design/conversions-as-actions.md#stored-build-files) do
     this in two. What is left for both: use compilers of `@action_sdk` as toolchains, do the same
     for the other converters, and keep less of what has no rule.
-  - Have the second dry run of a compiler go on with the directory of the first. Of the 4.5
-    minutes that it takes for GCC, about 3.5 repeat the first. What the first one had no
-    programs for failed, so Make would only build that. Other attempts could do the same.
+  - Measure on a cluster what it saves for GCC that its second dry run continues after the
+    first, and that an edit of glibc only repeats the second. Attempts that need more sources
+    could continue as well, and so could those of elements with more than two dry runs (glibc).
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).

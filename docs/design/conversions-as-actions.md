@@ -330,6 +330,13 @@ conversions run programs that use glibc, so these run again, and they alone take
 that the whole build does. Compiling and linking takes another 5. So for GCC it is the
 conversions that have to get faster, or not run again if only the code of a library changed.
 
+These tables are from before two changes that are about that. They have yet to run on a cluster:
+
+- The second dry run continues where the first stopped. For a GCC like that of the first stage,
+  on a machine with 4 cores, it takes 35 seconds instead of 243. What it finds is identical, and
+  so is the resulting compiler.
+- Configuring the second stage and its first dry run no longer have the code of glibc as input.
+
 ## Which targets there are
 
 Targets have to be known in the loading phase, before anything runs. A conversion only runs
