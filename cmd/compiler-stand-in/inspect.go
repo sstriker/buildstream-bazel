@@ -90,9 +90,17 @@ func (s *standIn) inspect(args []string) error {
 			actual = append(actual, a)
 			continue
 		}
-		paths, err := s.inputFiles(inspected[i], filepath.Join(directory, fmt.Sprint(i)))
+		paths, err := s.inputFiles(inspected[i])
 		if err != nil {
 			return err
+		}
+		if inspected[i].Archive {
+			// Archives with the same members share a file, and the output should tell these apart.
+			link := filepath.Join(directory, fmt.Sprintf("%d.a", i))
+			if err := os.Symlink(paths[0], link); err != nil {
+				return err
+			}
+			paths[0] = link
 		}
 		actual = append(actual, paths...)
 		for _, p := range paths {

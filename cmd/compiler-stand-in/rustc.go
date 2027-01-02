@@ -593,7 +593,7 @@ func (s *standIn) compileCrate(r *units.Recipe, directory, output string) error 
 		if !input.Archive {
 			continue
 		}
-		archive, err := s.createArchive(input, filepath.Join(directory, fmt.Sprintf("input-%d", i)))
+		archive, err := s.createArchive(input)
 		if err != nil {
 			return err
 		}

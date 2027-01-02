@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -273,21 +274,17 @@ func (s *standIn) create(name string) (string, error) {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return "", err
 	}
-	// The build may run several programs that need this at the same time.
-	lock, err := os.Create(filepath.Join(directory, "lock"))
+	lock, err := lockDirectory(directory)
 	if err != nil {
 		return "", err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return "", err
-	}
 	if _, err := os.Stat(output); err == nil {
 		return output, nil
 	}
 	temporary := filepath.Join(directory, "temporary")
 	if given != "" {
-		if err := copyProgram(given, temporary); err != nil {
+		if err := linkProgram(given, temporary); err != nil {
 			return "", err
 		}
 		return output, os.Rename(temporary, output)
@@ -306,6 +303,22 @@ func (s *standIn) create(name string) (string, error) {
 		return "", err
 	}
 	return output, os.Rename(temporary, output)
+}
+
+// lockDirectory waits until no other process creates what goes in a directory. The build may run
+// several programs that need it at the same time.
+func lockDirectory(directory string) (*os.File, error) {
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := os.Create(filepath.Join(directory, "lock"))
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	return lock, nil
 }
 
 // outputName is the name by which programs that use a library look for it.
@@ -365,7 +378,7 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 	// The map should have the original paths.
 	var originals []string
 	for _, i := range slices.Sorted(maps.Keys(r.Inputs)) {
-		paths, err := s.inputFiles(r.Inputs[i], filepath.Join(directory, fmt.Sprintf("input-%d", i)))
+		paths, err := s.inputFiles(r.Inputs[i])
 		if err != nil {
 			return err
 		}
@@ -423,7 +436,7 @@ func (s *standIn) markerObject(machine, name, directory string) (string, error) 
 
 // inputFiles creates the actual files for an input of the linker. An object that
 // consists of others can be several.
-func (s *standIn) inputFiles(i *units.Input, path string) ([]string, error) {
+func (s *standIn) inputFiles(i *units.Input) ([]string, error) {
 	switch {
 	case i.Contents != "":
 		// Linker scripts can refer to files next to them, so use the original
@@ -435,7 +448,7 @@ func (s *standIn) inputFiles(i *units.Input, path string) ([]string, error) {
 		}
 		return []string{s.state("contents", i.Contents)}, nil
 	case i.Archive:
-		archive, err := s.createArchive(i, path)
+		archive, err := s.createArchive(i)
 		return []string{archive}, err
 	case len(i.Recipes) == 0:
 		return []string{i.Path}, nil
@@ -451,24 +464,46 @@ func (s *standIn) inputFiles(i *units.Input, path string) ([]string, error) {
 	return result, nil
 }
 
-func (s *standIn) createArchive(i *units.Input, path string) (string, error) {
-	if err := os.MkdirAll(path, 0o755); err != nil {
+// createArchive returns the path of an archive with the members of an input. Links share these,
+// as configure scripts link many programs with the same libraries.
+func (s *standIn) createArchive(i *units.Input) (string, error) {
+	archiver, err := s.actual("ar")
+	if err != nil {
 		return "", err
 	}
-	output := filepath.Join(path, "archive.a")
-	if err := os.Remove(output); err != nil && !os.IsNotExist(err) {
+	key, err := json.Marshal([]any{archiver, i.Members})
+	if err != nil {
 		return "", err
 	}
+	kind := "archives"
+	if s.outlined {
+		kind = "outlined_archives"
+	}
+	directory := s.state(kind, units.Digest(key))
+	lock, err := lockDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	output := filepath.Join(directory, "archive.a")
+	if _, err := os.Stat(output); err == nil {
+		return output, nil
+	}
+	work, err := os.MkdirTemp(directory, "members-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(work)
 	var members []string
 	for number, m := range i.Members {
-		files, err := s.inputFiles(m, "")
+		files, err := s.inputFiles(m)
 		if err != nil {
 			return "", err
 		}
 		if len(files) == 1 {
 			// Whatever lists the members should get their names.
-			link := filepath.Join(path, fmt.Sprint(number), filepath.Base(m.Path))
-			if err := errors.Join(os.MkdirAll(filepath.Dir(link), 0o755), removeFile(link), os.Symlink(files[0], link)); err != nil {
+			link := filepath.Join(work, fmt.Sprint(number), filepath.Base(m.Path))
+			if err := errors.Join(os.Mkdir(filepath.Dir(link), 0o755), os.Symlink(files[0], link)); err != nil {
 				return "", err
 			}
 			files[0] = link
@@ -476,16 +511,12 @@ func (s *standIn) createArchive(i *units.Input, path string) (string, error) {
 		members = append(members, files...)
 	}
 	// Archives can have several members of the same name.
-	list := filepath.Join(path, "members")
+	list, temporary := filepath.Join(work, "members"), filepath.Join(work, "archive.a")
 	if err := os.WriteFile(list, []byte(strings.Join(members, "\n")+"\n"), 0o644); err != nil {
 		return "", err
 	}
-	archiver, err := s.actual("ar")
-	if err != nil {
-		return "", err
-	}
-	if messages, err := runTool(path, nil, archiver, "qcs", output, "@"+list); err != nil {
+	if messages, err := runTool(work, nil, archiver, "qcs", temporary, "@"+list); err != nil {
 		return "", fmt.Errorf("creating an archive for %s: %w\n%s", i.Path, err, messages)
 	}
-	return output, nil
+	return output, os.Rename(temporary, output)
 }

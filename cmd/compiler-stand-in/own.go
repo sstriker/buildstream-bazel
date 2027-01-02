@@ -205,6 +205,18 @@ func (s *standIn) addOwnPrograms(r *units.Recipe, options []string) error {
 	return nil
 }
 
+// linkProgram has a program be available by another name as well. Nothing changes these, and
+// those of a compiler are large, so this only copies one if it has to.
+func linkProgram(from, to string) error {
+	if err := removeFile(to); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(from); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o555 == 0o555 && os.Link(from, to) == nil {
+		return nil
+	}
+	return copyProgram(from, to)
+}
+
 // copyProgram copies a file that can be a link to one in another file system.
 func copyProgram(from, to string) error {
 	source, err := os.Open(from)

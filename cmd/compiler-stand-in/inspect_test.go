@@ -95,6 +95,41 @@ func TestInspect(t *testing.T) {
 	}
 }
 
+// TestShareArchives has several programs that run, which link with the same library.
+func TestShareArchives(t *testing.T) {
+	p := newDescribed(t)
+	p.write("Makefile", `
+all: names.txt
+	./one
+	./two
+libx.a: a.c b.c
+	gcc -c a.c b.c
+	ar rcs $@ a.o b.o
+liby.a: libx.a
+	cp libx.a $@
+one two: libx.a main.c
+	gcc -o $@ main.c libx.a
+names.txt: libx.a liby.a one two
+	nm libx.a liby.a > $@
+`)
+	p.write("main.c", "int main(void) { return 0; }\n")
+	if output, err := p.run("make"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	created, err := filepath.Glob(filepath.Join(p.directory, "state/archives/*/*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 2 || filepath.Base(created[0]) != "archive.a" || filepath.Base(created[1]) != "lock" {
+		t.Errorf("expected one archive, and no other files: %q", created)
+	}
+	for _, name := range []string{"libx.a:", "liby.a:"} {
+		if got := p.read("names.txt"); !strings.Contains(got, name) {
+			t.Errorf("names.txt lacks %s %s", name, got)
+		}
+	}
+}
+
 // TestAskForInspected is for when something else can compile what the build inspects.
 func TestAskForInspected(t *testing.T) {
 	p := newDescribed(t)
