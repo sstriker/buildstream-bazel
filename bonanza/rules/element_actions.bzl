@@ -866,7 +866,7 @@ def compiler_parts(element, compilers, rust_compilers):
 def has_actions(element):
     """Whether action_build_file() knows what to do for an element, other than a prebuilt one."""
     if element["type"] != "build":
-        return element["type"] != "import"
+        return element["type"] not in ["bazel", "import"]
     return element["kind"] in _CONVERTED_KINDS
 
 def _uses_cargo(element):

@@ -491,6 +491,8 @@ it builds and runs.
 
 **CMake and Meson.** Their converters create targets, which take a repository rule. Actions
 just need to know what to compile and link, so there is a dry run of Ninja instead, as for Make.
+That finds out what these converters read from `build.ninja` already, without running Ninja, so
+actions should use them as well.
 Both change the RPATH of files while they install these. Placeholders therefore have it as
 well, and Link does the same to the actual files.
 
@@ -578,6 +580,45 @@ once more than in an ordinary build, but there are no outputs that depend on how
 stores modules.
 
 The key `groups` has the number of compile actions of an element, if that isn't 8.
+
+**Elements that have BUILD files.** An element of the kind `bazel` or `bonanza` doesn't get
+converted: its sources have a `BUILD.bazel` that tells how to build it. This is for projects that
+use Bazel already, and for ones that are more work to convert than to describe. The target with
+the name of the element tells what it installs, by way of `rules_pkg`:
+
+```starlark
+pkg_files(
+    name = "include",
+    srcs = ["nat.h"],
+    prefix = "usr/include",
+)
+
+pkg_files(
+    name = "lib",
+    srcs = [":libnat.so.1"],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "usr/lib/x86_64-linux-gnu",
+)
+
+pkg_filegroup(
+    name = "nat",
+    srcs = [
+        ":include",
+        ":lib",
+    ],
+    visibility = ["//visibility:public"],
+)
+```
+
+Others get an interface like that of any element, so don't wait for the library. In a local test, an
+edit of its code compiles and links it, and links what uses it. Nothing gets converted. These files
+can load rules of modules that `bonanza/rules` depends on, and refer to artifacts in `@action_sdk`.
+What doesn't work yet:
+
+- They compile with the registered C++ toolchain, rather than the compiler that the project
+  builds. So this can't replace the elements of GCC and glibc yet.
+- `@converted_sdk` has no such elements, nor ones that depend on these.
+- BuildStream needs a plugin for the kind to load the project, which doesn't exist yet.
 
 **No fallback.** If an element can't be converted, the build fails and tells why. It doesn't
 silently build the element as a whole.

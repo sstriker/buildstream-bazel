@@ -240,6 +240,9 @@ def resolve_element(element, output, jobs=None):
             "layout": layout(element, private(element, "ScriptElement", "layout")),
             "commands": [c for group in commands.values() for c in group],
         }
+    elif kind in ("bazel", "bonanza"):
+        # Its sources have BUILD files, see bonanza/rules/authored_element.bzl.
+        result |= {"type": "bazel", "layout": layout(element, None)}
     elif kind == "import":
         result |= {"type": kind, "source": element.source, "target": element.target, "layout": []}
     elif kind == "stack":

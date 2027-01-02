@@ -3,6 +3,7 @@
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "lock_elements", "source_programs", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "rust_layout", "stages")
 load("@bst_settings//:settings.bzl", "COMMON_COPTS", "RUST_COMPILER", "SINGLE_BUILD_PLATFORM")
+load(":authored_element.bzl", "authored_build_file", "authored_name", "authored_sources")
 load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
@@ -578,6 +579,19 @@ def _elements_impl(module_ctx):
         }
 
     action_files = build_files()
+    for name, element in elements.items():
+        if element["type"] == "bazel":
+            repository = authored_name(repository_name(name))
+            authored_sources(
+                name = repository,
+                element = json.encode({"build-root": "/", "sources": element["sources"]}),
+                element_name = name,
+                environment = action_environment(element),
+                modules = ["{}{}//:BUILD.bazel".format(base, module) for module in source_programs(element)],
+                program = base + "narrowing//:narrow-sources",
+                sources = "{}{}//:BUILD.bazel".format(base, sources_name(name)) if element["sources"] else None,
+            )
+            action_files[name.removesuffix(".bst").replace(":", "/")] = authored_build_file(name, element, own + repository)
     for name in assembled:
         action_files[name.removesuffix(".bst").replace(":", "/")] += assembled_build_file(
             name,

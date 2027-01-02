@@ -3,6 +3,7 @@
 //
 //	assemble-artifact strip <strip> <input> <output>
 //	assemble-artifact assemble <interface> <files.json> <output>
+//	assemble-artifact describe <installed.json> <interface>
 //
 // The first is for a single program or library. It removes symbols, like builds do before
 // they install a file, and the directories in which Bazel has programs look for libraries.
@@ -10,6 +11,9 @@
 // The second replaces placeholders, given the paths of files by where they get installed.
 // Without any that are left, the output isn't an interface. Debug information isn't there.
 // It compresses files if their path has the suffix .gz, and nothing did so before.
+//
+// The third creates the interface of an element that has BUILD files of its own, given an
+// [authored.Installed].
 package main
 
 import (
@@ -20,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/assemble"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/authored"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/program"
@@ -76,6 +81,14 @@ func fromList(interfacePath, list, output string) error {
 	return assemble.Assemble(interfacePath, built, output)
 }
 
+func describe(list, output string) error {
+	var installed authored.Installed
+	if err := pyjson.ReadFile(list, &installed); err != nil {
+		return err
+	}
+	return authored.Describe(&installed, output)
+}
+
 func main() {
 	program.Main(func(_ *os.File) error {
 		switch arguments := os.Args[1:]; {
@@ -83,7 +96,9 @@ func main() {
 			return strip(arguments[1], arguments[2], arguments[3])
 		case len(arguments) == 4 && arguments[0] == "assemble":
 			return fromList(arguments[1], arguments[2], arguments[3])
+		case len(arguments) == 3 && arguments[0] == "describe":
+			return describe(arguments[1], arguments[2])
 		}
-		return errors.New("usage: assemble-artifact strip <strip> <input> <output> | assemble <interface> <files.json> <output>")
+		return errors.New("usage: assemble-artifact strip <strip> <input> <output> | assemble <interface> <files.json> <output> | describe <installed.json> <interface>")
 	})
 }

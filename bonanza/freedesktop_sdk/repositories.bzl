@@ -136,6 +136,8 @@ def artifact_path(rctx, build_file):
 
 def _built_element_impl(rctx):
     element = json.decode(rctx.attr.element)
+    if element["type"] == "bazel":
+        fail("{} has BUILD files of its own, so only @action_sdk can build it and what depends on it.".format(rctx.attr.element_name))
 
     # Other repositories are of the same module extension. They are not visible
     # to this module, so form canonical labels.

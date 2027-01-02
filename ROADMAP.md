@@ -142,6 +142,13 @@ transition cleanly.
   - Measure on a cluster what it saves for GCC that its second dry run continues after the
     first, and that an edit of glibc only repeats the second. Attempts that need more sources
     could continue as well, and so could those of elements with more than two dry runs (glibc).
+  - Use the converters for CMake and Meson in `@action_sdk`. They read `build.ninja`, while the
+    actions run Ninja with a stand-in for the compiler to find out the same.
+  - Have elements of the kind `bazel` replace those of GCC and glibc, if their conversions remain
+    too slow. They [work](docs/design/conversions-as-actions.md) in `@action_sdk`, but only with
+    the registered toolchain. This takes toolchains that consist of elements, a plugin for
+    BuildStream that has the kind, and support in `@converted_sdk`. The BUILD file could be one
+    that the converter wrote.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).
