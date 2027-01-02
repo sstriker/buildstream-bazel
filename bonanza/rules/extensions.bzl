@@ -2,12 +2,14 @@
 
 load("@bonanza_freedesktop_sdk//:repositories.bzl", "action_environment", "artifact", "artifact_name", "built_name", "lock_elements", "source_programs", "sources_name", "target_name")
 load("@bonanza_freedesktop_sdk//:stages.bzl", "rust_layout", "stages")
+load("@bst_settings//:settings.bzl", "COMMON_COPTS", "RUST_COMPILER")
 load(":bst_element.bzl", "bst_element")
 load(":cmake_install.bzl", "cmake_install")
 load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
 load(":compilers.bzl", "compiler_name")
 load(":cuda_toolkit.bzl", "cuda_toolkit")
-load(":element_actions.bzl", "action_build_file", "action_elements", "compiler_parts", "has_actions", "prebuilt_elements", "requests_build_file")
+load(":descriptions.bzl", "stored_description")
+load(":element_actions.bzl", "action_build_file", "action_elements", "action_target", "compiler_parts", "current_description_build_file", "filter_description_build_file", "has_actions", "prebuilt_elements", "requests_build_file")
 load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
@@ -212,6 +214,27 @@ def _build_tools(elements):
 # Errors have a limited size. update-needed has the same number.
 NEEDED_PARTS = 8
 
+def _inspected_element(element, order):
+    """Returns the part of an element that inspect-compiler uses, as JSON."""
+    dependencies = {d: None for _, names in element["layout"] for d in names}
+    return json.encode({
+        "commands": element["commands"],
+        "layout": element["layout"],
+        "order": sorted(dependencies, key = order.get),
+        "public": {"environment": element["public"]["environment"]},
+        "type": "compiler",
+    })
+
+def _has_tests(name, known):
+    return name in known.get("tests", [])
+
+def _made_from(name, element, known):
+    """Returns what the description of an element depends on apart from its sources, as JSON."""
+    return json.encode({
+        "element": {key: value for key, value in element.items() if key != "sources"},
+        "tests": _has_tests(name, known),
+    })
+
 def _elements_impl(module_ctx):
     # Repos of extensions are not visible under their own names, so form
     # canonical labels.
@@ -228,13 +251,16 @@ def _elements_impl(module_ctx):
     partly_known = {name: None for name in known["partly_known"]}
     used_interfaces = _used_interfaces(elements)
     partially_built = _partially_built(elements, used_interfaces)
+    descriptions_index = Label("@bst_settings//:descriptions/index.json")
+    described = {name: None for name in json.decode(module_ctx.read(descriptions_index))["elements"]}
+    descriptions = {name: None for name in elements if name.removesuffix(".bst").replace(":", "/") in described}
     profiled = {}
     integrated = {}
     prefixes = {name: own if name in partially_built else base for name in elements}
     artifacts = {name: "{}{}//:BUILD.bazel".format(prefix, artifact_name(name)) for name, prefix in prefixes.items()}
     for name, element in elements.items():
         dependencies = {d: artifacts[d] for _, names in element["layout"] for d in names}
-        artifact_label = "@freedesktop_sdk" + target_name(name)
+        artifact_label = action_target(name) if name in descriptions else "@freedesktop_sdk" + target_name(name)
         interfaces = [d for d in dependencies if d in used_interfaces]
         plan = None
         if element["type"] == "build" and runs_integration(element, elements):
@@ -270,7 +296,8 @@ def _elements_impl(module_ctx):
                 unknown = unknown,
             )
             artifact(name = artifact_name(name), element_name = name)
-            artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
+            if name not in descriptions:
+                artifact_label = "{}{}//:artifact".format(own, artifact_name(name))
         if element["type"] == "compose" and element["integrate"]:
             integrated[name] = integrated_name(repository_name(name))
             integrated_element(
@@ -287,20 +314,22 @@ def _elements_impl(module_ctx):
             )
         attributes = {}
         if element["type"] == "build":
-            inspected_compiler(
-                name = inspected_name(repository_name(name)),
-                dependencies = dependencies,
-                element = json.encode({
-                    "commands": element["commands"],
-                    "layout": element["layout"],
-                    "order": sorted(dependencies, key = order.get),
-                    "public": {"environment": element["public"]["environment"]},
-                    "type": "compiler",
-                }),
-                interfaces = interfaces,
-                program = base + "compiler_inspection//:inspect-compiler",
-                repository = repository_name(name),
-            )
+            if name in descriptions:
+                stored_description(
+                    name = inspected_name(repository_name(name)),
+                    element = name.removesuffix(".bst").replace(":", "/"),
+                    index = descriptions_index,
+                    part = "compiler.json",
+                )
+            else:
+                inspected_compiler(
+                    name = inspected_name(repository_name(name)),
+                    dependencies = dependencies,
+                    element = _inspected_element(element, order),
+                    interfaces = interfaces,
+                    program = base + "compiler_inspection//:inspect-compiler",
+                    repository = repository_name(name),
+                )
             element_compiler(name = compiler_name(repository_name(name)), element_name = name)
             sdk_toolchain(
                 name = toolchain_name(stages()[name]),
@@ -326,6 +355,7 @@ def _elements_impl(module_ctx):
                 narrowed_sources(
                     name = sources_repository(repository_name(name)),
                     for_configure = sources_repository == configure_sources_name,
+                    digest = sources_repository == narrowed_name and name in descriptions,
                     keep_code = sources_repository == complete_name,
                     list_code = converter == "make" and sources_repository != configure_sources_name,
                     program = base + "narrowing//:narrow-sources",
@@ -395,7 +425,16 @@ def _elements_impl(module_ctx):
                         program = base + "copying//:copy-listed",
                         repository = repository_name(name),
                     )
-            for attempt in range(count):
+            if name in descriptions:
+                stored_description(
+                    name = introspected_name(repository_name(name), 0),
+                    element = name.removesuffix(".bst").replace(":", "/"),
+                    digest = "{}{}//:narrowed/digest".format(own, narrowed_name(repository_name(name))),
+                    index = descriptions_index,
+                    made_from = _made_from(name, element, known),
+                    part = "introspection",
+                )
+            for attempt in range(count if name not in descriptions else 0):
                 introspected_element(
                     name = introspected_name(repository_name(name), attempt),
                     attempt = attempt,
@@ -418,6 +457,7 @@ def _elements_impl(module_ctx):
             conversion["converter"] = converter
             element_sandbox(
                 name = sandbox_name(name),
+                action_targets = {d: action_target(d) for d in dependencies} if name in descriptions else {},
                 converter = converter,
                 dependencies = dependencies,
                 element_name = name,
@@ -454,6 +494,7 @@ def _elements_impl(module_ctx):
             assembling_program = base + "assembly//:assemble-artifact",
             base = base,
             built = "{}{}//:BUILD.bazel".format(prefixes[name], built_name(name)),
+            described = name in descriptions,
             element = json.encode(element),
             element_name = name,
             program = base + "conversion//:convert-element",
@@ -490,7 +531,7 @@ def _elements_impl(module_ctx):
 
     compilers, rust_compilers = compilers_of("compilers"), compilers_of("rust_compilers")
 
-    def build_files(**kwargs):
+    def build_files(descriptions = None, **kwargs):
         return {
             name.removesuffix(".bst").replace(":", "/"): action_build_file(
                 name,
@@ -510,10 +551,11 @@ def _elements_impl(module_ctx):
                 program_rounds = known.get("program_rounds", {}).get(name, 1),
                 runs_programs = name in known.get("runs_programs", []),
                 sources = sources_name(name),
+                description = descriptions[name] if descriptions else None,
                 **kwargs
             )
             for name, element in elements.items()
-            if name in prebuilt or has_actions(element)
+            if (name in prebuilt or has_actions(element)) and (descriptions == None or name in descriptions)
         }
 
     action_elements(name = "action_sdk", build_files = build_files())
@@ -525,6 +567,47 @@ def _elements_impl(module_ctx):
             package: build_file
             for package, build_file in build_files(tests = True).items()
             if "element_test(" in build_file
+        },
+    )
+
+    # What update-descriptions stores, for a build after this one.
+    describable = [
+        name
+        for name, element in elements.items()
+        if name not in prebuilt and has_actions(element) and source_converter(name, element) == "make"
+    ]
+    filtered = {name: element["layout"][0][1][0] for name, element in elements.items() if element["type"] == "filter" and filtered_name(name, elements) in describable}
+    description_files = build_files(descriptions = {
+        name: {
+            "deps": [d for _, names in elements[name]["layout"] for d in names if d in describable or d in filtered],
+            "inspected": _inspected_element(elements[name], order),
+            "made_from": _made_from(name, elements[name], known),
+            "repository": json.encode({
+                "package_path": "external/{}{}".format(own.removeprefix("@@"), repository_name(name)),
+                "repositories": {
+                    d: repository_name(d)
+                    for _, names in elements[name]["layout"]
+                    for d in names
+                    if d != RUST_COMPILER
+                },
+                "repository": repository_name(name),
+                "tests": _has_tests(name, known),
+                "toolchain_copts": COMMON_COPTS,
+            }),
+        }
+        for name in describable
+    })
+    for name in descriptions:
+        package = name.removesuffix(".bst").replace(":", "/")
+        description_files[package] += current_description_build_file(name, [
+            "@{}//:introspection".format(introspected_name(repository_name(name), 0)),
+            "@{}//:compiler.json".format(inspected_name(repository_name(name))),
+        ])
+    action_elements(
+        name = "described_sdk",
+        build_files = description_files | {
+            name.removesuffix(".bst").replace(":", "/"): filter_description_build_file(name, elements[name], other)
+            for name, other in filtered.items()
         },
     )
 

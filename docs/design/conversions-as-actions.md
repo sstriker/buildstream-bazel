@@ -331,9 +331,8 @@ when names are known, and not of how things get built:
 - **BUILD files remain an output.** The dry run that yields `units` also yields these, for
   who wants to maintain a project with Bazel from then on. That is a goal of its own.
 
-To have actual `cc_library()` targets in the same build, their BUILD files would have to be
-known before, so these would be stored like a lock file, and updated by a tool. An edit that
-changes what there is to compile then needs that tool to run first.
+To have actual `cc_library()` targets, their BUILD files have to be known before. So these
+get [stored like a lock file](#stored-build-files), and a tool updates them.
 
 A repository rule can never use what these actions build. So all elements whose conversion
 runs a program that gets built have to use actions for this to be of use, which is nearly
@@ -553,6 +552,51 @@ builds. This is what repeats after an edit in xz:
 | A public header | Convert, compile all, link | The same, and the group that uses it | The same |
 
 An edit in a crate of the workspace compiles that one and the two that use it.
+
+## Stored BUILD files
+
+`@converted_sdk` has a target for each library and program, and compiles each file by
+itself, but its repository rules need whole builds of what conversions run. `@action_sdk` needs
+none, but has no such targets. Storing what the conversions of the latter find gives both:
+
+1. `update-descriptions <directory> components/jq` builds `@described_sdk//components/jq` and
+   all that it depends on. These are conversions as actions, that yield BUILD files instead
+   of `units`. It copies these to the directory, which the attribute `descriptions` of
+   `bst.project()` refers to.
+2. `@converted_sdk//components/jq` uses what is there, and doesn't convert these elements.
+
+| What changed | What happens |
+|---|---|
+| Code of an element | This compiles the file, and links what has it. |
+| Anything that its conversion depends on, like a makefile | Loading it fails, until the tool has run again. |
+| The converter, or headers of other elements | `@described_sdk//components/jq:current` fails. |
+
+The second compares a digest of the sources without their code. A dependency can't do that, as
+BUILD files get read before any action runs. The third is an ordinary target with the stored
+files and the conversion as its inputs, so belongs in what continuous integration builds.
+
+So far this is an experiment with plain Bazel, on a project with eight small elements that
+use Autotools or Make, such as jq, xz and file:
+
+| | Conversions by repository rules | Stored | `@action_sdk` |
+|---|---|---|---|
+| Whole builds | 4 | 0 | 0 |
+| Targets per library and program | yes | yes | no |
+| After an edit of one file of xz | 13 processes, 2.3 s | 13 processes, 1.8 s | 52 processes, 22 s |
+
+The BUILD files of the first two are the same. To update all eight takes 70 to 90 s if
+nothing is cached, 45 s after an edit of a makefile of xz, and 3 s if nothing changed. What is
+left:
+
+- **Bonanza.** Its client can't download what actions build, so the tool has no way to get at
+  the result.
+- **Compilers.** `sdk_toolchain()` is a repository rule that needs the whole build of a compiler.
+  The ones of `@action_sdk` have to be usable as toolchains of these targets.
+- **Other converters.** Those for CMake, Meson, Cargo and Python have yet to get such actions.
+- **Size.** What a build generates without a rule for it is stored as it is, which takes 17 MB
+  for file.
+- What [differs from BuildStream](../../bonanza/README.md#differences-with-what-buildstream-builds)
+  in `@converted_sdk`, like static libraries, still does.
 
 ## What the Bazel Central Registry has
 

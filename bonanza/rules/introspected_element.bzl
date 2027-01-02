@@ -67,6 +67,10 @@ def introspection_path(rctx, prefix, repository, count):
     for attempt in range(count):
         # The repository gets evaluated at this point.
         introspected = Label("@@{}{}//:BUILD.bazel".format(prefix, introspected_name(repository, attempt)))
+
+        # Bonanza does so by itself. That of a stored_description() changes if the result does.
+        if hasattr(rctx, "watch"):
+            rctx.watch(introspected)
         directory = rctx.path(introspected).dirname.get_child("introspection")
         if not directory.get_child("needed_sources.json").exists:
             break

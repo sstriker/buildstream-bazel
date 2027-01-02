@@ -907,6 +907,7 @@ use_repo(
     "bst_components_libpng",
     "compilers_sdk",
     "converted_sdk",
+    "described_sdk",
     "integrated_sdk",
     "needed_0",
     "needed_1",

@@ -55,10 +55,14 @@ def _bst_element_impl(rctx):
     if rctx.attr.converter:
         introspection = str(introspection_path(rctx, prefix, repository, attempts(rctx.attr.converter)))
         failure = rctx.path(introspection + "/failure.json")
+        complete = rctx.path(introspection + "/interface/complete")
+        interface = introspection + "/interface"
         if failure.exists:
             introspection, refusal = "", json.decode(rctx.read(failure))
-        elif rctx.path(introspection + "/interface/complete").exists:
-            artifact = introspection + "/interface"
+
+        # A stored_description() has that in any case.
+        if complete.exists:
+            artifact = interface
             interface_label = "@@{}{}//:interface".format(prefix, interface_name(repository))
     if rctx.attr.filters_interface:
         interface = _directory(rctx, Label("@@{}{}//:BUILD.bazel".format(prefix, interface_name(repository)))) + "/interface"
@@ -69,7 +73,7 @@ def _bst_element_impl(rctx):
         # This builds the element.
         built = _directory(rctx, rctx.attr.built)
         artifact = built + "/artifact"
-        if element["type"] == "build" and not introspection:
+        if element["type"] == "build" and not introspection and not rctx.attr.described:
             recording = built + "/recording"
     dependencies, system_libraries = {}, []
     if recording:
@@ -137,6 +141,7 @@ bst_element = repository_rule(
         "base": attr.string(mandatory = True, doc = "What labels of repositories of the project start with."),
         "built": attr.label(mandatory = True, doc = "BUILD file of the built_element()."),
         "converter": attr.string(doc = "Name of the converter for its build system, if there is an introspected_element()."),
+        "described": attr.bool(doc = "Whether there is a stored_description()."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "element_name": attr.string(mandatory = True, doc = "Its name, such as components/libpng.bst."),
         "filters_interface": attr.bool(doc = "Whether there is a filtered_interface()."),

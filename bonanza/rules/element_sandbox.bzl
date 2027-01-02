@@ -10,7 +10,7 @@ case "$0" in
 /*) root="${{0%/external/*}}" ;;
 *) root="$PWD" ;;
 esac
-exec "$root/{program}" "$root/{here}/sandbox.json" "$root" "$PWD" "$root/{rootfs}" "$@"
+exec "$root/{program}" {sandbox} "$root" "$PWD" "$root/{rootfs}" "$@"
 """
 
 _BUILD = """\
@@ -22,6 +22,22 @@ exports_files(["enter.sh"])
 filegroup(
     name = "files",
     srcs = {files},
+)
+"""
+
+_BUILD_WITH_ACTIONS = """\
+load("@bonanza_rules//:sandbox_files.bzl", "sandbox_files")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["enter.sh"])
+
+sandbox_files(
+    name = "files",
+    artifacts = {artifacts},
+    environment = {environment},
+    layout = {layout},
+    srcs = {srcs},
 )
 """
 
@@ -38,12 +54,38 @@ def _element_sandbox_impl(rctx):
         return Label("@@{}{}//:BUILD.bazel".format(prefix, name))
 
     # Elements of which nothing gets used that needs to be built don't need to be.
-    artifacts = {name: build_file.same_package_label("artifact") for name, build_file in rctx.attr.dependencies.items()}
+    artifacts = dict(rctx.attr.action_targets) or {
+        name: build_file.same_package_label("artifact")
+        for name, build_file in rctx.attr.dependencies.items()
+    }
     introspection = introspection_path(rctx, prefix, repository_name(rctx.attr.element_name), attempts(rctx.attr.converter))
     sufficing = introspection.get_child("sandbox.json")
     if sufficing.exists:
         for name in json.decode(rctx.read(sufficing)):
             artifacts[name] = repository(interface_name(repository_name(name))).same_package_label("interface")
+
+    here = "external/" + rctx.name
+    sandbox = '"$root/{}/sandbox.json"'.format(here)
+    srcs = [str(rctx.attr.program), str(rctx.attr._enter), str(rctx.attr._rootfs)]
+    if rctx.attr.action_targets:
+        # Only actions know where the artifacts are. There is a single configuration of these
+        # files among the inputs of an action.
+        sandbox = '"$root"/bazel-out/*/bin/{}/sandbox.json'.format(here)
+        rctx.file("BUILD.bazel", _BUILD_WITH_ACTIONS.format(
+            artifacts = repr({str(label): name for name, label in artifacts.items()}),
+            environment = repr(rctx.attr.environment),
+            layout = repr(rctx.attr.layout),
+            srcs = repr(srcs),
+        ))
+
+    rctx.file("enter.sh", _ENTER.format(
+        name = rctx.attr.element_name,
+        program = "{}/{}".format(_directory(rctx.attr.program), rctx.attr.program.name),
+        rootfs = _directory(rctx.attr._enter),
+        sandbox = sandbox,
+    ), executable = True)
+    if rctx.attr.action_targets:
+        return
 
     # Nothing gets staged here: this only refers to the artifacts.
     rctx.file("sandbox.json", json.encode({
@@ -54,20 +96,9 @@ def _element_sandbox_impl(rctx):
         "environment": json.decode(rctx.attr.environment),
         "layout": json.decode(rctx.attr.layout),
     }))
-    rctx.file("enter.sh", _ENTER.format(
-        here = "external/" + rctx.name,
-        name = rctx.attr.element_name,
-        program = "{}/{}".format(_directory(rctx.attr.program), rctx.attr.program.name),
-        rootfs = _directory(rctx.attr._enter),
-    ), executable = True)
     rctx.file("BUILD.bazel", _BUILD.format(
         files = json.encode_indent(
-            [
-                "sandbox.json",
-                str(rctx.attr.program),
-                str(rctx.attr._enter),
-                str(rctx.attr._rootfs),
-            ] + [
+            ["sandbox.json"] + srcs + [
                 str(label)
                 for label in artifacts.values()
             ],
@@ -85,6 +116,7 @@ It has the interfaces of those of which no such programs, or what these use, are
 Prefix the command with the path of enter.sh, and declare files as input. These
 are the artifacts as a whole: workers only load what programs read.""",
     attrs = {
+        "action_targets": attr.string_dict(doc = "Targets that have the artifact of each, for if there is a stored_description()."),
         "converter": attr.string(mandatory = True, doc = "Name of the converter for its build system."),
         "dependencies": attr.string_keyed_label_dict(mandatory = True, doc = "BUILD files of the artifact() of each element in the sandbox."),
         "element_name": attr.string(mandatory = True),

@@ -21,6 +21,9 @@
 // what the option needed has, as earlier conversions asked for that. The names of these are
 // in kept.json.
 //
+// With the option digest, there also is a file of that name. It tells whether a description of
+// the element, as update-descriptions stores, is of these sources.
+//
 // For configure-element, the option for_configure leaves out much more, as it takes few
 // files to find out what the system supports. All others consist of a line with a marker
 // and their own path, except for the ones that needed has.
@@ -46,6 +49,7 @@ type options struct {
 		BuildRoot string          `json:"build-root"`
 		Sources   []source.Source `json:"sources"`
 	} `json:"element"`
+	Digest       bool   `json:"digest"`
 	ForConfigure bool   `json:"for_configure"`
 	Git          string `json:"git"`
 	KeepCode     bool   `json:"keep_code"`
@@ -169,6 +173,15 @@ func write(o *options, root, output string) error {
 	}
 	if o.KeepCode {
 		if err := os.WriteFile(output+"/has_code", nil, 0o644); err != nil {
+			return err
+		}
+	}
+	if o.Digest {
+		digest, err := narrow.Digest(root)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(output+"/digest", []byte(digest), 0o644); err != nil {
 			return err
 		}
 	}

@@ -55,6 +55,7 @@ project_files = repository_rule(
     implementation = _project_files_impl,
     doc = "The files of a BuildStream project, in the directory project.",
     attrs = {
+        "descriptions": attr.label(doc = "The file index.json that update-descriptions wrote. Elements in there get converted without building others as a whole."),
         "directory": attr.label(),
         "sha256": attr.string(),
         "strip_prefix": attr.string(),
@@ -184,12 +185,17 @@ def _project_settings_impl(rctx):
         rctx.symlink(rctx.attr.needed, "needed.json")
     else:
         rctx.file("needed.json", json.encode({"needed": {}, "partly_known": []}))
-    rctx.file("BUILD.bazel", """exports_files(["needed.json", "sandboxes.json"])\n""")
+    if rctx.attr.descriptions:
+        rctx.symlink(rctx.path(rctx.attr.descriptions).dirname, "descriptions")
+    else:
+        rctx.file("descriptions/index.json", json.encode({"elements": []}))
+    rctx.file("BUILD.bazel", """exports_files(["descriptions/index.json", "needed.json", "sandboxes.json"])\n""")
 
 project_settings = repository_rule(
     implementation = _project_settings_impl,
     doc = "Everything else that is specific to a project, for use by rules.",
     attrs = {
+        "descriptions": attr.label(),
         "elements": attr.label(mandatory = True),
         "needed": attr.label(),
         "rust_compiler": attr.string(),
@@ -201,6 +207,7 @@ project_settings = repository_rule(
 _project = tag_class(
     doc = "The project. It is either in a directory, or gets downloaded.",
     attrs = {
+        "descriptions": attr.label(doc = "The file index.json that update-descriptions wrote. Elements in there get converted without building others as a whole."),
         "directory": attr.label(doc = "A file next to project.conf, such as //:MODULE.bazel."),
         "elements": attr.label(doc = "The output of resolve.py, if not to load the project as part of the build."),
         "jobs": attr.int(default = 4, doc = "The number of jobs of elements that can't use the jobserver of a worker."),
@@ -255,6 +262,7 @@ def _bst_impl(mctx):
     )
     project_settings(
         name = "bst_settings",
+        descriptions = project.descriptions,
         elements = "@bst_elements//:elements.json",
         needed = project.needed,
         rust_compiler = project.rust_compiler,

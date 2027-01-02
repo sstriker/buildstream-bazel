@@ -131,6 +131,11 @@ transition cleanly.
     - So do those of projects that run `rustc` without Cargo, such as Mesa with Meson.
     - Rust itself, which builds a compiler and then runs that.
     - The 14 elements with crates have yet to be built this way.
+  - Use [stored BUILD files](docs/design/conversions-as-actions.md#stored-build-files) for
+    `@converted_sdk`, so that it has a target per library without any whole builds. This works
+    with Bazel for small elements that use Autotools or Make. What is left: get the files out of
+    a build with Bonanza, use compilers of `@action_sdk` as toolchains, do the same for the
+    other converters, and store less of what has no rule.
   - Have the second dry run of a compiler go on with the directory of the first. Of the 4.5
     minutes that it takes for GCC, about 3.5 repeat the first. What the first one had no
     programs for failed, so Make would only build that. Other attempts could do the same.

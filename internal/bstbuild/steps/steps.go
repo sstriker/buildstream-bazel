@@ -83,6 +83,8 @@ type AttemptInputs struct {
 	// Programs is for elements that run programs of their own, see the package dryrun. The
 	// one for the first of these has no artifact.
 	Programs *Programs `json:"programs"`
+	// Compiler is the output of inspect-compiler, if the result is to have BUILD files.
+	Compiler string `json:"compiler"`
 	// Times is where to write what took how long. See the file times.go.
 	Times string `json:"times"`
 }
@@ -152,7 +154,7 @@ func Attempt(in *AttemptInputs, output string, log *os.File) error {
 	}
 	defer os.RemoveAll(work)
 	a := &attempt{AttemptInputs: in, root: root, work: work, log: log, built: map[string]bool{}}
-	if err := a.useEarlier(); err != nil {
+	if err := errors.Join(a.useEarlier(), a.useCompiler()); err != nil {
 		return err
 	}
 	start := time.Now()

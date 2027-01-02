@@ -18,6 +18,26 @@ filegroup(
 )
 
 filegroup(
+    name = "describe_tools",
+    srcs = [
+        "@converter_tools//:bin/build-tracer",
+        "@converter_tools//:bin/compiler-stand-in",
+        "@converter_tools//:bin/convert-element-trace",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "inspect_tools",
+    srcs = [
+        "@converter_tools//:bin/build-tracer",
+        "@converter_tools//:bin/inspect-compiler",
+        "@converter_tools//:bin/recognize-toolchain",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
     name = "narrow_tools",
     srcs = [
         "@converter_tools//:bin/git-stand-in",

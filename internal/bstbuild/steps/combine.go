@@ -57,8 +57,10 @@ func unfinished(attempts []string) error {
 
 // CombineInputs are for programs that create an element out of others.
 type CombineInputs struct {
-	// Program is build-element, build-image or filter-interface.
-	Program string         `json:"program"`
+	// Program is build-element, build-image, filter-interface or inspect-compiler.
+	Program string `json:"program"`
+	// Tracer is the path of build-tracer, for inspect-compiler.
+	Tracer  string         `json:"tracer"`
 	Element map[string]any `json:"element"`
 	// Sources has those of the element, if any, and SourcePrograms what stages these.
 	Sources        string   `json:"sources"`
@@ -70,7 +72,7 @@ type CombineInputs struct {
 	Interface string `json:"interface"`
 }
 
-// Combine runs commands that don't compile anything, or none at all.
+// Combine runs commands that don't compile the element, or none at all.
 func Combine(in *CombineInputs, output string, log *os.File) error {
 	root, err := os.Getwd()
 	if err != nil {
@@ -94,6 +96,9 @@ func Combine(in *CombineInputs, output string, log *os.File) error {
 	if in.Interface != "" {
 		arguments = []string{"element.json", "", absolute(in.Interface), absolute(output)}
 	} else {
+		if in.Tracer != "" {
+			arguments = append(arguments, "-tracer", absolute(in.Tracer))
+		}
 		for _, directory := range in.SourcePrograms {
 			arguments = append(arguments, "-source-programs", absolute(directory))
 		}

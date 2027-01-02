@@ -20,6 +20,13 @@ BstElementInfo = provider(
     },
 )
 
+ElementDescriptionInfo = provider(
+    doc = "What the repository of an element has apart from its sources, see described_element().",
+    fields = {
+        "interface": "Like that of the BstElementInfo, but with labels of targets.",
+    },
+)
+
 # How often commands can ask for contents of sources that they turn out to need.
 _CONFIGURE_ATTEMPTS = 3
 _CONVERT_ATTEMPTS = 4
@@ -44,21 +51,29 @@ prebuilt_element = rule(
     attrs = {"artifact": attr.label(mandatory = True, allow_single_file = True)},
 )
 
-def _convert(ctx, tested):
+def _convert(ctx, tested, described = None):
     """Declares the actions that convert and compile an element.
 
     Args:
       ctx: That of a rule with _CONVERTED_ATTRS.
       tested: The steps of the BstElementInfo of the element if this is for the tree that its
         tests run in, as opposed to what it installs, or None.
+      described: The BstElementInfo of the element if this is for described_element(), or None.
 
     Returns:
-      The BstElementInfo.
+      The BstElementInfo, or a list of providers if this is for described_element().
     """
     name = ctx.label.name
     element = json.decode(ctx.attr.element)
     dependencies = {dependency: target[BstElementInfo] for target, dependency in ctx.attr.deps.items()}
     rootfs = ctx.file._enter.dirname
+    if described:
+        for target, dependency in ctx.attr.described_deps.items():
+            dependencies[dependency] = struct(
+                artifact = dependencies[dependency].artifact,
+                interface = target[ElementDescriptionInfo].interface,
+            )
+        tested = described.steps
 
     # Those that don't have an interface have been built already.
     interfaces = [d.interface for d in dependencies.values() if d.interface]
@@ -120,14 +135,15 @@ def _convert(ctx, tested):
 
     times = []
 
-    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False):
+    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False, others = [], compiler = None):
         """Runs a program until it has what it needs.
 
         With always_ends, the last attempt has all artifacts, whether it needs them or not.
         If earlier ones didn't suffice, more edits repeat it, but the element does get built.
+        The first one gets what others asked for, which are attempts to do the same.
         """
         result = []
-        earlier = programs.all_attempts if programs and programs.artifact else []
+        earlier = others + (programs.all_attempts if programs and programs.artifact else [])
         for i in range(count):
             has_all = always_ends and ctx.attr.discover and i == count - 1
             needed = [n for n, d in dependencies.items() if d.interface] if has_all else ctx.attr.needed
@@ -153,6 +169,7 @@ def _convert(ctx, tested):
             output = directory("{}_{}".format(kind, i))
             times.append(ctx.actions.declare_file("{}/{}_{}.times".format(name, kind, i)))
             file = options("{}_inputs_{}".format(kind, i), {
+                "compiler": compiler.path if compiler else "",
                 "configured": [c.path for c in configured],
                 "converter": converter.path if converter else "",
                 "dependencies": {
@@ -173,7 +190,7 @@ def _convert(ctx, tested):
                 "program": program.path,
                 "programs": programs and {
                     "artifact": programs.artifact.path if programs.artifact else "",
-                    "asks": kind != "convert",
+                    "asks": kind not in ["convert", "describe"],
                     "attempts": [a.path for a in programs.attempts],
                 },
                 "rootfs": rootfs,
@@ -184,7 +201,7 @@ def _convert(ctx, tested):
                 kind.capitalize(),
                 ctx.file._convert_in_steps,
                 ["attempt", file.path, output.path],
-                [file] + ([sources] if sources else []) + given + result + configured + plan + inputs_of(programs) + interfaces + (artifacts if has_all else prebuilt + known) + ctx.files._rootfs,
+                [file] + ([sources] if sources else []) + given + result + configured + plan + ([compiler] if compiler else []) + inputs_of(programs) + interfaces + (artifacts if has_all else prebuilt + known) + ctx.files._rootfs,
                 [output, times[-1]],
                 tools = [program, ctx.file._git] + tools + integration,
                 environment = ctx.attr.environment,
@@ -247,6 +264,64 @@ def _convert(ctx, tested):
             "layout": [[location, [n for n in staged if n in names]] for location, staged in element["layout"]],
         })
         return struct(inputs = [dependencies[n].artifact for n in names] + [file] + ctx.files._rootfs, names = names, sandbox = file)
+
+    if described:
+        compiler = directory("compiler")
+        tools = {t.basename: t for t in ctx.files._inspect_tools}
+        file = options("compiler_options", {
+            "artifacts": {
+                n: (d.artifact if n in ctx.attr.compiler or not d.interface else d.interface).path
+                for n, d in dependencies.items()
+            },
+            "element": json.decode(ctx.attr.inspected),
+            "program": tools["inspect-compiler"].path,
+            "rootfs": rootfs,
+            "sources": "none",
+            "tracer": tools["build-tracer"].path,
+        })
+        run(
+            "Inspect",
+            ctx.file._convert_in_steps,
+            ["combine", file.path, compiler.path],
+            [file] + interfaces + [dependencies[n].artifact for n in ctx.attr.compiler] + prebuilt + ctx.files._rootfs,
+            [compiler],
+            tools = ctx.files._inspect_tools,
+            environment = ctx.attr.environment,
+        )
+
+        # There are rules for what generates code. That doesn't run without its input.
+        narrowed = narrow("narrowed", digest = True, list_code = True)
+        converted = attempts(
+            "describe",
+            _CONVERT_ATTEMPTS,
+            ctx.file._dry_run,
+            [f for f in ctx.files._describe_tools if f.basename == "compiler-stand-in"][0],
+            narrowed,
+            {"element": element} | json.decode(ctx.attr.repository),
+            ctx.files._describe_tools,
+            configured,
+            always_ends = True,
+            others = tested.converted,
+            compiler = compiler,
+            **integration
+        )
+        output, interface = directory("description"), directory("interface")
+        file = options("description_options", {
+            "attempts": [c.path for c in converted],
+            "compiler": compiler.path,
+            "element": json.decode(ctx.attr.made_from),
+            "narrowed": narrowed.path,
+            "interface": described.interface.path,
+            "interface_output": interface.path,
+        })
+        run(
+            "Description",
+            ctx.file._convert_in_steps,
+            ["describe", file.path, output.path],
+            [file, compiler, described.interface, narrowed] + converted,
+            [output, interface],
+        )
+        return [DefaultInfo(files = depset([output])), ElementDescriptionInfo(interface = interface)]
 
     # Headers are in interfaces, unless conversions needed more of an element.
     def has_artifact(name):
@@ -397,6 +472,42 @@ def _converted_element_impl(ctx):
         OutputGroupInfo(interface = depset([info.interface])),
     ]
 
+def _described_element_impl(ctx):
+    return _convert(ctx, None, ctx.attr.element_actions[BstElementInfo])
+
+def _current_description_impl(ctx):
+    output = ctx.actions.declare_file(ctx.label.name)
+    description = ctx.file.description
+    ctx.actions.run(
+        mnemonic = "Current",
+        arguments = ["compare", output.path, description.path] + [s.path for s in ctx.files.stored],
+        executable = ctx.file._convert_in_steps,
+        execution_requirements = _EXECUTION_REQUIREMENTS,
+        inputs = [description] + ctx.files.stored,
+        outputs = [output],
+    )
+    return [DefaultInfo(files = depset([output]))]
+
+def _described_filter_impl(ctx):
+    filtered = ctx.attr.filtered[ElementDescriptionInfo].interface
+    interface = ctx.actions.declare_directory(ctx.label.name + "/interface")
+    options = ctx.actions.declare_file(ctx.label.name + "/options.json")
+    ctx.actions.write(options, json.encode({
+        "element": json.decode(ctx.attr.element),
+        "interface": filtered.path,
+        "program": ctx.file._filter_interface.path,
+    }))
+    ctx.actions.run(
+        mnemonic = "Combine",
+        arguments = ["combine", options.path, interface.path],
+        executable = ctx.file._convert_in_steps,
+        execution_requirements = _EXECUTION_REQUIREMENTS,
+        inputs = [options, filtered],
+        outputs = [interface],
+        tools = [ctx.file._filter_interface],
+    )
+    return [ElementDescriptionInfo(interface = interface)]
+
 def _element_tests_impl(ctx):
     name = ctx.label.name
     artifact = _convert(ctx, ctx.attr.tested[BstElementInfo].steps).artifact
@@ -527,6 +638,48 @@ converted_element = rule(
     attrs = _CONVERTED_ATTRS,
 )
 
+described_element = rule(
+    implementation = _described_element_impl,
+    doc = """Converts an element to BUILD files, for update-descriptions to store.
+
+Rules like cc_library() can't come from actions. So the result is for a later build, in
+which it's what the repository of the element gets, instead of converting it while loading.
+The other attributes are those of the converted_element().""",
+    attrs = _CONVERTED_ATTRS | {
+        "described_deps": attr.label_keyed_string_dict(providers = [ElementDescriptionInfo], doc = "Those in deps that have such a target as well, with their names."),
+        "element_actions": attr.label(mandatory = True, providers = [BstElementInfo], doc = "The converted_element()."),
+        "inspected": attr.string(mandatory = True, doc = "What inspect-compiler needs to know about the element, as JSON."),
+        "made_from": attr.string(mandatory = True, doc = "The element that stored_description() compares it with, as JSON."),
+        "repository": attr.string(mandatory = True, doc = "Options of dry-run-element about the repository, as JSON."),
+        "_describe_tools": _tool("//:describe_tools"),
+        "_inspect_tools": _tool("//:inspect_tools"),
+    },
+)
+
+current_description = rule(
+    implementation = _current_description_impl,
+    doc = """Fails if what an earlier build stored of a described_element() is out of date.
+
+Rules that load it can only check for changes of the element itself. This converts it again if
+anything that it depends on changes, such as the converter, or headers of another element.""",
+    attrs = {
+        "description": attr.label(allow_single_file = True, mandatory = True, doc = "The described_element()."),
+        "stored": attr.label_list(allow_files = True, mandatory = True, doc = "What each stored_description() has."),
+        "_convert_in_steps": _tool("@converter_tools//:bin/convert-in-steps", allow_single_file = True),
+    },
+)
+
+described_filter = rule(
+    implementation = _described_filter_impl,
+    doc = "The interface of a filter element, for a described_element() that depends on it.",
+    attrs = {
+        "element": attr.string(mandatory = True, doc = "The filter element, in the format of resolve.py."),
+        "filtered": attr.label(mandatory = True, providers = [ElementDescriptionInfo], doc = "What it filters."),
+        "_convert_in_steps": _tool("@converter_tools//:bin/convert-in-steps", allow_single_file = True),
+        "_filter_interface": _tool("@converter_tools//:bin/filter-interface", allow_single_file = True),
+    },
+)
+
 element_test = rule(
     implementation = _element_tests_impl,
     doc = """Runs all tests of an element, in the tree that it got built in.
@@ -652,7 +805,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False):
+def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False, description = None):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -674,6 +827,8 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
       runs_programs: Whether it runs large programs that it builds itself.
       sources: Name of the repository with its sources.
       tests: Whether this is for a repository with the tests of elements.
+      description: If this is for a repository with descriptions of elements, other attributes of
+        the described_element().
     """
     attributes = {"name": _package(name).rpartition("/")[2], "visibility": ["//visibility:public"]}
     rule = "prebuilt_element"
@@ -715,7 +870,38 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
             "tested": "@action_sdk" + _target(name),
             "timeout": "eternal",
         }
+    elif description:
+        rule = "described_element"
+        attributes |= {
+            "deps": {"@action_sdk" + label: d for label, d in attributes["deps"].items()},
+            "described_deps": {_target(d): d for d in description["deps"]},
+            "element_actions": "@action_sdk" + _target(name),
+            "inspected": description["inspected"],
+            "made_from": description["made_from"],
+            "repository": description["repository"],
+        }
     return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))
+
+def action_target(name):
+    """Returns the label of an element in @action_sdk."""
+    return "@action_sdk" + _target(name)
+
+def filter_description_build_file(name, element, filtered):
+    """Returns the BUILD file with the described_filter() of a filter element, given what it filters."""
+    return """load("@bonanza_rules//:element_actions.bzl", "described_filter")\n\n""" + _call("described_filter", {
+        "name": _package(name).rpartition("/")[2],
+        "element": json.encode(element),
+        "filtered": _target(filtered),
+        "visibility": ["//visibility:public"],
+    })
+
+def current_description_build_file(name, stored):
+    """Returns the addition to a BUILD file with a described_element() for the current_description()."""
+    return """\nload("@bonanza_rules//:element_actions.bzl", "current_description")\n\n""" + _call("current_description", {
+        "name": "current",
+        "description": _target(name),
+        "stored": stored,
+    })
 
 def requests_build_file(name):
     """Returns the BUILD file with the requested_sources() of an element that has a converted_element()."""

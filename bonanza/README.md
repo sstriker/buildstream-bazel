@@ -247,6 +247,11 @@ rules. These can run programs that other targets build, so don't need any whole 
 @tested_sdk//components/xz` runs `make check` of such an element, without building all of it
 again.
 
+`@converted_sdk` can use BUILD files from such conversions, so that it doesn't need whole builds
+either. `update-descriptions` stores these in a directory that `descriptions` of `bst.project()`
+refers to. This only works with Bazel so far. See
+[the design](../docs/design/conversions-as-actions.md#stored-build-files).
+
 `@assembled_sdk` has what each element installs, put together from its converted targets, for
 example `@assembled_sdk//bootstrap/base-sdk/flex`. If something that an element installs has no
 target, `not_built_by_targets` in `conversion/report.json` lists it, and this is the output of a

@@ -25,6 +25,7 @@ def _narrowed_sources_impl(rctx):
         options += ["-source-programs", str(rctx.path(module).dirname)]
     rctx.file("options.json", json.encode({
         "element": json.decode(rctx.attr.element),
+        "digest": rctx.attr.digest,
         "for_configure": rctx.attr.for_configure,
         "git": rctx.attr.git,
         "keep_code": rctx.attr.keep_code,
@@ -43,7 +44,7 @@ def _narrowed_sources_impl(rctx):
     if result.return_code != 0:
         fail("Failed to stage the sources of {}:\n{}".format(rctx.name, result.stderr[-4000:]))
     rctx.delete("options.json")
-    rctx.file("BUILD.bazel", "")
+    rctx.file("BUILD.bazel", """exports_files(["narrowed/digest"])\n""" if rctx.attr.digest else "")
 
 narrowed_sources = repository_rule(
     implementation = _narrowed_sources_impl,
@@ -52,6 +53,7 @@ narrowed_sources = repository_rule(
 An edit of code leaves this as it is, so doesn't repeat the conversion. The same goes for
 another commit, unless the element asks Git about it. See internal/bstbuild/narrow.""",
     attrs = {
+        "digest": attr.bool(doc = "Whether to write a digest of these to narrowed/digest."),
         "element": attr.string(mandatory = True, doc = "The element, in the format of resolve.py."),
         "environment": attr.string_dict(doc = "The action_environment() of the element."),
         "for_configure": attr.bool(doc = "Whether to only leave the contents of files that configuring tends to read."),
