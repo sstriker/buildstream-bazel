@@ -146,6 +146,16 @@ func Execute(conversion *introspect.Conversion) error {
 	return d.execute()
 }
 
+// explain adds to why commands failed that these use compiled code, if they do. That can be the
+// reason, as there is nothing in placeholders.
+func explain(failure, checked error) error {
+	var refused refusal
+	if errors.As(checked, &refused) {
+		return fmt.Errorf("%w\nThis can be because %s", failure, refused)
+	}
+	return errors.Join(failure, checked)
+}
+
 func readNames(file string) (map[string]bool, error) {
 	var names []string
 	if err := pyjson.ReadFile(file, &names); err != nil {
@@ -186,11 +196,11 @@ func (d *dryRun) execute() error {
 	if converted, err := d.convertPrograms(); converted || err != nil {
 		return err
 	}
-	if failure != nil {
-		return failure
-	}
 	err = d.checkCommands()
 	var refused refusal
+	if failure != nil {
+		return explain(failure, err)
+	}
 	if errors.As(err, &refused) {
 		return d.WriteFailure(&introspect.Failure{Tier: 1, Code: "compiled-code-used", Message: string(refused)})
 	} else if err != nil {

@@ -51,3 +51,19 @@ func TestCheckCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestExplain(t *testing.T) {
+	failure := errors.New("make failed")
+	for _, test := range []struct {
+		checked  error
+		expected string
+	}{
+		{nil, "make failed"},
+		{refusal("nm uses a.o"), "make failed\nThis can be because nm uses a.o"},
+		{errors.New("no trace"), "make failed\nno trace"},
+	} {
+		if err := explain(failure, test.checked); !errors.Is(err, failure) || err.Error() != test.expected {
+			t.Errorf("got %q instead of %q", err, test.expected)
+		}
+	}
+}

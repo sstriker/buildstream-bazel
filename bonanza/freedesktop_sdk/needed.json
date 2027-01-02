@@ -4682,6 +4682,7 @@
   "bootstrap/build/gcc-stage1.bst",
   "bootstrap/build/gcc-stage2.bst",
   "bootstrap/dwz.bst",
+  "bootstrap/gcc.bst",
   "bootstrap/glibc.bst",
   "components/_private/gcc-base.bst",
   "cross-compilers/freedesktop-sdk-i686.bst:bootstrap/build/dwz-build.bst",
