@@ -576,14 +576,27 @@ func TestMacroIncludes(t *testing.T) {
 func TestExpandScripts(t *testing.T) {
 	root := testtree.Write(t, t.TempDir(), map[string]string{
 		"a.o": "", "b.o": "", "c.o": "",
-		"list":  "INPUT (\na.o\n./b.o, -lm\n)\n",
-		"other": "INPUT ( a.o missing.o )",
-		"group": "GROUP ( a.o )",
+		"list":    "INPUT (\na.o\n./b.o, -lm\n)\n",
+		"other":   "INPUT ( a.o missing.o )",
+		"command": "INPUT ( a.o ) SECTIONS { }",
+		"open":    "INPUT ( a.o",
+		// What GCC has for its own libraries.
+		"gcc/libgcc_s.so":           "/* GNU ld script\n   Use the shared library.  */\nGROUP ( libgcc_s.so.1 -lgcc )\n",
+		"gcc/libgcc_s.so.1":         "",
+		"gcc/libgcc.a":              "",
+		"gcc/libatomic_asneeded.so": "INPUT ( AS_NEEDED ( -latomic ) )",
+		"gcc/libatomic.so":          "INPUT ( libatomic.so.1 )",
+		"lib/libatomic.so.1":        "",
 	})
 	s := &standIn{directory: t.TempDir(), root: root}
 	got := s.expandScripts(parseInvocation([]string{"-o", "x", "list", "c.o"}, root), root)
 	expectList(t, "arguments", got, "-o", "x", "a.o", "./b.o", "-lm", "c.o")
-	for _, name := range []string{"other", "group", "c.o"} {
+	l := s.parseLink([]string{"-o", "x", "-Lgcc", "-Llib", "c.o", "-lgcc_s", "-latomic_asneeded"}, root)
+	expectList(t, "arguments for libraries", l.args, "-o", "x", "-Lgcc", "-Llib", "c.o",
+		"--start-group", root+"/gcc/libgcc_s.so.1", "-lgcc", "--end-group", "--push-state", "--as-needed", "-l:libatomic.so.1", "--pop-state")
+	expectList(t, "inputs", slices.Sorted(maps.Values(l.files)),
+		root+"/c.o", root+"/gcc/libgcc.a", root+"/gcc/libgcc_s.so.1", root+"/lib/libatomic.so.1")
+	for _, name := range []string{"other", "command", "open", "c.o"} {
 		if got := s.expandScripts(parseInvocation([]string{"-o", "x", name}, root), root); got != nil {
 			t.Errorf("%s: got %q", name, got)
 		}

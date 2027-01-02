@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -9,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
@@ -35,6 +35,8 @@ type invocation struct {
 	missing []string
 	// search has the options for where the output looks for libraries.
 	search []string
+	// directories are those to look for libraries in.
+	directories []string
 	// others are paths that options refer to, if there is a file.
 	others []string
 }
@@ -58,10 +60,9 @@ var namesNoFile = map[string]bool{
 
 func parseInvocation(args []string, cwd string) *invocation {
 	l := &invocation{args: args, output: -1, files: map[int]string{}, selects: map[int]bool{}}
-	var directories []string
 	static, whole := false, false
 	library := func(i int, name string) {
-		if path := findLibrary(name, directories, static, cwd); path != "" {
+		if path := findLibrary(name, l.directories, static, cwd); path != "" {
 			l.files[i] = path
 		} else {
 			l.missing = append(l.missing, name)
@@ -73,7 +74,7 @@ func parseInvocation(args []string, cwd string) *invocation {
 			if directory == "" && i+1 < len(args) {
 				directory = args[i+1]
 			}
-			directories = append(directories, directory)
+			l.directories = append(l.directories, directory)
 		}
 	}
 	for i := 0; i < len(args); i++ {
@@ -128,30 +129,33 @@ func parseInvocation(args []string, cwd string) *invocation {
 	return l
 }
 
+// maximumExpansions is how deep scripts can refer to others.
+const maximumExpansions = 10
+
 // parseLink parses arguments, after replacing the project's own scripts in these.
 func (s *standIn) parseLink(args []string, cwd string) *invocation {
 	l := parseInvocation(args, cwd)
-	if expanded := s.expandScripts(l, cwd); expanded != nil {
-		return parseInvocation(expanded, cwd)
+	for range maximumExpansions {
+		expanded := s.expandScripts(l, cwd)
+		if expanded == nil {
+			break
+		}
+		l = parseInvocation(expanded, cwd)
 	}
 	return l
 }
-
-// inputScript matches linker scripts that only list inputs. Libtool writes one if a command would
-// get long.
-var inputScript = regexp.MustCompile(`\A\s*INPUT\s*\(([^()"*]*)\)\s*\z`)
 
 // expandScripts returns the arguments with inputs of the project's own scripts in the place of
 // these, which has the same meaning. It returns nil if there are none.
 func (s *standIn) expandScripts(l *invocation, cwd string) []string {
 	args, following := slices.Clone(l.args), map[int][]string{}
 	for i, path := range l.files {
-		if absolute(cwd, args[i]) != path || !s.isBuilt(path) {
+		// The name of a library can be an argument of its own.
+		if absolute(cwd, args[i]) != path && !strings.HasPrefix(args[i], "-") || !s.isBuilt(path) {
 			continue
 		}
-		names := scriptInputs(path, cwd)
-		if len(names) > 0 {
-			args[i], following[i] = names[0], names[1:]
+		if inputs := l.scriptInputs(path, cwd); len(inputs) > 0 {
+			args[i], following[i] = inputs[0], inputs[1:]
 		}
 	}
 	if len(following) == 0 {
@@ -160,29 +164,87 @@ func (s *standIn) expandScripts(l *invocation, cwd string) []string {
 	return units.InsertAfter(args, following)
 }
 
-// scriptInputs returns what a linker script lists, unless it is something else or has names
-// that the linker would search other directories for.
-func scriptInputs(path, cwd string) []string {
+var (
+	scriptComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	scriptToken   = regexp.MustCompile(`[()]|[^\s,()]+`)
+)
+
+// scriptInputs returns arguments with the meaning of a linker script that only lists inputs, or
+// nil if it is something else. Libtool writes one if a command would get long, and GCC for
+// libraries that come with another one.
+func (l *invocation) scriptInputs(path, cwd string) []string {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
 		return nil
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || bytes.HasPrefix(data, []byte("\x7fELF")) || units.IsArchive(data) {
 		return nil
 	}
-	match := inputScript.FindSubmatch(data)
-	if match == nil {
+	data = scriptComment.ReplaceAll(data, []byte(" "))
+	if bytes.ContainsAny(data, "\x00\"*;={") {
 		return nil
 	}
-	names := strings.FieldsFunc(string(match[1]), func(r rune) bool { return unicode.IsSpace(r) || r == ',' })
-	if slices.ContainsFunc(names, func(name string) bool {
-		_, err := os.Stat(absolute(cwd, name))
-		return err != nil && !strings.HasPrefix(name, "-l")
-	}) {
+	// What each command that is open ends with.
+	var result, ends []string
+	tokens := scriptToken.FindAllString(string(data), -1)
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		if i+1 < len(tokens) && tokens[i+1] == "(" {
+			i++
+			switch {
+			case token == "INPUT" && len(ends) == 0:
+				ends = append(ends, "")
+			case token == "GROUP" && len(ends) == 0:
+				result, ends = append(result, "--start-group"), append(ends, "--end-group")
+			case token == "AS_NEEDED" && len(ends) == 1:
+				result, ends = append(result, "--push-state", "--as-needed"), append(ends, "--pop-state")
+			default:
+				return nil
+			}
+			continue
+		}
+		if len(ends) == 0 || token == "(" {
+			return nil
+		}
+		if token == ")" {
+			if end := ends[len(ends)-1]; end != "" {
+				result = append(result, end)
+			}
+			ends = ends[:len(ends)-1]
+			continue
+		}
+		input := l.scriptInput(token, filepath.Dir(path), cwd)
+		if input == "" {
+			return nil
+		}
+		result = append(result, input)
+	}
+	if len(ends) > 0 {
 		return nil
 	}
-	return names
+	return result
+}
+
+// scriptInput returns the argument for an input of a script in the given directory, or nothing if
+// it doesn't exist.
+func (l *invocation) scriptInput(name, directory, cwd string) string {
+	if strings.HasPrefix(name, "-l") {
+		// The linker may look for it in directories of its own.
+		return name
+	}
+	if info, err := os.Stat(absolute(cwd, name)); err == nil && info.Mode().IsRegular() {
+		return name
+	}
+	switch {
+	case filepath.IsAbs(name):
+		return ""
+	case findLibrary(":"+name, []string{directory}, false, cwd) != "":
+		return filepath.Join(directory, name)
+	case findLibrary(":"+name, l.directories, false, cwd) != "":
+		return "-l:" + name
+	}
+	return ""
 }
 
 func findLibrary(name string, directories []string, static bool, cwd string) string {

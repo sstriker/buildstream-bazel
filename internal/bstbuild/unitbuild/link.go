@@ -311,8 +311,11 @@ func (l *linker) createOne(id string) error {
 	r := l.recipes[id]
 	if r == nil || r.Part != units.PartMap {
 		name, err := l.link(id, r)
+		if err != nil {
+			return err
+		}
 		l.created[id] = name
-		return err
+		return nil
 	}
 	described := r.Inputs[0].Recipes[0]
 	if err := l.createOne(described); err != nil {
