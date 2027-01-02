@@ -333,7 +333,7 @@ conversions that have to get faster, or not run again if only the code of a libr
 These tables are from before two changes that are about that. They have yet to run on a cluster:
 
 - The second dry run continues where the first stopped. For a GCC like that of the first stage,
-  on a machine with 4 cores, it takes 35 seconds instead of 243. What it finds is identical, and
+  on a machine with 4 cores, it takes 42 seconds instead of 243. What it finds is identical, and
   so is the resulting compiler.
 - Configuring the second stage and its first dry run no longer have the code of glibc as input.
 
@@ -533,7 +533,7 @@ To continue, the second one needs the files that the first one wrote, with the t
 compares. The first one also must not have drawn conclusions from a program that wasn't there: a
 `configure` script would find that the compiler doesn't work. So rather than fail, the stand-in
 ends the command of Make that runs such a program. Make then deletes its targets, and runs it
-again the next time. All of this is in an archive, which is 54 MB for GCC. The second conversion
+again the next time. All of this is in an archive, which is 53 MB for GCC. The second conversion
 runs all commands from the beginning in these cases:
 
 - Something other than a command of Make needs such a program, or the function `shell` does.
