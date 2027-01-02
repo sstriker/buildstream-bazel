@@ -124,8 +124,9 @@ transition cleanly.
     has the order of steps. `@action_sdk` has the elements that use Autotools, Cargo, CMake,
     Make, Meson, Python or scripts, most of which so far only got built locally. A
     cluster built all up to `bootstrap/build/gcc-stage2`. Next is all up to
-    `components/_private/gcc-base`. Converting GCC takes as long as building it, also if all
-    that changed is how a function of glibc works: make that faster, or needed less often.
+    `components/_private/gcc-base`. From scratch, that
+    takes as long as whole builds. After an edit of glibc it takes 12 minutes instead of 29, of
+    which 5 are for the second dry run of GCC.
     Other languages than C, C++ and Rust take more:
     - Conversions of the four elements in Go compile these as a whole. Go could tell what
       it would run (`go build -n`).
@@ -139,9 +140,8 @@ transition cleanly.
     Bazel, [stored BUILD files](docs/design/conversions-as-actions.md#stored-build-files) do
     this in two. What is left for both: use compilers of `@action_sdk` as toolchains, do the same
     for Cargo, and keep less of what has no rule.
-  - Measure on a cluster what it saves for GCC that its second dry run continues after the
-    first, and that an edit of glibc only repeats the second. Attempts that need more sources
-    could continue as well, and so could those of elements with more than two dry runs (glibc).
+  - Attempts that need more sources could continue after the previous one, as the second dry run
+    of GCC does. So could those of elements with more than two dry runs (glibc).
   - Have elements of the kind `bazel` replace those of GCC and glibc, if their conversions remain
     too slow. They [work](docs/design/conversions-as-actions.md) in `@action_sdk`, but only with
     the registered toolchain. This takes toolchains that consist of elements, a plugin for

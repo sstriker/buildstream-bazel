@@ -302,40 +302,39 @@ circular dependency. Of the eight:
 
 With all of these, the only thing that isn't built from separate files is the seed.
 
-On a cluster, everything up to the first stage of GCC takes 27 minutes if nothing is cached. The
-elements before it take 9 of these. What GCC itself takes:
-
-| | Minutes |
-| --- | --- |
-| Create `configure` in 20 directories, and run the one at the top | 3 |
-| First dry run, up to where it takes programs that the build creates | 4 |
-| Compile and link these programs | 3 |
-| Second dry run, with these programs | 4.5 |
-| Compile and link the rest | 1.5 |
-
 Everything up to the second stage of GCC, without any whole builds, compared to only whole
-builds. Both are a single run on the same cluster:
+builds. Each is a single run on the same cluster:
 
 | | Whole builds | Converted |
 | --- | --- | --- |
-| Nothing is cached | 51 minutes | 67 minutes |
-| After changing one line of glibc | 29 minutes | 26 minutes |
-| of which glibc | 12 minutes | 2 minutes |
-| of which the second stage of GCC | 17 minutes | 22 minutes |
+| Nothing is cached | 51 minutes | 56 minutes |
+| After changing one line of glibc | 29 minutes | 12 minutes |
+| of which glibc | 12 minutes | 3 minutes |
+| of which the second stage of GCC | 17 minutes | 9 minutes |
 
 For whole builds, the last three rows are what these elements took in the run above it.
 
-Glibc is what this is meant for: only what the edit affects runs again. GCC isn't there yet. Its
-conversions run programs that use glibc, so these run again, and they alone take the 17 minutes
-that the whole build does. Compiling and linking takes another 5. So for GCC it is the
-conversions that have to get faster, or not run again if only the code of a library changed.
+What the second stage of GCC itself takes, in minutes:
 
-These tables are from before two changes that are about that. They have yet to run on a cluster:
+| | Nothing is cached | After changing glibc |
+| --- | --- | --- |
+| Create `configure` in 20 directories, and run the one at the top | 2.5 | |
+| First dry run, up to where it takes programs that the build creates | 5 | |
+| Compile and link these programs | 4 | 1 |
+| Second dry run, with these programs | 6 | 5 |
+| Compile and link the rest | 3.5 | 3 |
 
-- The second dry run continues where the first stopped. For a GCC like that of the first stage,
-  on a machine with 4 cores, it takes 42 seconds instead of 243. What it finds is identical, and
-  so is the resulting compiler.
-- Configuring the second stage and its first dry run no longer have the code of glibc as input.
+These are from the first action to the last. Two things make the difference after an edit:
+
+- The second dry run continues where the first stopped. That takes 1.5 minutes instead of 4.5 for
+  the first stage of GCC, and 5 to 6 instead of 9 for the second. What it finds is identical, and
+  so is the resulting compiler. That got compared on another machine, for the first stage.
+- Configuring the second stage and its first dry run don't have the code of glibc as input, so
+  these don't run again. They do run programs, but with the glibc of the seed.
+
+So what is left after an edit of glibc is mostly the second dry run. It is a single action, in
+which the new compiler gets used for the libraries of GCC. From scratch, this still
+takes a bit longer than whole builds do.
 
 ## Which targets there are
 
