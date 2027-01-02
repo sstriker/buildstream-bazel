@@ -458,3 +458,7 @@ func ReadRecipes(directory string) (map[string]*Recipe, error) {
 	}
 	return result, nil
 }
+
+// LinkPrefix is what the line before the arguments of each failed link starts with. The
+// directory that the linker has as its sysroot follows.
+const LinkPrefix = "sysroot "

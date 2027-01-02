@@ -95,7 +95,7 @@ exit 0
 const linkerScript = `#!/bin/sh
 /usr/bin/{1} "$@" && exit
 status=$?
-printf '%s\n' "$@" >> {0}/failed_links
+printf '%s\n' "{2}$(/usr/bin/{1} --print-sysroot 2> /dev/null)" "$@" >> {0}/failed_links
 exit $status
 `
 

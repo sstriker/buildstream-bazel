@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 )
 
 // Tracked is where the sandbox has files that tell what gets used.
@@ -178,30 +179,65 @@ func (o *Observer) Origin(resolved string) (element, file string) {
 	return o.origin(resolved)
 }
 
-// Libraries returns the elements with libraries that are placeholders, by file name.
-func (o *Observer) Libraries() (map[string][]string, error) {
-	result := map[string][]string{}
-	add := func(file, element string) {
-		if base := path.Base(file); !slices.Contains(result[base], element) {
-			result[base] = append(result[base], element)
-		}
-	}
-	err := o.Placeholders(func(element, file, kind string) {
-		if kind == "library" || kind == "link" {
-			add(file, element)
-		}
-	})
-	for element, a := range o.Artifacts {
+// placeholderLibrary is one of an interface.
+type placeholderLibrary struct {
+	element, directory, full string
+}
+
+// placeholderLibraries returns these by file name.
+func (b *Build) placeholderLibraries() map[string][]placeholderLibrary {
+	result := map[string][]placeholderLibrary{}
+	_ = b.everywhere(func(location, name string) error {
+		a := b.Artifacts[name]
 		if a.Interface == nil {
-			continue
+			return nil
+		}
+		prefix := strings.TrimRight(location, "/")
+		add := func(file string) {
+			base := path.Base(file)
+			result[base] = append(result[base], placeholderLibrary{name, prefix, prefix + "/" + file})
+		}
+		for file, kind := range a.Interface.Placeholders {
+			if kind == "library" || kind == "link" {
+				add(file)
+			}
 		}
 		for link := range a.Links {
 			if library.MatchString(link) {
-				add(link, element)
+				add(link)
+			}
+		}
+		return nil
+	})
+	return result
+}
+
+// FailedLinks calls found for each argument of these links that can be a placeholder of a
+// library. The linker looks for most by name. Those of a location other than the root, such
+// as what a cross compiler links with, only count if the link refers to that directory.
+func (b *Build) FailedLinks(links string, found func(element, argument string)) {
+	libraries := b.placeholderLibraries()
+	for link := range strings.SplitSeq("\n"+links, "\n"+units.LinkPrefix) {
+		for argument := range strings.SplitSeq(link, "\n") {
+			names := []string{path.Base(argument)}
+			if name, ok := strings.CutPrefix(argument, "-l:"); ok {
+				names = []string{name}
+			} else if name, ok := strings.CutPrefix(argument, "-l"); ok {
+				names = []string{"lib" + name + ".so", "lib" + name + ".a"}
+			}
+			for _, name := range names {
+				for _, l := range libraries[name] {
+					if strings.HasPrefix(argument, "/") {
+						if artifact.Follow(b.Stage.Root, argument) == artifact.Follow(b.Stage.Root, l.full) {
+							found(l.element, argument)
+						}
+					} else if strings.Contains(link, l.directory) {
+						found(l.element, argument)
+					}
+				}
 			}
 		}
 	}
-	return result, err
 }
 
 // WriteNeeded writes the names of elements to build to a file. That includes what

@@ -235,6 +235,45 @@ func TestLoads(t *testing.T) {
 	}
 }
 
+// Glibc is in the sandbox of GCC twice: one that programs use, and one to link with.
+func TestFailedLinks(t *testing.T) {
+	root := t.TempDir()
+	check(t, os.MkdirAll(root+"/usr/lib64", 0o755))
+	check(t, os.MkdirAll(root+"/sysroot/usr/lib64", 0o755))
+	check(t, os.Symlink("usr/lib64", root+"/lib64"))
+	check(t, os.Symlink("usr/lib64", root+"/sysroot/lib64"))
+	library := func(names ...string) *artifact.Artifact {
+		placeholders := map[string]string{}
+		for _, name := range names {
+			placeholders[name] = "library"
+		}
+		return &artifact.Artifact{Interface: &artifact.Interface{Placeholders: placeholders}}
+	}
+	b := &Build{
+		Stage:   &artifact.Tree{Root: root},
+		Element: parseElement(t, `{"layout": [["/", ["zlib.bst"]], ["/sysroot", ["glibc.bst"]]]}`),
+		Artifacts: map[string]*artifact.Artifact{
+			"glibc.bst": library("usr/lib64/libc.so", "usr/lib64/ld.so.2"), "zlib.bst": library("usr/lib64/libz.so"),
+		},
+	}
+	for links, expected := range map[string]names{
+		"sysroot \n-dynamic-linker\n/lib64/ld.so.2\n-lc\n":                           {},
+		"sysroot \n-lc\n-lz\n":                                                       {"zlib.bst": true},
+		"sysroot \n/lib64/libz.so\n":                                                 {"zlib.bst": true},
+		"sysroot \n/sysroot/lib64/ld.so.2\n":                                         {"glibc.bst": true},
+		"sysroot \n--sysroot=/sysroot\n-lc\n":                                        {"glibc.bst": true},
+		"sysroot /sysroot\n-l:libc.so\n":                                             {"glibc.bst": true},
+		"sysroot \n-L/sysroot/usr/lib64\n-lm\nsysroot \n-L/usr/lib64\n-lc\n":         {},
+		"sysroot \n-L/sysroot/usr/lib64\n-lm\nsysroot /sysroot\n-L/usr/lib64\n-lc\n": {"glibc.bst": true},
+	} {
+		found := names{}
+		b.FailedLinks(links, func(element, _ string) { found[element] = true })
+		if !reflect.DeepEqual(found, expected) {
+			t.Errorf("%q needs %v instead of %v", links, found, expected)
+		}
+	}
+}
+
 func TestFailedLibraries(t *testing.T) {
 	root := t.TempDir()
 	check(t, os.MkdirAll(root+"/usr/lib", 0o755))

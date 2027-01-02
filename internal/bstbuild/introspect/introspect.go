@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/narrow"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/units"
 	"github.com/sstriker/buildstream-bazel/internal/pyjson"
 )
 
@@ -396,7 +396,7 @@ func (c *Conversion) WrapLinkers() error {
 		if _, err := os.Stat(full); err != nil {
 			continue
 		}
-		if err := files.WriteProgram(c.Directory+"/ld/"+linker, format(linkerScript, bstbuild.Tracked, linker)); err != nil {
+		if err := files.WriteProgram(c.Directory+"/ld/"+linker, format(linkerScript, bstbuild.Tracked, linker, units.LinkPrefix)); err != nil {
 			return err
 		}
 	}
@@ -477,26 +477,12 @@ func (c *Conversion) addFailedLinks(needed map[string]bool) error {
 	} else if err != nil {
 		return err
 	}
-	libraries, err := c.Libraries()
-	if err != nil {
-		return err
-	}
-	for argument := range strings.SplitSeq(string(data), "\n") {
-		names := []string{filepath.Base(argument)}
-		if name, ok := strings.CutPrefix(argument, "-l:"); ok {
-			names = []string{name}
-		} else if name, ok := strings.CutPrefix(argument, "-l"); ok {
-			names = []string{"lib" + name + ".so", "lib" + name + ".a"}
+	c.FailedLinks(string(data), func(element, argument string) {
+		if !needed[element] && !c.Artifacts[element].Built {
+			c.Log("Needs %s, as a link with %s failed", element, argument)
 		}
-		for _, name := range names {
-			for _, element := range libraries[name] {
-				if !needed[element] && !c.Artifacts[element].Built {
-					c.Log("Needs %s, as a link with %s failed", element, argument)
-				}
-				needed[element] = true
-			}
-		}
-	}
+		needed[element] = true
+	})
 	return nil
 }
 

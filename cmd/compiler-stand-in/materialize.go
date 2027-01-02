@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -397,7 +398,9 @@ func (s *standIn) linkActual(r *units.Recipe, name, directory, output string) er
 		return err
 	}
 	if messages, err := runTool(r.Directory, r.Environment, append([]string{linker}, units.InsertAfter(args, following)...)...); err != nil {
-		_ = appendLines(s.state("failed_links"), args...)
+		// Linkers that lack this option use no other directory unless an argument has it.
+		sysroot, _ := exec.Command(linker, "--print-sysroot").Output()
+		_ = appendLines(s.state("failed_links"), append([]string{units.LinkPrefix + strings.TrimSpace(string(sysroot))}, args...)...)
 		return fmt.Errorf("linking: %w\n%s", err, messages)
 	}
 	if r.Map > 0 {
