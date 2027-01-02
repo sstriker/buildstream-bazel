@@ -87,6 +87,8 @@ type AttemptInputs struct {
 	Compiler string `json:"compiler"`
 	// Times is where to write what took how long. See the file times.go.
 	Times string `json:"times"`
+	// Unfinished is where to write what another dry run can continue with.
+	Unfinished string `json:"unfinished"`
 }
 
 // Programs has the outputs of the attempts of the previous dry run, and the artifact with what
@@ -96,6 +98,8 @@ type Programs struct {
 	Artifact string   `json:"artifact"`
 	// Asks is whether there is another dry run after this one.
 	Asks bool `json:"asks"`
+	// Unfinished has what each of the attempts wrote for this to continue with, if anything.
+	Unfinished []string `json:"unfinished"`
 }
 
 // Final returns the output of the attempt that succeeded, or nothing.
@@ -127,14 +131,19 @@ type attempt struct {
 	log     *os.File
 	built   map[string]bool
 	hasCode bool
+	// startsOver is whether continuing after another dry run didn't work.
+	startsOver bool
 	// messages are the last ones of the program.
 	messages []byte
 }
 
 // Attempt runs a program that converts or configures an element.
 func Attempt(in *AttemptInputs, output string, log *os.File) error {
-	if in.Times != "" {
-		if err := writeEmpty(in.Times); err != nil {
+	for _, name := range []string{in.Times, in.Unfinished} {
+		if name == "" {
+			continue
+		}
+		if err := writeEmpty(name); err != nil {
 			return err
 		}
 	}
@@ -276,7 +285,9 @@ func (a *attempt) writeOptions() error {
 	}
 	a.Options["targets"] = targets
 	if a.Programs != nil {
-		programs := map[string]any{"asks": a.Programs.Asks, "directory": "", "identifiers": ""}
+		programs := map[string]any{
+			"asks": a.Programs.Asks, "directory": "", "identifiers": "", "unfinished": a.absolute(a.Unfinished), "continues": a.continues(),
+		}
 		if final := Final(a.Programs.Attempts); artifact.Exists(final + "/result/programs.json") {
 			programs["directory"] = a.absolute(a.Programs.Artifact + "/files")
 			programs["identifiers"] = a.absolute(final + "/result/programs.json")
@@ -295,6 +306,20 @@ func (a *attempt) writeOptions() error {
 		a.Options["integration"] = settings
 	}
 	return pyjson.WriteFile(a.work+"/options.json", a.Options)
+}
+
+// continues returns the path of what the previous dry run wrote for this to continue with, if
+// any. That one didn't have the contents of sources.
+func (a *attempt) continues() string {
+	i := slices.Index(a.Programs.Attempts, Final(a.Programs.Attempts))
+	if i < 0 || i >= len(a.Programs.Unfinished) || a.hasCode || a.startsOver {
+		return ""
+	}
+	info, err := os.Stat(a.Programs.Unfinished[i])
+	if err != nil || info.Size() == 0 {
+		return ""
+	}
+	return a.absolute(a.Programs.Unfinished[i])
 }
 
 func (a *attempt) runProgram() error {
@@ -363,6 +388,13 @@ func (a *attempt) run(output string) (bool, error) {
 		}
 		if err := a.runProgram(); err != nil {
 			return false, err
+		}
+		if artifact.Exists(a.work + "/result/not_continued") {
+			a.startsOver = true
+			if err := os.RemoveAll(a.work + "/result"); err != nil {
+				return false, err
+			}
+			continue
 		}
 		needed, err := readNames(a.work + "/result/needed.json")
 		if err != nil {

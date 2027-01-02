@@ -51,6 +51,7 @@ type findings struct {
 	Attempts         map[string][]string `json:"attempts"`
 	ConfigureSources map[string][]string `json:"configure_sources"`
 	Needed           map[string][]string `json:"needed"`
+	NeededLater      map[string][]string `json:"needed_later"`
 	Sources          map[string][]string `json:"sources"`
 	Times            map[string][]string `json:"times"`
 	Differences      map[string][]string `json:"differences"`
@@ -113,8 +114,8 @@ func findSources(known map[string]json.RawMessage, names []string, elements map[
 	if err := json.Unmarshal(known["needed"], &needed); err != nil {
 		return err
 	}
-	sources, configureSources := map[string][]string{}, map[string][]string{}
-	for key, value := range map[string]*map[string][]string{"configure_sources": &configureSources, "sources": &sources} {
+	sources, configureSources, later := map[string][]string{}, map[string][]string{}, map[string][]string{}
+	for key, value := range map[string]*map[string][]string{"configure_sources": &configureSources, "needed_later": &later, "sources": &sources} {
 		if data := known[key]; data != nil {
 			if err := json.Unmarshal(data, value); err != nil {
 				return err
@@ -143,16 +144,19 @@ func findSources(known map[string]json.RawMessage, names []string, elements map[
 			fmt.Printf("%s needs %s\n", name, strings.Join(found.Needed[name], ", "))
 			// Nothing is an empty list rather than null, which rules can't read.
 			needed[name] = append([]string{}, found.Needed[name]...)
+			later[name] = found.NeededLater[name]
 		}
 	}
 	isObsolete := func(name string, files []string) bool { return elements[name] == nil || len(files) == 0 }
 	maps.DeleteFunc(sources, isObsolete)
 	maps.DeleteFunc(configureSources, isObsolete)
-	var err, configureErr, neededErr error
+	maps.DeleteFunc(later, isObsolete)
+	var err, configureErr, neededErr, laterErr error
 	known["sources"], err = json.Marshal(sources)
 	known["configure_sources"], configureErr = json.Marshal(configureSources)
 	known["needed"], neededErr = json.Marshal(needed)
-	return errors.Join(err, configureErr, neededErr)
+	known["needed_later"], laterErr = json.Marshal(later)
+	return errors.Join(err, configureErr, neededErr, laterErr)
 }
 
 func run(directory string, sourcesOf, command []string) error {

@@ -53,7 +53,7 @@ func lines(name string) ([]string, error) {
 
 // eachTrace calls a function for all traces, including that of a command that failed.
 func (d *dryRun) eachTrace(visit func(trace []byte) error) error {
-	for _, directory := range []string{d.recording(), d.Temporary()} {
+	for _, directory := range []string{d.Directory + "/" + earlierDirectory, d.recording(), d.Temporary()} {
 		traces, err := filepath.Glob(directory + "/*.trace")
 		if err != nil {
 			return err
@@ -229,6 +229,11 @@ func (d *dryRun) onlyInstalled(names map[string]bool) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	earlier, err := filepath.Glob(d.Directory + "/" + earlierDirectory + "/*.processes")
+	if err != nil {
+		return nil, err
+	}
+	lists = append(earlier, lists...)
 	for _, list := range lists {
 		processes, err := bstbuild.ReadLines[process](list)
 		if err != nil {

@@ -4133,6 +4133,12 @@
   ],
   "integration/flatpak-builder-configuration.bst": []
  },
+ "needed_later": {
+  "bootstrap/build/gcc-stage2.bst": [
+   "bootstrap/glibc.bst",
+   "bootstrap/libxcrypt.bst"
+  ]
+ },
  "partly_known": [
   "components/_private/apparmor-base.bst",
   "components/_private/avahi-base.bst",

@@ -617,3 +617,39 @@ func TestReadKept(t *testing.T) {
 		t.Errorf("opened = %q", got)
 	}
 }
+
+// TestStopCommand has commands that could go on after the compiler that the project builds turns
+// out to be missing.
+func TestStopCommand(t *testing.T) {
+	files := map[string]string{
+		"Makefile": "all: other b.o checked\nother:\n\techo > $@\nchecked: stage/cc1\n\techo > $@; sh ./configure >> $@; echo $(after) >> $@\n" +
+			"b.o: b.c stage/cc1\n\t-gcc -Bstage/ -O2 -c b.c || echo > $@\nstage/cc1: cc1.o other.o\n\tmkdir -p stage\n\tgcc -o $@ cc1.o other.o\n",
+		"configure": "gcc -Bstage/ -O2 -c b.c -o conftest.o || echo it does not work\n",
+		"cc1.c":     "int other(void);\nint main(void) { return other(); }\n",
+		"other.c":   "int other(void) { return 0; }\n",
+		"b.c":       "int b;\n",
+	}
+	p := newProject(t, files)
+	p.write("../ask", "")
+	p.write("../stop", "")
+	output, _ := p.run("make", "-k")
+	if p.read("other") == "" || p.read("checked") != "" || p.read("b.o") != "" {
+		t.Errorf("checked = %q, b.o = %q: %s", p.read("checked"), p.read("b.o"), output)
+	}
+	stopped := p.read("../state/stopped")
+	if strings.Count(stopped, "\n") != 2 || !strings.Contains(stopped, `|| echo \u003e b.o"]`) || !strings.Contains(stopped, `{"cwd":"`+p.root+`"`) {
+		t.Errorf("stopped = %s", stopped)
+	}
+	if others := p.read("../state/not_stopped"); others != "" {
+		t.Errorf("not stopped = %s", others)
+	}
+	// There is no command of Make, or Make uses what it writes.
+	for _, command := range [][]string{{"gcc", "-Bstage/", "-c", "b.c"}, {"make", "other", "after=", "X=$(shell gcc -Bstage/ -c b.c; echo a)", "Y:=$(X)"}} {
+		p.write("../state/not_stopped", "")
+		p.write("Makefile", "Y := $(shell gcc -Bstage/ -c b.c; echo a)\nother:\n\techo $(Y)\n")
+		output, _ := p.run(command[0], command[1:]...)
+		if p.read("../state/not_stopped") == "" {
+			t.Errorf("%q stopped something: %s", command, output)
+		}
+	}
+}

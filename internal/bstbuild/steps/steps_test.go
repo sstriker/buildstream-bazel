@@ -204,6 +204,54 @@ func TestSecondConversion(t *testing.T) {
 	}
 }
 
+// continuingProgram is a converter that starts over if it can't continue.
+const continuingProgram = `#!/bin/sh
+mkdir -p "$5"
+if grep -q '"continues": *"[^"]*/second"' options.json; then
+	echo continued >> ../log
+	if [ -e ../fails ]; then
+		touch "$5/not_continued"
+	fi
+else
+	echo started >> ../log
+fi
+`
+
+// TestContinues checks that a conversion continues after the attempt that succeeded, and what
+// happens if that doesn't work.
+func TestContinues(t *testing.T) {
+	for _, test := range []struct{ name, unfinished, fails, expected string }{
+		{"continues", "archive", "", "continued\n"},
+		{"starts over", "archive", "fails", "continued\nstarted\n"},
+		{"empty", "", "", "started\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t, "code")
+			f.write("program", continuingProgram)
+			f.write("first", "")
+			f.write("second", test.unfinished)
+			f.write("one/result/needed_sources.json", "[]")
+			f.write("two/final", "")
+			f.write("two/result/programs.json", "{}")
+			if test.fails != "" {
+				f.write(test.fails, "")
+			}
+			in := f.in
+			in.Options = map[string]any{}
+			in.Programs = &Programs{Attempts: []string{"one", "two"}, Artifact: "artifact", Unfinished: []string{"first", "second"}}
+			if err := Attempt(&in, "output", os.Stderr); err != nil {
+				t.Fatal(err)
+			}
+			if log, err := os.ReadFile("log"); err != nil || string(log) != test.expected {
+				t.Errorf("got %q, %v", log, err)
+			}
+			if !artifact.Exists("output/final") {
+				t.Error("this isn't final")
+			}
+		})
+	}
+}
+
 func TestNeeded(t *testing.T) {
 	f := newFixture(t, "code")
 	f.write("narrowed/narrowed.json", `["a.c", "b.c", "x/1.c", "x/2.c"]`)
@@ -220,8 +268,29 @@ func TestNeeded(t *testing.T) {
 		Element: "e.bst", Narrowed: "narrowed", Attempts: append(f.attempts, "other"),
 		Configured: []string{"configure_sources", "configure_0", "configure_1"}, Times: []string{"convert_0.times"},
 	})
-	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c","configure_1, so each one configures it again: no"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]},"times":{"e.bst":["convert_0: 20 s from \"+ make\" to \"+ make install\"","convert_0: 25 s in total"]}}>`; err == nil || err.Error() != want {
+	if want := `NEEDED<{"attempts":{"e.bst":["configure_0: b a c d e and 1 others","attempt0: a.c","attempt1: dep.bst","other: b.c x/1.c x/2.c","configure_1, so each one configures it again: no"]},"configure_sources":{"e.bst":["a","b","c","d","e","f","version.h"]},"needed":{"e.bst":["dep.bst"]},"needed_later":{"e.bst":["dep.bst"]},"sources":{"e.bst":["a.c","x/*.c"]},"times":{"e.bst":["convert_0: 20 s from \"+ make\" to \"+ make install\"","convert_0: 25 s in total"]}}>`; err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
+	}
+}
+
+// TestNeededLater has elements that only some conversions of one that runs programs need.
+func TestNeededLater(t *testing.T) {
+	f := newFixture(t, "code")
+	for name, built := range map[string]string{
+		"configure_0": `["a.bst"]`, "programs_0": `["b.bst"]`, "programs_1": `["b.bst", "c.bst"]`,
+		"convert_0": `["a.bst", "b.bst", "c.bst", "d.bst"]`, "convert_1": `["a.bst", "b.bst", "c.bst", "d.bst", "e.bst"]`,
+	} {
+		f.write(name+"/built.json", built)
+	}
+	f.write("programs_1/final", "")
+	f.write("convert_1/final", "")
+	in := &NeededInputs{Attempts: []string{"programs_0", "programs_1", "convert_0", "convert_1"}, Configured: []string{"configure_0"}}
+	names, err := readNames("convert_1/built.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := in.onlyLater(names); err != nil || strings.Join(got, " ") != "d.bst e.bst" {
+		t.Errorf("got %q, %v", got, err)
 	}
 }
 

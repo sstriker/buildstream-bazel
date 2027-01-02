@@ -128,6 +128,10 @@ type Programs struct {
 	Identifiers string `json:"identifiers"`
 	// Asks is whether this only finds out which of these it takes, so isn't the last dry run.
 	Asks bool `json:"asks"`
+	// Unfinished is where to write what this did, if it asks for programs, and Continues what
+	// another dry run wrote there. It then only does the rest.
+	Unfinished string `json:"unfinished"`
+	Continues  string `json:"continues"`
 }
 
 // Failure is why an element can't be converted.

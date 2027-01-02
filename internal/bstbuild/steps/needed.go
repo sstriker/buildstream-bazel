@@ -40,7 +40,7 @@ func Needed(in *NeededInputs) error {
 	}
 	// Attempts also get sources that these don't turn out to need. Having the contents of one
 	// repeats the conversion if it gets edited.
-	var needed, elements []string
+	var needed, elements, later []string
 	if slices.ContainsFunc(in.Attempts, func(directory string) bool { return artifact.Exists(directory + "/needs_code") }) {
 		// The last one doesn't tell, as it had all sources.
 		needed = append(needed, kept...)
@@ -52,12 +52,18 @@ func Needed(in *NeededInputs) error {
 				return err
 			}
 			elements = append(elements, names...)
+			// The last one is that which has the result.
+			later = names
 		}
 		names, err := readNames(directory + "/result/used_sources.json")
 		if err != nil {
 			return err
 		}
 		needed = append(needed, names...)
+	}
+	later, err = in.onlyLater(later)
+	if err != nil {
+		return err
 	}
 	toConfigure := []string{}
 	for _, directory := range in.Configured {
@@ -91,6 +97,7 @@ func Needed(in *NeededInputs) error {
 		"attempts":          map[string][]string{name: asked},
 		"configure_sources": map[string][]string{name: slices.Concat(toConfigure[:0:0], sliceutil.SortedUnique(toConfigure))},
 		"needed":            map[string][]string{name: slices.Concat([]string{}, sliceutil.SortedUnique(elements))},
+		"needed_later":      map[string][]string{name: slices.Concat([]string{}, later)},
 		"times":             map[string][]string{name: slow},
 		"sources":           map[string][]string{name: slices.Concat([]string{}, patterns)},
 	})
@@ -98,6 +105,33 @@ func Needed(in *NeededInputs) error {
 		return err
 	}
 	return fmt.Errorf("NEEDED<%s>", data)
+}
+
+// onlyLater returns those of the elements that the last conversion needs which others didn't get:
+// attempts to configure the element, and to find out which programs it runs.
+func (in *NeededInputs) onlyLater(elements []string) ([]string, error) {
+	finals := 0
+	for _, directory := range slices.Backward(in.Attempts) {
+		if artifact.Exists(directory + "/final") {
+			finals++
+		}
+		if finals < 2 {
+			continue
+		}
+		names, err := readNames(directory + "/built.json")
+		if err != nil {
+			return nil, err
+		}
+		elements = slices.DeleteFunc(elements, func(name string) bool { return slices.Contains(names, name) })
+	}
+	for _, directory := range in.Configured {
+		names, err := readNames(directory + "/built.json")
+		if err != nil {
+			return nil, err
+		}
+		elements = slices.DeleteFunc(elements, func(name string) bool { return slices.Contains(names, name) })
+	}
+	return elements, nil
 }
 
 // repeated tells for which attempts it took another one, and some of what these asked for.

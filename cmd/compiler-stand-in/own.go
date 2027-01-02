@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -98,7 +99,7 @@ func (s *standIn) askFor(name string, maximum int) error {
 			list = "inspected"
 		}
 	}
-	if err := appendLines(s.state(list), name); err != nil {
+	if err := errors.Join(appendLines(s.state(list), name), s.stopCommand()); err != nil {
 		return err
 	}
 	return fmt.Errorf("needs a program that %d files get compiled for", len(recipes))

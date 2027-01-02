@@ -35,13 +35,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/artifact"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/binaries"
+	"github.com/sstriker/buildstream-bazel/internal/bstbuild/elsewhere"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/files"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/introspect"
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild/narrow"
@@ -78,9 +77,7 @@ type configuration struct {
 	before map[string]state
 	// contents has names of files that commands did more with than copying these.
 	contents map[string]bool
-	started  int64
-	// present has the names of files that aren't sources before that, by directory.
-	present map[string]string
+	others   *elsewhere.Files
 }
 
 // refusal is for elements that can't be configured separately.
@@ -133,9 +130,6 @@ func (c *configuration) execute() error {
 	if err := c.listElsewhere(); err != nil {
 		return err
 	}
-	if c.started, err = c.now(); err != nil {
-		return err
-	}
 	c.Log("Listed files")
 	failure := c.runCommands()
 	c.Log("Ran commands")
@@ -165,17 +159,13 @@ func (c *configuration) execute() error {
 	return c.write(changes, written)
 }
 
-// now returns the time according to the file system.
-func (c *configuration) now() (int64, error) {
-	name := c.Directory + "/started"
-	if err := os.WriteFile(name, nil, 0o644); err != nil {
-		return 0, err
-	}
-	info, err := os.Stat(name)
+func (c *configuration) listElsewhere() error {
+	buildRoot, err := c.Stage.Directory(c.Element.BuildRoot)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return info.ModTime().UnixNano(), nil
+	c.others, err = elsewhere.List(c.Stage.Root, c.Directory+"/started", "dev", "proc", "tmp", buildRoot)
+	return err
 }
 
 // stageDependencies adds the headers that an earlier attempt turned out to need, or that
@@ -353,90 +343,13 @@ func copyOf(data []byte) string {
 	return name
 }
 
-// elsewhere calls a function for all directories of the sandbox but the ones that commands
-// may change, with what these have.
-func (c *configuration) elsewhere(visit func(directory string, entries []fs.DirEntry) error) error {
-	skip := map[string]bool{}
-	for _, name := range []string{"/dev", "/proc", "/tmp", c.Element.BuildRoot} {
-		directory, err := c.Stage.Directory(name)
-		if err != nil {
-			return err
-		}
-		skip[c.Stage.Root+"/"+directory] = true
-	}
-	var walk func(directory string) error
-	walk = func(directory string) error {
-		entries, err := os.ReadDir(directory)
-		if err != nil {
-			return err
-		}
-		// Python stores what it compiled there.
-		entries = slices.DeleteFunc(entries, func(entry fs.DirEntry) bool { return entry.Name() == "__pycache__" })
-		if err := visit(directory, entries); err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if full := directory + "/" + entry.Name(); entry.IsDir() && !skip[full] {
-				if err := walk(full); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	return walk(c.Stage.Root)
-}
-
-func namesOf(entries []fs.DirEntry) string {
-	var names strings.Builder
-	for _, entry := range entries {
-		names.WriteString(entry.Name() + "\n")
-	}
-	return names.String()
-}
-
-// listElsewhere remembers which files there are that aren't sources.
-func (c *configuration) listElsewhere() error {
-	c.present = map[string]string{}
-	return c.elsewhere(func(directory string, entries []fs.DirEntry) error {
-		c.present[directory] = namesOf(entries)
-		return nil
-	})
-}
-
-// checkElsewhere refuses if commands changed files that are not sources. It doesn't matter if
-// one was there in the meantime, so this doesn't look at the times of directories.
+// checkElsewhere refuses if commands changed files that are not sources.
 func (c *configuration) checkElsewhere() error {
-	return c.elsewhere(func(directory string, entries []fs.DirEntry) error {
-		if names, ok := c.present[directory]; !ok || names != namesOf(entries) {
-			return refusal("commands change " + strings.TrimPrefix(directory, c.Stage.Root))
-		}
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			if err := c.checkTime(directory + "/" + entry.Name()); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (c *configuration) checkTime(full string) error {
-	info, err := os.Lstat(full)
-	if err != nil {
-		return err
+	changed, err := c.others.Changed()
+	if err == nil && changed != "" {
+		return refusal("commands change " + changed)
 	}
-	changed := info.ModTime().UnixNano()
-	// Other builds may add links to a file at the same time.
-	if status, ok := info.Sys().(*syscall.Stat_t); ok && status.Nlink == 1 {
-		changed = max(changed, status.Ctim.Nano())
-	}
-	if changed > c.started {
-		return refusal("commands change " + strings.TrimPrefix(full, c.Stage.Root))
-	}
-	return nil
+	return err
 }
 
 func (c *configuration) write(changes *Changes, written []string) error {

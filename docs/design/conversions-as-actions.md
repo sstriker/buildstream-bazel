@@ -476,6 +476,12 @@ element, only what it lists is an input, and the build fails if that isn't enoug
 Provide waits for all artifacts. So a project without that file can be built, but less of it
 at the same time.
 
+Of what an element needs, some may only be for the second of its conversions. The key
+`needed_later` lists these, and `update-needed -sources` finds them. The other steps then get
+just their interfaces. GCC links its libraries with glibc, for example, but runs on that of the
+seed. So an edit of a function in glibc doesn't repeat how GCC gets configured, or which programs
+it builds and runs.
+
 **CMake and Meson.** Their converters create targets, which take a repository rule. Actions
 just need to know what to compile and link, so there is a dry run of Ninja instead, as for Make.
 Both change the RPATH of files while they install these. Placeholders therefore have it as
@@ -513,8 +519,20 @@ libraries with that. The key `runs_programs` lists such elements. These have two
    that isn't part of the element. The same actions compile and link it: Distribute,
    Compile, Libraries and Link.
 2. The second one runs these programs. What it finds to compile and link refers to them, so
-   nothing gets compiled twice. It runs the same commands, so starts with all that the first
-   one asked for.
+   nothing gets compiled twice. It starts with all that the first one asked for, and continues
+   where that stopped.
+
+To continue, the second one needs the files that the first one wrote, with the times that Make
+compares. The first one also must not have drawn conclusions from a program that wasn't there: a
+`configure` script would find that the compiler doesn't work. So rather than fail, the stand-in
+ends the command of Make that runs such a program. Make then deletes its targets, and runs it
+again the next time. All of this is in an archive, which is 54 MB for GCC. The second conversion
+runs all commands from the beginning in these cases:
+
+- Something other than a command of Make needs such a program, or the function `shell` does.
+- Commands change files outside of the directory of the build and that of what gets installed.
+- It turns out that Make didn't run a command again that the first conversion stopped.
+- There are more than two conversions, which `program_rounds` tells. That is the case for glibc.
 
 Compiling what the second one found takes more than that compiler: GCC runs an assembler that
 another element provides. The key `compilers` tells what each compiler consists of, so those

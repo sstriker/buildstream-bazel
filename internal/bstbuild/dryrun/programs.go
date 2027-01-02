@@ -211,6 +211,9 @@ func (d *dryRun) convertPrograms() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if err := d.writeUnfinished(inspected); err != nil {
+		return false, err
+	}
 	wanted := needed
 	if needsPrograms {
 		linked, err := d.linkedPrograms()

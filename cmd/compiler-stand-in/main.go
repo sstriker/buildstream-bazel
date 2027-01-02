@@ -47,6 +47,8 @@
 //
 // It does so with the digests of recipes in state/needed_programs as well, for programs that
 // consist of many files, or that are compilers. Those in state/inspected only need an outline.
+// If the file stop exists, it then ends the command of Make that it runs for. The list of these
+// is state/stopped, while state/not_stopped has what isn't part of any.
 // A project that builds a compiler can use that
 // for its libraries. GCC runs cc1 and the like from the directory of the option -B, if there
 // are any. Such placeholders therefore are never replaced, but do what is described above.

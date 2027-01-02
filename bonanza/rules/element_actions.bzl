@@ -81,7 +81,10 @@ def _convert(ctx, tested, described = None):
     interfaces = [d.interface for d in dependencies.values() if d.interface]
     prebuilt = [d.artifact for d in dependencies.values() if not d.interface]
     artifacts = [d.artifact for d in dependencies.values()]
-    known = [dependencies[n].artifact for n in ctx.attr.needed if n in dependencies]
+
+    def needed_by(kind):
+        """Returns what is in needed.json for a kind of conversion."""
+        return ctx.attr.needed if kind in ["convert", "describe", "plan"] else [n for n in ctx.attr.needed if n not in ctx.attr.needed_later]
 
     def directory(kind):
         return ctx.actions.declare_directory("{}/{}".format(name, kind))
@@ -137,6 +140,10 @@ def _convert(ctx, tested, described = None):
 
     times = []
 
+    # What the first conversion of two did, for the other to continue. If there are more, each
+    # finds out more about the same commands, so none can.
+    unfinished = []
+
     def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False, others = [], compiler = None):
         """Runs a program until it has what it needs.
 
@@ -148,7 +155,7 @@ def _convert(ctx, tested, described = None):
         earlier = others + (programs.all_attempts if programs and programs.artifact else [])
         for i in range(count):
             has_all = always_ends and ctx.attr.discover and i == count - 1
-            needed = [n for n, d in dependencies.items() if d.interface] if has_all else ctx.attr.needed
+            needed = [n for n, d in dependencies.items() if d.interface] if has_all else needed_by(kind)
             given = []
             if i or earlier:
                 given = [directory("{}_given_{}".format(kind, i))]
@@ -169,6 +176,11 @@ def _convert(ctx, tested, described = None):
                     given,
                 )
             output = directory("{}_{}".format(kind, i))
+            if kind == "programs" and ctx.attr.program_rounds == 1:
+                unfinished.append(ctx.actions.declare_file("{}/{}_{}.unfinished".format(name, kind, i)))
+                left = unfinished[-1:]
+            else:
+                left = []
             times.append(ctx.actions.declare_file("{}/{}_{}.times".format(name, kind, i)))
             file = options("{}_inputs_{}".format(kind, i), {
                 "compiler": compiler.path if compiler else "",
@@ -194,17 +206,19 @@ def _convert(ctx, tested, described = None):
                     "artifact": programs.artifact.path if programs.artifact else "",
                     "asks": kind not in ["convert", "describe"],
                     "attempts": [a.path for a in programs.attempts],
+                    "unfinished": [f.path for f in unfinished] if not left else [],
                 },
                 "rootfs": rootfs,
                 "sources": sources.path if sources else "",
                 "times": times[-1].path,
+                "unfinished": left[0].path if left else "",
             })
             run(
                 kind.capitalize(),
                 ctx.file._convert_in_steps,
                 ["attempt", file.path, output.path],
-                [file] + ([sources] if sources else []) + given + result + configured + plan + ([compiler] if compiler else []) + inputs_of(programs) + interfaces + (artifacts if has_all else prebuilt + known) + ctx.files._rootfs,
-                [output, times[-1]],
+                [file] + ([sources] if sources else []) + given + result + configured + plan + ([compiler] if compiler else []) + inputs_of(programs) + (unfinished if not left else []) + interfaces + (artifacts if has_all else prebuilt + [dependencies[n].artifact for n in needed if n in dependencies]) + ctx.files._rootfs,
+                [output, times[-1]] + left,
                 tools = [program, ctx.file._git] + tools + integration,
                 environment = ctx.attr.environment,
             )
@@ -326,8 +340,8 @@ def _convert(ctx, tested, described = None):
         return [DefaultInfo(files = depset([output])), ElementDescriptionInfo(interface = interface)]
 
     # Headers are in interfaces, unless conversions needed more of an element.
-    def has_artifact(name):
-        return ctx.attr.discover or name in ctx.attr.needed or not dependencies[name].interface
+    def has_artifact(kind, name):
+        return ctx.attr.discover or name in needed_by(kind) or not dependencies[name].interface
 
     def compile_crates(prefix, compiler, common, libraries, objects, inputs):
         """Compiles crates, and returns what each group of each round wrote."""
@@ -360,6 +374,8 @@ def _convert(ctx, tested, described = None):
 
     def compile(prefix, compiler, converted, programs):
         """Compiles and links what a conversion found, and returns the artifact with that, and the objects."""
+        kind = prefix.removesuffix("_") or "convert"
+        headers = {n: d.artifact if has_artifact(kind, n) else d.interface for n, d in dependencies.items()}
         compiled = tested.converted if tested else []
         installed, libraries = directory(prefix + "installed"), directory(prefix + "libraries")
         groups = [directory("{}group_{}".format(prefix, i)) for i in range(ctx.attr.groups)]
@@ -374,9 +390,9 @@ def _convert(ctx, tested, described = None):
             "staged": compiler.names,
         }
         used = common | {
-            "artifacts": {n: (d.artifact if has_artifact(n) else d.interface).path for n, d in dependencies.items()},
+            "artifacts": {n: d.path for n, d in headers.items()},
         }
-        inputs = [complete] + own + converted + compiled + [d.artifact if has_artifact(n) else d.interface for n, d in dependencies.items()]
+        inputs = [complete] + own + converted + compiled + headers.values()
         file = options(prefix + "distribute_options", used)
         run(
             "Distribute",
@@ -618,6 +634,7 @@ _CONVERTED_ATTRS = (
         "runs_programs": attr.bool(doc = "Whether it runs programs that it builds itself, and that take long to compile."),
         "integrates": attr.bool(doc = "Whether integration commands run in its sandbox."),
         "needed": attr.string_list(doc = "Names of those in deps of which the interface doesn't suffice, and what else is in needed.json."),
+        "needed_later": attr.string_list(doc = "The ones of these that only the last conversion needs, so neither configuring the element nor finding the programs that it runs."),
         "needed_configure_sources": attr.string_list(doc = "Names of sources that commands which configure it need the contents of. It takes these another attempt as well."),
         "needed_sources": attr.string_list(doc = "Sources that conversions need the contents of, as names or patterns like src/*.c. It takes them another attempt to ask for one that this lacks."),
         "staging": attr.string(mandatory = True, doc = "The parts of the element about its sources."),
@@ -857,7 +874,7 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, assembled, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False, description = None):
+def action_build_file(name, element, assembled, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_later, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False, description = None):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
@@ -872,8 +889,9 @@ def action_build_file(name, element, assembled, base, artifact, compiler, enviro
       integrates: Whether integration commands run in its sandbox.
       modules: Names of repositories with programs that stage these.
       needed: Which elements it needs the artifact of, or None if that isn't known.
-      needed_configure_sources: Likewise, but for the commands that configure it.
-      needed_sources: Which sources its conversion needs the contents of, as far as that is known.
+      needed_later: The ones of these that only the last conversion needs.
+      needed_configure_sources: Which sources the commands that configure it need the contents of, as far as that is known.
+      needed_sources: Likewise, but for its conversion.
       own_compiler: Names of the elements that a compiler that it provides consists of, if any.
       prebuilt: The names of elements that have a prebuilt_element().
       program_rounds: How many conversions there are to find these, if runs_programs is set.
@@ -909,6 +927,7 @@ def action_build_file(name, element, assembled, base, artifact, compiler, enviro
                 "groups": groups,
                 "integrates": integrates,
                 "needed": needed or [],
+                "needed_later": needed_later,
                 "needed_configure_sources": needed_configure_sources,
                 "needed_sources": needed_sources,
                 "program_rounds": program_rounds,

@@ -55,6 +55,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sstriker/buildstream-bazel/internal/bstbuild"
@@ -109,6 +110,10 @@ type dryRun struct {
 	wanted map[string]string
 	// tools are those that generate code, which the stand-in takes the place of.
 	tools []string
+	// progress is for writing what this did, for another dry run to continue with, and
+	// unfinished is from the one that this continues after.
+	progress   *progress
+	unfinished unfinished
 }
 
 // refusal is why an element can't be converted this way.
@@ -175,6 +180,9 @@ func (d *dryRun) execute() error {
 		return err
 	}
 	d.Log("Read traces")
+	if continued, err := d.checkContinued(); !continued || err != nil {
+		return err
+	}
 	if converted, err := d.convertPrograms(); converted || err != nil {
 		return err
 	}
@@ -239,7 +247,7 @@ func (d *dryRun) runWithoutCompiling() error {
 		maps.DeleteFunc(d.narrowed, func(name string, _ bool) bool { return written[name] })
 		d.commands = d.commands[d.Options.Element.Configure:]
 	}
-	if err := d.stageStandIns(); err != nil {
+	if err := errors.Join(d.skipFinished(), d.stageStandIns()); err != nil {
 		return err
 	}
 	if d.Dependencies, err = introspect.FindDependencies(d.Build, d.Options); err != nil {
@@ -264,6 +272,9 @@ func (d *dryRun) runWithoutCompiling() error {
 	}
 	if d.Options.Tests {
 		d.commands = append(slices.Clone(d.commands), bstbuild.Tracked+"/ld/run-tests")
+	}
+	if err := d.watchProgress(); err != nil {
+		return err
 	}
 	return d.Record(d.commands, environment, d.sibling("build-tracer"), d.recording(), d.runTraced)
 }
@@ -358,18 +369,29 @@ func (d *dryRun) replaceTools(directory string, tools []string) ([]string, error
 
 // runTraced records what processes do as well. It is a [bstbuild.RunTraced].
 func (d *dryRun) runTraced(_ *bstbuild.Build, command string, environment map[string]string, directory string, wrapper []string, trace string) error {
+	index, err := strconv.Atoi(strings.TrimSuffix(trace, ".trace"))
+	if err != nil {
+		return err
+	}
+	if index == 0 {
+		if err := d.restoreProgress(); err != nil {
+			return err
+		}
+	}
 	last := len(wrapper) - 1
 	wrapper = slices.Concat(
 		wrapper[:last], []string{"--out-processes", "/tmp/" + strings.TrimSuffix(trace, ".trace") + ".processes"}, readLists, createLibraries, wrapper[last:])
 	if err := d.changeLibtool(libtoolSettings, libtoolSettings+libtoolLine); err != nil {
 		return err
 	}
-	err := d.Run(command, environment, directory, wrapper)
+	err = d.Run(command, environment, directory, wrapper)
 	if err != nil && d.Options.Programs != nil {
 		goesOn, otherErr := d.goesOn()
 		if goesOn {
 			d.Log("Going on after: %v", err)
 			err = nil
+		} else if d.progress != nil {
+			d.progress.failed = index
 		}
 		err = errors.Join(err, otherErr)
 	}
