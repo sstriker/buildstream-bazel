@@ -142,11 +142,11 @@ transition cleanly.
     for Cargo, and keep less of what has no rule.
   - Attempts that need more sources could continue after the previous one, as the second dry run
     of GCC does. So could those of elements with more than two dry runs (glibc).
-  - Have elements of the kind `bazel` replace those of GCC and glibc, if their conversions remain
-    too slow. They [work](docs/design/conversions-as-actions.md) in `@action_sdk`, but only with
-    the registered toolchain. This takes toolchains that consist of elements, a plugin for
-    BuildStream that has the kind, and support in `@converted_sdk`. The BUILD file could be one
-    that the converter wrote.
+  - Support elements of the kind `bazel` beyond `@action_sdk`, for projects that prefer their own
+    BUILD files for an element. They [work](docs/design/conversions-as-actions.md) there, but only
+    with the registered toolchain. This takes toolchains that consist of elements, a plugin for
+    BuildStream that has the kind, and support in `@converted_sdk`. GCC and glibc don't need it:
+    these stay converted.
   - Support projects that compile for another architecture, and use one toolchain where
     several have the same sources. See
     [`docs/design/toolchains.md`](docs/design/toolchains.md).
