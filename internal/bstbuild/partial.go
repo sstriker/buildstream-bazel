@@ -516,13 +516,14 @@ func (b *Build) addUses(result names, queue []string) {
 	}
 }
 
-// loads returns the libraries that programs got, by path, and the names of those that the
-// dynamic loader failed to load, given what it logs.
+// loads returns the libraries that programs got, by path, and the ones that the dynamic
+// loader failed to load, given what it logs. It looks for the latter in several directories
+// if these are just a name.
 func loads(log []byte) (paths, failed names) {
 	paths, failed = names{}, names{}
 	requested := names{}
 	for _, match := range loadedFile.FindAllSubmatch(log, -1) {
-		name := path.Base(string(match[1]))
+		name := string(match[1])
 		switch {
 		case len(match[3]) > 0:
 			paths[string(match[3])] = true
@@ -538,14 +539,38 @@ func loads(log []byte) (paths, failed names) {
 	return paths, failed.add(requested)
 }
 
+// matcher returns a function that tells whether a path in the sandbox can be one of these
+// libraries.
+func (n names) matcher(root string) func(string) bool {
+	// Most paths aren't, so don't look for symlinks in all.
+	candidates, resolved := names{}, names{}
+	for name := range n {
+		if strings.Contains(name, "/") {
+			candidates[path.Base(name)] = true
+			resolved[artifact.Follow(root, name)] = true
+		}
+	}
+	return func(full string) bool {
+		base := path.Base(full)
+		return n[base] || candidates[base] && resolved[artifact.Follow(root, full)]
+	}
+}
+
 // used returns the elements of which programs or libraries that are placeholders
 // got used by commands that run runs. Placeholders of libraries fail to load. The
 // sandbox can have others by that name, such as those of another C library.
 func (t *tracker) used(b *Build) names {
 	result := names{}
+	add := func(element, format string, arguments ...any) {
+		if a := b.Artifacts[element]; !result[element] && (a == nil || !a.Built) {
+			b.Log(format, arguments...)
+		}
+		result[element] = true
+	}
 	programs, _ := os.ReadFile(t.directory + "/used_programs")
 	for line := range strings.Lines(string(programs)) {
-		result[strings.TrimSpace(line)] = true
+		element := strings.TrimSpace(line)
+		add(element, "Needs %s, as a command ran one of its programs", element)
 	}
 	logs, _ := filepath.Glob(t.directory + "/loaded.*")
 	if len(logs) == 0 {
@@ -564,21 +589,25 @@ func (t *tracker) used(b *Build) names {
 			result[element] = true
 		}
 	}
-	for name, a := range b.Artifacts {
+	isFailed := failed.matcher(b.Stage.Root)
+	_ = b.everywhere(func(location, name string) error {
+		a := b.Artifacts[name]
 		if a.Interface == nil {
-			continue
+			return nil
 		}
+		prefix := strings.TrimRight(location, "/") + "/"
 		for file, kind := range a.Interface.Placeholders {
-			if (kind == "library" || kind == "link") && failed[path.Base(file)] {
-				result[name] = true
+			if (kind == "library" || kind == "link") && isFailed(prefix+file) {
+				add(name, "Needs %s, as a program loads %s", name, prefix+file)
 			}
 		}
 		for link := range a.Links {
-			if library.MatchString(link) && failed[path.Base(link)] {
-				result[name] = true
+			if library.MatchString(link) && isFailed(prefix+link) {
+				add(name, "Needs %s, as a program loads %s", name, prefix+link)
 			}
 		}
-	}
+		return nil
+	})
 	return result
 }
 

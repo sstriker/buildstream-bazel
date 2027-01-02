@@ -461,7 +461,10 @@ func (c *Conversion) allNeeded() (map[string]bool, error) {
 			return nil, err
 		}
 		for _, match := range placeholderMessage.FindAllSubmatch(data, -1) {
-			needed[string(match[1])] = true
+			if element := string(match[1]); !needed[element] {
+				c.Log("Needs %s, as a source includes a placeholder", element)
+				needed[element] = true
+			}
 		}
 	}
 	return needed, nil
@@ -487,6 +490,9 @@ func (c *Conversion) addFailedLinks(needed map[string]bool) error {
 		}
 		for _, name := range names {
 			for _, element := range libraries[name] {
+				if !needed[element] && !c.Artifacts[element].Built {
+					c.Log("Needs %s, as a link with %s failed", element, argument)
+				}
 				needed[element] = true
 			}
 		}

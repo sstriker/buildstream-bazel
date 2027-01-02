@@ -495,7 +495,7 @@ func (a *attempt) check(needed []string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("the interfaces of these don't suffice, while needed.json lacks them: %s", strings.Join(missing, ", "))
+	return fmt.Errorf("the interfaces of these don't suffice, while needed.json lacks them: %s\n%s", strings.Join(missing, ", "), a.messages)
 }
 
 // needsCode returns whether having all code could solve that the conversion failed.

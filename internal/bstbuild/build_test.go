@@ -230,8 +230,22 @@ func TestLoads(t *testing.T) {
 	9:	file=libc.so.6 [0];  generating link map
 	9:	file=/opt/libempty.so [0];  dynamically loaded by perl [0]
 `))
-	if !reflect.DeepEqual(paths, names{"/lib/libc.so.6": true}) || !reflect.DeepEqual(failed, names{"libempty.so": true}) {
+	if !reflect.DeepEqual(paths, names{"/lib/libc.so.6": true}) || !reflect.DeepEqual(failed, names{"/opt/libempty.so": true}) {
 		t.Errorf("programs loaded %v, and failed to load %v", paths, failed)
+	}
+}
+
+func TestFailedLibraries(t *testing.T) {
+	root := t.TempDir()
+	check(t, os.MkdirAll(root+"/usr/lib", 0o755))
+	check(t, os.Symlink("usr/lib", root+"/lib"))
+	isFailed := names{"libname.so": true, "/lib/gconv/A.so": true}.matcher(root)
+	for name, expected := range map[string]bool{
+		"/usr/lib/libname.so": true, "/other/libname.so": true, "/usr/lib/gconv/A.so": true, "/other/usr/lib/gconv/A.so": false, "/usr/lib/B.so": false,
+	} {
+		if isFailed(name) != expected {
+			t.Errorf("%s doesn't result in %t", name, expected)
+		}
 	}
 }
 
