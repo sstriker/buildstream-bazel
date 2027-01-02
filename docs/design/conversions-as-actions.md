@@ -372,7 +372,7 @@ this should first be discussed with those who develop Bonanza.
   can be there sooner.
 - **Repository rules that request outputs of targets.** Makes the loading phase depend on
   actions, which neither Bazel nor Bonanza has. [BUILD files from actions](build-files-from-actions.md)
-  proposes a limited form of this for Bonanza.
+  describes a limited form of this for Bonanza.
 - **One action per element, with a cache of its own** for objects. The action can't be
   reproduced elsewhere from its inputs, and others don't get to use the cache.
 - **Two builds**, the first of which writes the BUILD files for the second. That is how
@@ -589,9 +589,9 @@ The BUILD files of the first two are the same. To update all eight takes 70 to 9
 nothing is cached, 45 s after an edit of a makefile of xz, and 3 s if nothing changed. What is
 left:
 
-- **Bonanza.** The tool makes this take two builds, so it isn't meant for Bonanza.
-  [BUILD files from actions](build-files-from-actions.md) has a proposal to use the output of
-  these conversions in the same build.
+- **Bonanza.** The tool makes this take two builds, so it isn't meant for Bonanza, which can use
+  the output of these conversions in the same build. See
+  [BUILD files from actions](build-files-from-actions.md).
 - **Compilers.** `sdk_toolchain()` is a repository rule that needs the whole build of a compiler.
   The ones of `@action_sdk` have to be usable as toolchains of these targets.
 - **Other converters.** Those for CMake, Meson, Cargo and Python have yet to get such actions.

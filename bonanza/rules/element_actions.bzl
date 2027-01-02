@@ -8,6 +8,8 @@ a whole. In return, the files that an element consists of are no targets.
 See docs/design/conversions-as-actions.md.
 """
 
+load("@bst_settings//:settings.bzl", "SINGLE_BUILD_PLATFORM")
+
 BstElementInfo = provider(
     doc = "What others can use of an element.",
     fields = {
@@ -724,6 +726,56 @@ requested_sources = rule(
     },
 )
 
+def _assembled_element_impl(ctx):
+    info = ctx.attr.actions[BstElementInfo]
+    return [
+        DefaultInfo(files = depset([ctx.file.artifact])),
+        BstElementInfo(
+            artifact = ctx.file.artifact,
+            attempts = info.attempts,
+            configured = info.configured,
+            interface = info.interface,
+            steps = info.steps,
+            times = info.times,
+        ),
+    ]
+
+assembled_element = rule(
+    implementation = _assembled_element_impl,
+    doc = """A converted_element() with the artifact that targets of its BUILD files make up.
+
+If BUILD files come from actions of the same build, other conversions use this one. That way
+nothing gets compiled twice.""",
+    attrs = {
+        "actions": attr.label(mandatory = True, providers = [BstElementInfo], doc = "The converted_element(), which doesn't compile anything for this."),
+        "artifact": attr.label(mandatory = True, allow_single_file = True, doc = "The artifact that its bst_element() has."),
+    },
+)
+
+def _description_for_repository_impl(ctx):
+    return [DefaultInfo(files = ctx.attr.description[DefaultInfo].files)]
+
+def _build_settings_impl(_settings, _attr):
+    return {
+        "//command_line_option:dynamic_mode": "off",
+        "//command_line_option:host_platform": SINGLE_BUILD_PLATFORM,
+        "//command_line_option:platforms": SINGLE_BUILD_PLATFORM,
+    }
+
+# Repositories have no configuration. This gives what they use the same one as the build.
+_build_settings = transition(
+    implementation = _build_settings_impl,
+    inputs = [],
+    outputs = ["//command_line_option:" + name for name in ["dynamic_mode", "host_platform", "platforms"]],
+)
+
+description_for_repository = rule(
+    implementation = _description_for_repository_impl,
+    cfg = _build_settings,
+    doc = "A described_element() that a stored_description() refers to.",
+    attrs = {"description": attr.label(mandatory = True, doc = "The described_element().")},
+)
+
 def _action_elements_impl(rctx):
     for name, build_file in rctx.attr.build_files.items():
         rctx.file(name + "/BUILD.bazel", build_file)
@@ -805,12 +857,13 @@ def _uses_cargo(element):
         return False
     return bool([s for s in element["sources"] if s["kind"] in ["cargo", "cargo2"]] or [c for c in element["commands"] if "cargo" in c])
 
-def action_build_file(name, element, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False, description = None):
+def action_build_file(name, element, assembled, base, artifact, compiler, environment, groups, integrates, modules, needed, needed_configure_sources, needed_sources, own_compiler, prebuilt, program_rounds, runs_programs, sources, tests = False, description = None):
     """Returns the BUILD file of an element for action_elements().
 
     Args:
       name: Its name, such as components/libpng.bst.
       element: The element, in the format of resolve.py.
+      assembled: The names of elements that have an assembled_element().
       base: What canonical labels of repositories of the project start with.
       artifact: Label of the BUILD file of its artifact().
       compiler: Names of the elements that its compiler consists of, or None if that isn't known.
@@ -838,7 +891,7 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
         rule = "combined_element"
         dependencies = {d: None for _, names in element["layout"] for d in names}
         attributes |= {
-            "deps": {_target(d): d for d in dependencies},
+            "deps": {_artifact_target(d, assembled): d for d in dependencies},
             "element": json.encode({key: value for key, value in element.items() if key != "sources" or element["type"] != "build"}),
             "element_name": name,
             "environment": environment,
@@ -882,9 +935,29 @@ def action_build_file(name, element, base, artifact, compiler, environment, grou
         }
     return """load("@bonanza_rules//:element_actions.bzl", "{}")\n\n{}""".format(rule, _call(rule, attributes))
 
-def action_target(name):
-    """Returns the label of an element in @action_sdk."""
-    return "@action_sdk" + _target(name)
+def action_target(name, assembled = []):
+    """Returns the label of an element in @action_sdk, given the names of those with an assembled_element()."""
+    return "@action_sdk" + _artifact_target(name, assembled)
+
+def _artifact_target(name, assembled):
+    return "//{}:assembled".format(_package(name)) if name in assembled else _target(name)
+
+def assembled_build_file(name, artifact):
+    """Returns the addition to a BUILD file with a converted_element() for the assembled_element()."""
+    return """\nload("@bonanza_rules//:element_actions.bzl", "assembled_element")\n\n""" + _call("assembled_element", {
+        "name": "assembled",
+        "actions": _target(name),
+        "artifact": artifact,
+        "visibility": ["//visibility:public"],
+    })
+
+def repository_description_build_file(name):
+    """Returns the addition to a BUILD file with a described_element() for the description_for_repository()."""
+    return """\nload("@bonanza_rules//:element_actions.bzl", "description_for_repository")\n\n""" + _call("description_for_repository", {
+        "name": "description",
+        "description": _target(name),
+        "visibility": ["//visibility:public"],
+    })
 
 def filter_description_build_file(name, element, filtered):
     """Returns the BUILD file with the described_filter() of a filter element, given what it filters."""

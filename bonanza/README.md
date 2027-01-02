@@ -248,9 +248,14 @@ rules. These can run programs that other targets build, so don't need any whole 
 again.
 
 `@converted_sdk` can use BUILD files from such conversions, so that it doesn't need whole builds
-either. `update-descriptions` stores these in a directory that `descriptions` of `bst.project()`
-refers to. This only works with Bazel so far. See
-[the design](../docs/design/conversions-as-actions.md#stored-build-files).
+either. There are two ways, both for elements that use Autotools or Make:
+
+- **With Bonanza, in one build.** Set `single_build_platform` of `bst.project()` to the platform
+  that `.bazelrc` has. This needs a version of Bonanza in which labels of repository rules can refer
+  to targets. See [the design](../docs/design/build-files-from-actions.md).
+- **With Bazel, in two.** `update-descriptions` stores the BUILD files in a directory that
+  `descriptions` of `bst.project()` refers to. See
+  [the design](../docs/design/conversions-as-actions.md#stored-build-files).
 
 `@assembled_sdk` has what each element installs, put together from its converted targets, for
 example `@assembled_sdk//bootstrap/base-sdk/flex`. If something that an element installs has no

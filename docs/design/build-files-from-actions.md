@@ -1,7 +1,7 @@
-# BUILD files from actions: the gap, and a proposal
+# BUILD files from actions: the gap, and how Bonanza can close it
 
-Status: a proposal for Bonanza. Nothing of it is implemented, apart from the parts that
-[What exists](#what-exists) lists.
+Status: implemented on a branch of a fork of Bonanza, and not proposed to Bonanza yet. See
+[What exists](#what-exists).
 
 The goal is to run one command on a BuildStream project, and to get a build in which each
 library and program is a target and each file compiles by itself. An edit then repeats little, and
@@ -33,7 +33,7 @@ Without that, each way to convert a project lacks something:
 | Repository rules that build tools in small steps | yes | yes | yes | **no** |
 | Conversions as actions (`@action_sdk`) | yes | yes | **no** | yes |
 | [Stored BUILD files](conversions-as-actions.md#stored-build-files) | **no** | yes | yes |**no** |
-| [This proposal](#proposal-a-repository-that-is-the-output-of-a-target) | yes | yes | yes | yes, see [Configuration](#configuration) |
+| [This design](#labels-of-repository-rules-can-refer-to-targets) | yes | yes | yes | yes, see [Configuration](#configuration) |
 
 ## `repository_ctx.build()`
 
@@ -47,40 +47,44 @@ of their outputs. It is enough, but allows far more than this needs:
 - **Everywhere.** Any module that has a repository rule can make loading a package build
   something, without its users noticing.
 
-## Proposal: a repository that is the output of a target
+## Labels of repository rules can refer to targets
+
+Repository rules already have attributes that take the label of a BUILD file, or of a directory
+with files. These labels can only refer to source files. Here, they can also refer to a target:
 
 ```python
-output_repository(
-    name = "description_components_jq",
-    target = "@described_sdk//components/jq:description",
+http_archive(
+    name = "jq",
+    build_file = "@described_sdk//components/jq:build_file",
+    urls = [...],
 )
 ```
 
-The target has to have a single output, which is a directory. Its contents are the contents of
-the repository. There is no implementation function, so nothing else can happen.
+If the rule reads a label and there is no source file with that name, Bonanza builds the target,
+and puts its output where the source file would be. The target must have a single output, which can
+be a directory. There is no new function, and existing rules such as `http_archive()` and
+`git_repository()` need no changes.
 
-This is what "refer to the BUILD file by label" comes down to. The label is that of the action's
-output, and the repository is what gives it a place that packages can be loaded from.
-
-| | `build()` | `output_repository()` |
+| | `build()` | A label in an attribute |
 |---|---|---|
-| What gets built | Whatever the function asks for | One target, that the declaration names |
+| What gets built | Whatever the function asks for | Only what attributes name |
 | Known before anything runs | No | Yes, so tools can list all of these |
 | Output can lead to further requests | Yes | No |
-| Commands that run | Any, in the repository rule | None. All work is in actions |
-| Times that loading waits for actions | No limit | At most once per declared repository |
+| Needs new rules | Yes | No |
 
-Module extensions declare these, like any other repository. An extension gets evaluated before
-there are any targets, so the set of repositories can't depend on what gets built.
+Labels that a rule computes itself still refer to source files only. So do those of module
+extensions: an extension gets evaluated before there are any targets, so the set of repositories
+can't depend on what gets built.
 
 ### Use by conversions
 
-`described_element()` already is an action that yields such a directory. So for each element:
+`described_element()` is an action that yields a directory with all that the BUILD files of an
+element get made from. The `stored_description()` of the element has a label for it:
 
 ```
-sources of jq ─┐
-               ├─> conversion ─> output_repository ─> cc_library(), cc_binary() ─> artifact of jq
-artifact of flex ┘   (action)                                  (actions)
+sources of jq ────┐
+                  ├─> conversion ─> stored_description() ─> cc_library(), cc_binary() ─> artifact of jq
+artifact of flex ─┘    (action)        (repository)                 (actions)
 ```
 
 The artifact of flex comes from its own converted targets, in the same way. So the program
@@ -90,9 +94,11 @@ second one.
 ### Configuration
 
 A repository is the same for all configurations, so its target needs a fixed one: that with the
-default of each build setting. A build that changes such a setting, for example with `--copt`,
-compiles tools once for conversions and once for itself. Others compile everything once. This
-is also what `build()` would have to do.
+default of each build setting. These defaults don't include a platform. `description_for_repository()`
+therefore has a transition that sets the options that our `.bazelrc` sets. As configurations only
+consist of what differs from the defaults, this is the same configuration as that of the build,
+and everything compiles once. A build with other options, such as `--copt`, compiles tools once for
+conversions and once for itself.
 
 ### Cycles
 
@@ -101,7 +107,7 @@ need attention:
 
 - **Toolchains.** Building any target that needs a toolchain first loads all packages with
   registered ones. So `toolchain()` declarations have to be in ordinary repositories. What they
-  refer to only gets loaded if it is selected, so that can be in an `output_repository()`.
+  refer to only gets loaded if it is selected, so that can come from a target.
 - **Compilers.** GCC needs a compiler to be converted. Projects start from one that they
   download, so each stage only depends on the one before.
 
@@ -117,25 +123,28 @@ similar flag would suit Bonanza, so that projects can rule this out.
 
 ## What exists
 
-- **The conversion as an action, and rules that read its output.** With plain Bazel, a tool stores
-  what the actions yield. For eight small elements, this needs no whole builds, and the
-  BUILD files are the same as those of repository rules. An `output_repository()` would have
-  the same directory as what is stored.
-- **`repository_ctx.build()`**, on a branch of a fork, as an experiment. `output_repository()` can
-  be a few lines of Starlark on top of that. That suffices to try the proposal, without having
-  `build()` in the result.
+- **Labels that refer to targets**, on the branch `claude/targets-in-repository-rules` of
+  `sstriker/bonanza`, with tests.
+- **Rules that use this.** `single_build_platform` of `bst.project()` turns it on. It is off by
+  default, as plain Bazel can't do it. There, `update-descriptions` stores what the actions yield,
+  see [stored BUILD files](conversions-as-actions.md#stored-build-files).
 
-What nobody tried yet: conversions whose tools come from converted targets instead of
-`@action_sdk`, and compilers in such a repository.
+Limits:
+
+- Only elements that `@described_sdk` supports: those with Autotools and Make. Others still get
+  converted by repository rules, which build tools as a whole.
+- Elements that run what they compile during their own conversion have steps without a target. Other
+  conversions use those of `@action_sdk`, so their files compile twice if they also get built as
+  targets.
+- The toolchain of a converted target needs its compiler when it gets loaded. Unless that is a
+  download, it gets built as a whole.
 
 ## Alternatives
 
-- **`repository_ctx.build()` with labels from attributes only.** This makes what gets built
-  known in advance, but leaves rules free to run it. It is the choice if other projects turn
-  out to need commands between the action and the repository. These can be actions as well, so
-  there is no example of that yet.
-- **A single generated BUILD file**, instead of a repository. It can't bring other files, like
-  generated headers, and the package would have sources in one place and targets in another.
+- **`repository_ctx.build()`**, see above.
+- **`output_repository(name, target)`**, a repository that consists of the output of a target. This
+  was the first version of this design. It is a new function for what labels can express, and
+  can't combine a generated BUILD file with downloaded sources.
 - **`map_directory()`.** Has an action per file, but no targets. It makes `@action_sdk` better,
   and doesn't close this gap.
 - **Have the client download outputs**, and use stored BUILD files. This takes two commands.
@@ -143,5 +152,4 @@ What nobody tried yet: conversions whose tools come from converted targets inste
 ## To decide
 
 - Whether Bonanza should have a way from actions back to loading at all.
-- If so, whether `output_repository()` is enough, or other users need `build()`.
 - Whether it takes a flag to allow it, or one to disallow it.

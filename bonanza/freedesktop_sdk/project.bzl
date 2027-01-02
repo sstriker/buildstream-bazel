@@ -155,6 +155,9 @@ COMMON_COPTS = {copts}
 RUST_COMPILER = {rust}
 RUST_COMPILER_PARTS = {rust_parts}
 
+# The platform that builds are for, if BUILD files come from actions of the same build.
+SINGLE_BUILD_PLATFORM = {platform}
+
 # Names of compilers, by the element that they are named after.
 STAGES = {stages}
 
@@ -175,6 +178,7 @@ def _project_settings_impl(rctx):
     order = [name for name in lock["order"] if lock["elements"][name].get("type") == "build"]
     rctx.file("settings.bzl", _SETTINGS.format(
         copts = repr(_common_flags(lock)),
+        platform = repr(rctx.attr.single_build_platform),
         rust = repr(rctx.attr.rust_compiler),
         rust_parts = repr(rctx.attr.rust_compiler_parts),
         stages = repr({name: artifact_name(name).removeprefix("artifact_") for name in order}),
@@ -200,6 +204,7 @@ project_settings = repository_rule(
         "needed": attr.label(),
         "rust_compiler": attr.string(),
         "rust_compiler_parts": attr.string_list(),
+        "single_build_platform": attr.string(),
         "whole": attr.string_list(),
     },
 )
@@ -216,6 +221,7 @@ _project = tag_class(
         "rust_compiler": attr.string(doc = "The element that has the Rust compiler."),
         "rust_compiler_parts": attr.string_list(doc = "Elements that it needs to run, without directories or .bst."),
         "sha256": attr.string(),
+        "single_build_platform": attr.label(doc = "The value of --platforms and --host_platform. With this, a single build both converts elements and builds them as a target per library and program, without building any as a whole. Only Bonanza can do that, as BUILD files then come from actions. This takes the place of descriptions."),
         "strip_prefix": attr.string(),
         "targets": attr.string_list(doc = "Elements to build, including what these need. The default is what BuildStream builds."),
         "urls": attr.string_list(),
@@ -267,6 +273,7 @@ def _bst_impl(mctx):
         needed = project.needed,
         rust_compiler = project.rust_compiler,
         rust_compiler_parts = project.rust_compiler_parts,
+        single_build_platform = str(project.single_build_platform) if project.single_build_platform else "",
         whole = [element.name for element in changes if element.whole],
     )
 
