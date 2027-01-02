@@ -77,7 +77,10 @@ type AttemptInputs struct {
 	Discover bool `json:"discover"`
 	// Previous has the outputs of earlier attempts, and Given that of Provide.
 	Previous []string `json:"previous"`
-	Given    string   `json:"given"`
+	// Unless has those of attempts to describe the element with another program. This one is
+	// for if that couldn't.
+	Unless []string `json:"unless"`
+	Given  string   `json:"given"`
 	// Configured has the outputs of attempts to configure the element, for dry-run-element.
 	Configured []string `json:"configured"`
 	// Programs is for elements that run programs of their own, see the package dryrun. The
@@ -110,6 +113,12 @@ func Final(attempts []string) string {
 		}
 	}
 	return ""
+}
+
+// isDescribed returns whether one of the attempts has all that [Describe] needs.
+func isDescribed(attempts []string) bool {
+	final := Final(attempts)
+	return final != "" && artifact.Exists(final+"/result/interface/complete")
 }
 
 func writeEmpty(name string) error {
@@ -150,7 +159,7 @@ func Attempt(in *AttemptInputs, output string, log *os.File) error {
 	if err := os.MkdirAll(output, 0o755); err != nil {
 		return err
 	}
-	if Final(in.Previous) != "" {
+	if Final(in.Previous) != "" || isDescribed(in.Unless) {
 		return writeEmpty(output + "/skipped")
 	}
 	root, err := os.Getwd()

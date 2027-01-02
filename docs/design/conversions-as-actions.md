@@ -489,10 +489,11 @@ just their interfaces. GCC links its libraries with glibc, for example, but runs
 seed. So an edit of a function in glibc doesn't repeat how GCC gets configured, or which programs
 it builds and runs.
 
-**CMake and Meson.** Their converters create targets, which take a repository rule. Actions
-just need to know what to compile and link, so there is a dry run of Ninja instead, as for Make.
-That finds out what these converters read from `build.ninja` already, without running Ninja, so
-actions should use them as well.
+**CMake, Meson and Python.** These have converters that ask the build system what it would
+build, and read `build.ninja` without running Ninja. They create targets, so this is what
+[BUILD files from actions](#stored-build-files) use. `@action_sdk` has no targets, and just needs to
+know what to compile and link. So there, and for an element that its converter refuses, there is a
+dry run of Ninja, as for Make.
 Both change the RPATH of files while they install these. Placeholders therefore have it as
 well, and Link does the same to the actual files.
 
@@ -667,6 +668,12 @@ use Autotools or Make, such as jq, xz and file:
 | Targets per library and program | yes | yes | no |
 | After an edit of one file of xz | 13 processes, 2.3 s | 13 processes, 1.8 s | 52 processes, 22 s |
 
+Elements that use CMake, Meson or Python get described by their own converter, in the same actions.
+For the seven in the local test, which include brotli, libsrtp and MarkupSafe, the output is the
+same as that of repository rules. None of these runs Ninja. If the converter refuses an element, or
+can't tell what it installs, further actions do a dry run for its interface. Otherwise these do
+nothing.
+
 The BUILD files of the first two are the same. To update all eight takes 70 to 90 s if
 nothing is cached, 45 s after an edit of a makefile of xz, and 3 s if nothing changed. What is
 left:
@@ -676,7 +683,7 @@ left:
   [BUILD files from actions](build-files-from-actions.md).
 - **Compilers.** `sdk_toolchain()` is a repository rule that needs the whole build of a compiler.
   The ones of `@action_sdk` have to be usable as toolchains of these targets.
-- **Other converters.** Those for CMake, Meson, Cargo and Python have yet to get such actions.
+- **Cargo.** Its converter has yet to get such an action.
 - **Size.** What a build generates without a rule for it is stored as it is, which takes 17 MB
   for file.
 - What [differs from BuildStream](../../bonanza/README.md#differences-with-what-buildstream-builds)

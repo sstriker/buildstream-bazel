@@ -84,7 +84,7 @@ def _convert(ctx, tested, described = None):
 
     def needed_by(kind):
         """Returns what is in needed.json for a kind of conversion."""
-        return ctx.attr.needed if kind in ["convert", "describe", "plan"] else [n for n in ctx.attr.needed if n not in ctx.attr.needed_later]
+        return ctx.attr.needed if kind in ["convert", "describe", "fallback", "plan"] else [n for n in ctx.attr.needed if n not in ctx.attr.needed_later]
 
     def directory(kind):
         return ctx.actions.declare_directory("{}/{}".format(name, kind))
@@ -144,12 +144,13 @@ def _convert(ctx, tested, described = None):
     # finds out more about the same commands, so none can.
     unfinished = []
 
-    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False, others = [], compiler = None):
+    def attempts(kind, count, program, converter, sources, settings, tools, configured = [], plan = [], integration = [], programs = None, always_ends = False, others = [], compiler = None, unless = []):
         """Runs a program until it has what it needs.
 
         With always_ends, the last attempt has all artifacts, whether it needs them or not.
         If earlier ones didn't suffice, more edits repeat it, but the element does get built.
-        The first one gets what others asked for, which are attempts to do the same.
+        The first one gets what others asked for, which are attempts to do the same. None of
+        them do anything if those in unless described the element.
         """
         result = []
         earlier = others + (programs.all_attempts if programs and programs.artifact else [])
@@ -167,12 +168,13 @@ def _convert(ctx, tested, described = None):
                     "git_description": git[0].path if git else "",
                     "git_repository": git[1].path if git else "",
                     "previous": [r.path for r in result],
+                    "unless": [u.path for u in unless],
                 })
                 run(
                     "Provide",
                     ctx.file._convert_in_steps,
                     ["provide", file.path, given[0].path],
-                    [file, complete] + git + earlier + result + (artifacts if ctx.attr.discover else []),
+                    [file, complete] + git + earlier + unless + result + (artifacts if ctx.attr.discover else []),
                     given,
                 )
             output = directory("{}_{}".format(kind, i))
@@ -212,12 +214,13 @@ def _convert(ctx, tested, described = None):
                 "sources": sources.path if sources else "",
                 "times": times[-1].path,
                 "unfinished": left[0].path if left else "",
+                "unless": [u.path for u in unless],
             })
             run(
                 kind.capitalize(),
                 ctx.file._convert_in_steps,
                 ["attempt", file.path, output.path],
-                [file] + ([sources] if sources else []) + given + result + configured + plan + ([compiler] if compiler else []) + inputs_of(programs) + (unfinished if not left else []) + interfaces + (artifacts if has_all else prebuilt + [dependencies[n].artifact for n in needed if n in dependencies]) + ctx.files._rootfs,
+                [file] + ([sources] if sources else []) + given + result + unless + configured + plan + ([compiler] if compiler else []) + inputs_of(programs) + (unfinished if not left else []) + interfaces + (artifacts if has_all else prebuilt + [dependencies[n].artifact for n in needed if n in dependencies]) + ctx.files._rootfs,
                 [output, times[-1]] + left,
                 tools = [program, ctx.file._git] + tools + integration,
                 environment = ctx.attr.environment,
@@ -257,18 +260,19 @@ def _convert(ctx, tested, described = None):
             **integration
         )
 
-    def convert(kind, programs):
+    def convert(kind, programs, tests = False, unless = []):
         return attempts(
             kind,
             _CONVERT_ATTEMPTS_OF_COMPILERS if ctx.attr.runs_programs else _CONVERT_ATTEMPTS,
             ctx.file._dry_run,
             [f for f in ctx.files._convert_tools if f.basename == "compiler-stand-in"][0],
             narrowed,
-            settings | {"tests": bool(tested), "units": True},
+            settings | {"tests": tests, "units": True},
             ctx.files._convert_tools,
             configured,
             programs = programs,
             always_ends = True,
+            unless = unless,
             **integration
         )
 
@@ -306,35 +310,42 @@ def _convert(ctx, tested, described = None):
         )
 
         # There are rules for what generates code. That doesn't run without its input.
-        narrowed = narrow("narrowed", digest = True, list_code = True)
+        of_build_system = ctx.file.converter
+        narrowed = narrow("description_sources", digest = True, list_code = not of_build_system)
         converted = attempts(
             "describe",
             _CONVERT_ATTEMPTS,
-            ctx.file._dry_run,
-            [f for f in ctx.files._describe_tools if f.basename == "compiler-stand-in"][0],
+            ctx.file._introspect if of_build_system else ctx.file._dry_run,
+            of_build_system or [f for f in ctx.files._describe_tools if f.basename == "compiler-stand-in"][0],
             narrowed,
             {"element": element} | json.decode(ctx.attr.repository),
-            ctx.files._describe_tools,
-            configured,
+            [of_build_system] if of_build_system else ctx.files._describe_tools,
+            [] if of_build_system else configured,
             always_ends = True,
-            others = tested.converted,
+            others = [] if of_build_system else tested.converted,
             compiler = compiler,
             **integration
         )
+
+        # The converter knows what to build without running Ninja. That only has to happen if it
+        # refuses the element, or doesn't know what that installs.
+        described_sources, narrowed = narrowed, tested.narrowed
+        fallback = convert("fallback", None, unless = converted) if of_build_system else []
         output, interface = directory("description"), directory("interface")
         file = options("description_options", {
             "attempts": [c.path for c in converted],
             "compiler": compiler.path,
             "element": json.decode(ctx.attr.made_from),
-            "narrowed": narrowed.path,
-            "interface": described.interface.path,
+            "fallback": [f.path for f in fallback],
+            "narrowed": described_sources.path,
+            "interface": "" if fallback else described.interface.path,
             "interface_output": interface.path,
         })
         run(
             "Description",
             ctx.file._convert_in_steps,
             ["describe", file.path, output.path],
-            [file, compiler, described.interface, narrowed] + converted,
+            [file, compiler, described_sources] + converted + (fallback or [described.interface]),
             [output, interface],
         )
         return [DefaultInfo(files = depset([output])), ElementDescriptionInfo(interface = interface)]
@@ -458,7 +469,7 @@ def _convert(ctx, tested, described = None):
     if programs:
         # The one that it builds can use others, such as the assembler.
         compiler = compiler_of("own_sandbox", ctx.attr.compiler + ctx.attr.used_by_own_compiler)
-    converted = convert("convert", programs)
+    converted = convert("convert", programs, tests = bool(tested))
     interface = None
     if not tested:
         interface = directory("interface")
@@ -665,13 +676,15 @@ Rules like cc_library() can't come from actions. So the result is for a later bu
 which it's what the repository of the element gets, instead of converting it while loading.
 The other attributes are those of the converted_element().""",
     attrs = _CONVERTED_ATTRS | {
+        "converter": attr.label(cfg = "exec", allow_single_file = True, doc = "The converter for the build system of the element, if there is one that can tell what it would build. Otherwise there is a dry run."),
         "described_deps": attr.label_keyed_string_dict(providers = [ElementDescriptionInfo], doc = "Those in deps that have such a target as well, with their names."),
         "element_actions": attr.label(mandatory = True, providers = [BstElementInfo], doc = "The converted_element()."),
         "inspected": attr.string(mandatory = True, doc = "What inspect-compiler needs to know about the element, as JSON."),
         "made_from": attr.string(mandatory = True, doc = "The element that stored_description() compares it with, as JSON."),
-        "repository": attr.string(mandatory = True, doc = "Options of dry-run-element about the repository, as JSON."),
+        "repository": attr.string(mandatory = True, doc = "Options of the conversion about the repository, as JSON."),
         "_describe_tools": _tool("//:describe_tools"),
         "_inspect_tools": _tool("//:inspect_tools"),
+        "_introspect": _tool("@converter_tools//:bin/introspect-element", allow_single_file = True),
     },
 )
 
@@ -751,7 +764,7 @@ def _assembled_element_impl(ctx):
             artifact = ctx.file.artifact,
             attempts = info.attempts,
             configured = info.configured,
-            interface = info.interface,
+            interface = ctx.attr.description[ElementDescriptionInfo].interface if ctx.attr.description else info.interface,
             steps = info.steps,
             times = info.times,
         ),
@@ -766,6 +779,7 @@ nothing gets compiled twice.""",
     attrs = {
         "actions": attr.label(mandatory = True, providers = [BstElementInfo], doc = "The converted_element(), which doesn't compile anything for this."),
         "artifact": attr.label(mandatory = True, allow_single_file = True, doc = "The artifact that its bst_element() has."),
+        "description": attr.label(providers = [ElementDescriptionInfo], doc = "The described_element(), if that has an interface which takes no dry run."),
     },
 )
 
@@ -946,6 +960,7 @@ def action_build_file(name, element, assembled, base, artifact, compiler, enviro
         rule = "described_element"
         attributes |= {
             "deps": {"@action_sdk" + label: d for label, d in attributes["deps"].items()},
+            "converter": description["converter"],
             "described_deps": {_target(d): d for d in description["deps"]},
             "element_actions": "@action_sdk" + _target(name),
             "inspected": description["inspected"],
@@ -961,12 +976,23 @@ def action_target(name, assembled = []):
 def _artifact_target(name, assembled):
     return "//{}:assembled".format(_package(name)) if name in assembled else _target(name)
 
-def assembled_build_file(name, artifact):
-    """Returns the addition to a BUILD file with a converted_element() for the assembled_element()."""
+def converter_label(converter):
+    """Returns the label of a converter that described_element() uses, or nothing if that does a dry run."""
+    return "" if converter == "make" else "@converter_tools//:bin/convert-element-" + converter
+
+def assembled_build_file(name, artifact, converter):
+    """Returns the addition to a BUILD file with a converted_element() for the assembled_element().
+
+    Args:
+      name: The name of the element.
+      artifact: The label of the artifact that its bst_element() has.
+      converter: The source_converter() of the element.
+    """
     return """\nload("@bonanza_rules//:element_actions.bzl", "assembled_element")\n\n""" + _call("assembled_element", {
         "name": "assembled",
         "actions": _target(name),
         "artifact": artifact,
+        "description": "@described_sdk" + _target(name) if converter_label(converter) else "",
         "visibility": ["//visibility:public"],
     })
 

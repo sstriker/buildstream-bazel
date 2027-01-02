@@ -156,7 +156,8 @@ func Inspect(b *bstbuild.Build, result string) (string, error) {
 
 // recognize runs the program that asks compilers what they are.
 func recognize(b *bstbuild.Build, drivers []string, owners map[string]string) (json.RawMessage, error) {
-	if err := b.Integrate(); err != nil {
+	// What the compiler consists of is there by now. Libraries of others don't change what it is.
+	if err := b.IntegrateBuilt(); err != nil {
 		return nil, err
 	}
 	for _, name := range []string{"/proc", "/dev", "/tmp"} {

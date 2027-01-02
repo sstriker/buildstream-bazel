@@ -248,7 +248,7 @@ rules. These can run programs that other targets build, so don't need any whole 
 again.
 
 `@converted_sdk` can use BUILD files from such conversions, so that it doesn't need whole builds
-either. There are two ways, both for elements that use Autotools or Make:
+either. There are two ways, both for elements that use Autotools, CMake, Make, Meson or Python:
 
 - **With Bonanza, in one build.** Set `single_build_platform` of `bst.project()` to the platform
   that `.bazelrc` has. This needs a version of Bonanza in which labels of repository rules can refer

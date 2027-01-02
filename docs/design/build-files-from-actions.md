@@ -131,8 +131,9 @@ similar flag would suit Bonanza, so that projects can rule this out.
 
 Limits:
 
-- Only elements that `@described_sdk` supports: those with Autotools and Make. Others still get
-  converted by repository rules, which build tools as a whole.
+- Only elements that `@described_sdk` supports: those with Autotools, CMake, Make, Meson and
+  Python. Others, such as those with Cargo, still get converted by repository rules, which build
+  tools as a whole.
 - Elements that run what they compile during their own conversion have steps without a target. Other
   conversions use those of `@action_sdk`, so their files compile twice if they also get built as
   targets.

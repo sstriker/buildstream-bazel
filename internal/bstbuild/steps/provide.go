@@ -13,6 +13,8 @@ import (
 // ProvideInputs are what attempts can ask for, and the outputs of those that did.
 type ProvideInputs struct {
 	Previous []string `json:"previous"`
+	// Unless is the same as that of [AttemptInputs].
+	Unless []string `json:"unless"`
 	// Earlier has the outputs of the first of two conversions, for attempts of the second.
 	// That runs the same commands, so needs the same.
 	Earlier []string `json:"earlier"`
@@ -38,7 +40,7 @@ func Provide(in *ProvideInputs, output string) error {
 	if err := os.MkdirAll(output, 0o755); err != nil {
 		return err
 	}
-	if Final(in.Previous) != "" {
+	if Final(in.Previous) != "" || isDescribed(in.Unless) {
 		return writeEmpty(output + "/skipped")
 	}
 	needsCode := in.Everything

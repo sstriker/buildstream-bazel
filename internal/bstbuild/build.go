@@ -209,6 +209,16 @@ func (b *Build) StageDependencies() error {
 
 // Integrate runs the integration commands of dependencies.
 func (b *Build) Integrate() error {
+	return b.integrate(func(*artifact.Artifact) bool { return true })
+}
+
+// IntegrateBuilt runs those of dependencies that aren't there as an interface. These can't
+// depend on what the others would do.
+func (b *Build) IntegrateBuilt() error {
+	return b.integrate(func(a *artifact.Artifact) bool { return a.Interface == nil || a.Built })
+}
+
+func (b *Build) integrate(includes func(a *artifact.Artifact) bool) error {
 	restore, err := b.interfaces.replaceTools(b)
 	if err == nil {
 		err = b.everywhere(func(location, name string) error {
@@ -216,6 +226,9 @@ func (b *Build) Integrate() error {
 				return nil
 			}
 			a := b.Artifacts[name]
+			if !includes(a) {
+				return nil
+			}
 			for _, command := range a.IntegrationCommands() {
 				if err := b.Run(command, a.Environment(), "/"); err != nil {
 					return err

@@ -207,6 +207,23 @@ func TestTrackNarrowed(t *testing.T) {
 	}
 }
 
+// Commands of elements that haven't been built can't run.
+func TestIntegrateBuilt(t *testing.T) {
+	base := createSandbox(t)
+	for _, isBuilt := range []bool{false, true} {
+		library := createLibrary(t, "")
+		library.Interface, library.Built = &artifact.Interface{}, isBuilt
+		library.Public["integration-commands"] = []any{"exit 3"}
+		t.Chdir(t.TempDir())
+		b, err := New(parseElement(t, command), Paths{Output: "artifact"}, map[string]*artifact.Artifact{"base.bst": base, "library.bst": library}, io.Discard)
+		check(t, err)
+		check(t, b.StageDependencies())
+		if err := b.IntegrateBuilt(); (err != nil) != isBuilt {
+			t.Errorf("built: %t, got %v", isBuilt, err)
+		}
+	}
+}
+
 func TestFailureOfCommand(t *testing.T) {
 	artifacts := map[string]*artifact.Artifact{"base.bst": createSandbox(t), "library.bst": createLibrary(t, "")}
 	t.Chdir(t.TempDir())

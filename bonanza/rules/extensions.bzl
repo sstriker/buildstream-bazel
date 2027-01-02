@@ -10,7 +10,7 @@ load(":cmake_project.bzl", "cmake_project", "cmake_survey", "survey_summary")
 load(":compilers.bzl", "compiler_name")
 load(":cuda_toolkit.bzl", "cuda_toolkit")
 load(":descriptions.bzl", "stored_description")
-load(":element_actions.bzl", "action_build_file", "action_elements", "action_target", "assembled_build_file", "compiler_parts", "current_description_build_file", "filter_description_build_file", "has_actions", "prebuilt_elements", "repository_description_build_file", "requests_build_file")
+load(":element_actions.bzl", "action_build_file", "action_elements", "action_target", "assembled_build_file", "compiler_parts", "converter_label", "current_description_build_file", "filter_description_build_file", "has_actions", "prebuilt_elements", "repository_description_build_file", "requests_build_file")
 load(":element_compiler.bzl", "element_compiler", "inspected_compiler", "inspected_name")
 load(":element_sandbox.bzl", "element_sandbox", "sandbox_name")
 load(":integrated_element.bzl", "integrated_element", "integrated_name")
@@ -256,7 +256,7 @@ def _elements_impl(module_ctx):
     describable = [
         name
         for name, element in elements.items()
-        if name not in prebuilt and has_actions(element) and source_converter(name, element) == "make"
+        if name not in prebuilt and has_actions(element) and has_interface(name, element)
     ]
     descriptions_index = Label("@bst_settings//:descriptions/index.json")
     described = {name: None for name in json.decode(module_ctx.read(descriptions_index))["elements"]}
@@ -596,6 +596,7 @@ def _elements_impl(module_ctx):
         action_files[name.removesuffix(".bst").replace(":", "/")] += assembled_build_file(
             name,
             "{}{}//:artifact".format(own, repository_name(name)),
+            source_converter(name, elements[name]),
         )
     action_elements(name = "action_sdk", build_files = action_files)
 
@@ -614,6 +615,7 @@ def _elements_impl(module_ctx):
     filtered = {name: element["layout"][0][1][0] for name, element in elements.items() if element["type"] == "filter" and filtered_name(name, elements) in describable}
     description_files = build_files(descriptions = {
         name: {
+            "converter": converter_label(source_converter(name, elements[name])),
             "deps": [d for _, names in elements[name]["layout"] for d in names if d in describable or d in filtered],
             "inspected": _inspected_element(elements[name], order),
             "made_from": _made_from(name, elements[name], known),

@@ -25,6 +25,9 @@ type DescriptionInputs struct {
 	// Interface is the one that the conversion to units came up with, for elements that have
 	// no BUILD files.
 	Interface string `json:"interface"`
+	// Fallback has the attempts of such a conversion instead, if that only runs for elements
+	// whose converter doesn't tell what these install.
+	Fallback []string `json:"fallback"`
 	// InterfaceOutput is where to write what conversions of other elements use.
 	InterfaceOutput string `json:"interface_output"`
 }
@@ -63,6 +66,13 @@ func Describe(in *DescriptionInputs, output string) error {
 	names, source := []string{"build_files.json", "changed", "report.json", "sandbox.json"}, last+"/interface"
 	if failure != nil {
 		names, source = []string{"failure.json"}, in.Interface
+	}
+	if len(in.Fallback) > 0 && !isDescribed(in.Attempts) {
+		fallback, err := Converted(in.Fallback)
+		if err != nil {
+			return err
+		}
+		source = fallback + "/interface"
 	}
 	for _, name := range names {
 		copyAll := files.Copy

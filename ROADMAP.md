@@ -133,17 +133,15 @@ transition cleanly.
     - Rust itself, which builds a compiler and then runs that.
     - The 14 elements with crates have yet to be built this way.
   - Get a target per library without any whole builds, in one build. `single_build_platform` of
-    `bst.project()` does this for elements that use Autotools or Make, with a change to Bonanza
+    `bst.project()` does this for all but those with Cargo or Go, with a change to Bonanza
     that is on a branch: see
     [`docs/design/build-files-from-actions.md`](docs/design/build-files-from-actions.md). With
     Bazel, [stored BUILD files](docs/design/conversions-as-actions.md#stored-build-files) do
     this in two. What is left for both: use compilers of `@action_sdk` as toolchains, do the same
-    for the other converters, and keep less of what has no rule.
+    for Cargo, and keep less of what has no rule.
   - Measure on a cluster what it saves for GCC that its second dry run continues after the
     first, and that an edit of glibc only repeats the second. Attempts that need more sources
     could continue as well, and so could those of elements with more than two dry runs (glibc).
-  - Use the converters for CMake and Meson in `@action_sdk`. They read `build.ninja`, while the
-    actions run Ninja with a stand-in for the compiler to find out the same.
   - Have elements of the kind `bazel` replace those of GCC and glibc, if their conversions remain
     too slow. They [work](docs/design/conversions-as-actions.md) in `@action_sdk`, but only with
     the registered toolchain. This takes toolchains that consist of elements, a plugin for

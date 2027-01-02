@@ -77,6 +77,53 @@ func TestDescribeRefused(t *testing.T) {
 	})
 }
 
+func TestDescribeFallback(t *testing.T) {
+	for name, isComplete := range map[string]bool{"described": true, "incomplete": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "")
+			in := describe(f)
+			in.Interface, in.Fallback = "", []string{"fallback"}
+			f.write("attempt/result/build_files.json", "{}")
+			f.write("attempt/result/interface/own", "")
+			if isComplete {
+				f.write("attempt/result/interface/complete", "")
+			}
+			if isDescribed(in.Attempts) != isComplete {
+				t.Errorf("described: %t", !isComplete)
+			}
+			f.write("fallback/skipped", "")
+			if err := Describe(in, "output"); (err == nil) != isComplete {
+				t.Fatalf("without a fallback: %v", err)
+			}
+			if !isComplete {
+				f.write("fallback/final", "")
+				f.write("fallback/result/interface/units", "")
+				if err := Describe(in, "output"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkExists(t, map[string]bool{
+				"interface_output/own":                  isComplete,
+				"interface_output/units":                !isComplete,
+				"output/introspection/build_files.json": true,
+			})
+		})
+	}
+}
+
+func TestUnless(t *testing.T) {
+	f := newFixture(t, "")
+	f.write("other/final", "")
+	f.write("other/result/interface/complete", "")
+	if err := Attempt(&AttemptInputs{Unless: []string{"other"}}, "attempt", os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	if err := Provide(&ProvideInputs{Unless: []string{"other"}}, "given"); err != nil {
+		t.Fatal(err)
+	}
+	checkExists(t, map[string]bool{"attempt/skipped": true, "given/skipped": true})
+}
+
 func TestCompare(t *testing.T) {
 	f := newFixture(t, "")
 	f.write("description/compiler.json", "{}")
