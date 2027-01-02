@@ -184,6 +184,57 @@ func TestPlaceholders(t *testing.T) {
 	}
 }
 
+// The sandbox has another library by the name of the placeholder, which programs load.
+func TestPlaceholderOfLoadedLibrary(t *testing.T) {
+	base := createSandbox(t)
+	tracer := t.TempDir() + "/build-tracer"
+	build := exec.Command("go", "build", "-o", tracer, "github.com/sstriker/buildstream-bazel/cmd/build-tracer")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("building build-tracer: %v\n%s", err, output)
+	}
+	const name = "usr/libc.so.6"
+	for _, test := range []struct {
+		command string
+		needed  []string
+	}{
+		{"cat /dev/null", nil},
+		{"LD_LIBRARY_PATH=/usr cat /dev/null || true", []string{"library.bst"}},
+	} {
+		a := createLibrary(t, "")
+		for file, content := range map[string]string{"placeholders.json": `{"` + name + `": "library"}`, "uses.json": "[]", "files/" + name: ""} {
+			check(t, os.WriteFile(a.Path+"/"+file, []byte(content), 0o644))
+		}
+		library, err := artifact.Load(a.Path)
+		check(t, err)
+		directory := t.TempDir()
+		t.Chdir(directory)
+		check(t, os.Mkdir("artifact", 0o755))
+		b, err := New(
+			parseElement(t, strings.Replace(command, "%s", test.command, 1)), Paths{Output: directory + "/artifact", Tracer: tracer},
+			map[string]*artifact.Artifact{"base.bst": base, "library.bst": library}, t.Output(),
+		)
+		check(t, err)
+		if needed, err := b.Execute(kinds["script"]); err != nil || !reflect.DeepEqual(needed, test.needed) {
+			t.Errorf("%s needs %v instead of %v (%v)", test.command, needed, test.needed, err)
+		}
+	}
+}
+
+func TestLoads(t *testing.T) {
+	paths, failed := loads([]byte(`
+	9:	file=libc.so.6 [0];  needed by sh [0]
+	9:	file=libc.so.6 [0];  generating link map
+	9:	calling init: /lib/libc.so.6
+	9:	file=libc.so.6 [0];  needed by perl [0]
+	9:	file=libc.so.6 [0];  generating link map
+	9:	file=/opt/libempty.so [0];  dynamically loaded by perl [0]
+`))
+	if !reflect.DeepEqual(paths, names{"/lib/libc.so.6": true}) || !reflect.DeepEqual(failed, names{"libempty.so": true}) {
+		t.Errorf("programs loaded %v, and failed to load %v", paths, failed)
+	}
+}
+
 // The interface has a artifact.Marker instead of the contents of a header, without saying so.
 func TestTrackNarrowed(t *testing.T) {
 	base := createSandbox(t)

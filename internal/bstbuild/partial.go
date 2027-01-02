@@ -83,9 +83,10 @@ var (
 
 	library      = regexp.MustCompile(`\A(?:.*/)?lib([^/]+?)\.(?:a|so(?:\.[^/]*)?)\z`)
 	compiledFile = regexp.MustCompile(`\A.*\.(h|hh|hpp|hxx|c|cc|cpp|cxx|c\+\+|C|m|mm|s|S|asm)\z`)
-	loadedFile   = regexp.MustCompile(`file=(\S+) \[`)
-	unquoted     = regexp.MustCompile(`\A[\w@%+=:,./-]+\z`)
-	interpreter  = regexp.MustCompile(`\A#! *(/\S+)`)
+	// It writes that it needs a library, whether it could load that, and then its path.
+	loadedFile  = regexp.MustCompile(`(?m)file=(\S+) \[\d+\]; +(generating link map)?|calling init: (/\S+)$`)
+	unquoted    = regexp.MustCompile(`\A[\w@%+=:,./-]+\z`)
+	interpreter = regexp.MustCompile(`\A#! *(/\S+)`)
 
 	// Paths don't get escaped, other than quotes and characters that aren't
 	// printable.
@@ -515,8 +516,31 @@ func (b *Build) addUses(result names, queue []string) {
 	}
 }
 
+// loads returns the libraries that programs got, by path, and the names of those that the
+// dynamic loader failed to load, given what it logs.
+func loads(log []byte) (paths, failed names) {
+	paths, failed = names{}, names{}
+	requested := names{}
+	for _, match := range loadedFile.FindAllSubmatch(log, -1) {
+		name := path.Base(string(match[1]))
+		switch {
+		case len(match[3]) > 0:
+			paths[string(match[3])] = true
+		case len(match[2]) > 0:
+			delete(requested, name)
+		case requested[name]:
+			// Another program of the same process asks for it.
+			failed[name] = true
+		default:
+			requested[name] = true
+		}
+	}
+	return paths, failed.add(requested)
+}
+
 // used returns the elements of which programs or libraries that are placeholders
-// got used by commands that run runs.
+// got used by commands that run runs. Placeholders of libraries fail to load. The
+// sandbox can have others by that name, such as those of another C library.
 func (t *tracker) used(b *Build) names {
 	result := names{}
 	programs, _ := os.ReadFile(t.directory + "/used_programs")
@@ -527,11 +551,17 @@ func (t *tracker) used(b *Build) names {
 	if len(logs) == 0 {
 		return result
 	}
-	loaded := names{}
+	loaded, failed := names{}, names{}
 	for _, log := range logs {
 		data, _ := os.ReadFile(log)
-		for _, match := range loadedFile.FindAllSubmatch(data, -1) {
-			loaded[path.Base(string(match[1]))] = true
+		paths, others := loads(data)
+		loaded.add(paths)
+		failed.add(others)
+	}
+	// Artifacts count as well, to know which ones are still needed.
+	for name := range loaded {
+		if element, _ := b.origin(artifact.Follow(b.Stage.Root, name)); element != "" && b.Artifacts[element].Interface != nil {
+			result[element] = true
 		}
 	}
 	for name, a := range b.Artifacts {
@@ -539,12 +569,12 @@ func (t *tracker) used(b *Build) names {
 			continue
 		}
 		for file, kind := range a.Interface.Placeholders {
-			if (kind == "library" || kind == "link") && loaded[path.Base(file)] {
+			if (kind == "library" || kind == "link") && failed[path.Base(file)] {
 				result[name] = true
 			}
 		}
 		for link := range a.Links {
-			if library.MatchString(link) && loaded[path.Base(link)] {
+			if library.MatchString(link) && failed[path.Base(link)] {
 				result[name] = true
 			}
 		}
