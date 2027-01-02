@@ -237,6 +237,10 @@ func (t *tracker) stage(b *Build) error {
 			err = replace(full, fmt.Sprintf(placeholderProgram, Quote(name)), 0o755)
 		case compiledFile.MatchString(file):
 			err = replace(full, "#error placeholder of "+name+"\n", 0o644)
+		default:
+			// The file systems of Bonanza's workers identify files by their contents, so
+			// this would be the same file as any other empty one.
+			err = errors.Join(replace(full, "", info.Mode().Perm()), os.Chtimes(full, info.ModTime(), info.ModTime()))
 		}
 		return errors.Join(err, t.files.add(full, name))
 	})

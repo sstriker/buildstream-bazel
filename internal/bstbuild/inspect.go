@@ -75,7 +75,8 @@ func (b *Build) TrackNarrowed(owners map[string]string) error {
 func (b *Build) Owners() (map[string]string, error) {
 	origins := fileNames{}
 	links := map[string]string{}
-	for name, a := range b.Artifacts {
+	for _, name := range artifact.SortedKeys(b.Artifacts) {
+		a := b.Artifacts[name]
 		files, err := a.Files()
 		if err != nil {
 			return nil, err

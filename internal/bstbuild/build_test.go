@@ -166,8 +166,13 @@ func TestPlaceholders(t *testing.T) {
 	}{
 		{"[ -e /usr/library ]", nil},
 		{"cat /usr/library", []string{"library.bst"}},
+		{"cat /bin/empty", nil},
 	} {
-		artifacts := map[string]*artifact.Artifact{"base.bst": base, "library.bst": placeholder(t, createLibrary(t, ""))}
+		library := placeholder(t, createLibrary(t, ""))
+		artifacts := map[string]*artifact.Artifact{"base.bst": base, "library.bst": library}
+		// It is the same file where these get identified by their contents.
+		check(t, os.RemoveAll(base.Path+"/files/bin/empty"))
+		check(t, os.Link(library.Path+"/files/usr/library", base.Path+"/files/bin/empty"))
 		directory := t.TempDir()
 		t.Chdir(directory)
 		check(t, os.Mkdir("artifact", 0o755))
