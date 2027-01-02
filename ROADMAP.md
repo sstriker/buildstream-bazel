@@ -123,9 +123,10 @@ transition cleanly.
     [`docs/design/conversions-as-actions.md`](docs/design/conversions-as-actions.md), which
     has the order of steps. `@action_sdk` has the elements that use Autotools, Cargo, CMake,
     Make, Meson, Python or scripts, most of which so far only got built locally. A
-    cluster built all up to `bootstrap/build/gcc-stage1`. Next are `bootstrap/glibc`, which
-    works locally, `bootstrap/build/gcc-stage2`, and then all up to
-    `components/_private/gcc-base`. Other languages than C, C++ and Rust take more:
+    cluster built all up to `bootstrap/build/gcc-stage2`. Next is all up to
+    `components/_private/gcc-base`. Converting GCC takes as long as building it, also if all
+    that changed is how a function of glibc works: make that faster, or needed less often.
+    Other languages than C, C++ and Rust take more:
     - Conversions of the four elements in Go compile these as a whole. Go could tell what
       it would run (`go build -n`).
     - So do those of projects that run `rustc` without Cargo, such as Mesa with Meson.

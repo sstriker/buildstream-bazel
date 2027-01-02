@@ -295,11 +295,10 @@ circular dependency. Of the eight:
   files to compile and 31 to link. Only 5 of these 405 had to be done during the dry run,
   for small programs that the build runs.
 - *The headers of Linux* are copied by a script, which compiles hardly anything.
-- *Glibc* has not been tried. Its makefiles are unusual, but use the same commands.
-- *GCC* (four times) has not been tried either. It uses the compiler that it has just built
-  to build its libraries, such as libgcc. In one dry run, that would compile most of it. So
-  it is two conversions, see [the rules](#the-rules). These work for a small project that
-  does the same.
+- *Glibc* converts as well. It builds programs that it then runs, and links in two steps.
+- *GCC* (four times) uses the compiler that it has just built to build its libraries, such as
+  libgcc. So it is two conversions, see [the rules](#the-rules). The first two of the four
+  have been built this way.
 
 With all of these, the only thing that isn't built from separate files is the seed.
 
@@ -313,6 +312,23 @@ elements before it take 9 of these. What GCC itself takes:
 | Compile and link these programs | 3 |
 | Second dry run, with these programs | 4.5 |
 | Compile and link the rest | 1.5 |
+
+Everything up to the second stage of GCC, without any whole builds, compared to only whole
+builds. Both are a single run on the same cluster:
+
+| | Whole builds | Converted |
+| --- | --- | --- |
+| Nothing is cached | 51 minutes | 67 minutes |
+| After changing one line of glibc | 29 minutes | 26 minutes |
+| of which glibc | 12 minutes | 2 minutes |
+| of which the second stage of GCC | 17 minutes | 22 minutes |
+
+For whole builds, the last three rows are what these elements took in the run above it.
+
+Glibc is what this is meant for: only what the edit affects runs again. GCC isn't there yet. Its
+conversions run programs that use glibc, so these run again, and they alone take the 17 minutes
+that the whole build does. Compiling and linking takes another 5. So for GCC it is the
+conversions that have to get faster, or not run again if only the code of a library changed.
 
 ## Which targets there are
 
