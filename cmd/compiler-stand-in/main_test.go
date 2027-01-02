@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -444,6 +445,37 @@ func TestOwnCompiler(t *testing.T) {
 	if !slices.Contains(r.Machine, "-Bstage/") {
 		t.Errorf("machine options = %q", r.Machine)
 	}
+}
+
+// TestOwnPlugin links with a plugin and a script that the project itself creates.
+func TestOwnPlugin(t *testing.T) {
+	p := newProject(t, map[string]string{
+		"Makefile": "libx.so: x.o plugin.so x.map\n\tgcc -shared -o $@ x.o -Wl,-plugin,$(CURDIR)/plugin.so -Wl,--version-script=x.map\n" +
+			"plugin.so: plugin.c\n\tgcc -shared -fPIC -o $@ plugin.c\nx.map:\n\techo '{ global: x; };' > $@\n",
+		"plugin.c": "int onload(void *v) { return 0; }\n",
+		"x.c":      "int x;\n",
+	})
+	if output, err := p.run("make"); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	plugin, err := recipeOf(filepath.Join(p.root, "plugin.so"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := recipeOf(filepath.Join(p.root, "libx.so"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newStandIn(p.directory).load(recipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := r.Programs[filepath.Join(p.root, "plugin.so")]
+	if own == nil {
+		t.Fatalf("the recipe lacks the plugin: %v", r.Programs)
+	}
+	expectList(t, "recipes of the plugin", own.Recipes, plugin)
+	expectList(t, "other files", slices.Sorted(maps.Keys(r.Files)), filepath.Join(p.root, "x.map"))
 }
 
 // TestTool has this program take the place of Bison, which needs an actual one.

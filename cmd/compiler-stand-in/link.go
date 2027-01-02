@@ -238,13 +238,17 @@ func (s *standIn) link(args []string) error {
 	if l.mapped > 0 {
 		r.Args[l.mapped] = l.mapPrefix
 	}
-	if r.Files, err = s.storeOthers(l.others); err != nil {
-		return err
-	}
 	if r.Linker, err = s.programPath(); err != nil {
 		return err
 	}
 	if err := s.addOwnPrograms(r, nil); err != nil {
+		return err
+	}
+	others, err := s.addPlugins(r, l.others)
+	if err != nil {
+		return err
+	}
+	if r.Files, err = s.storeOthers(others); err != nil {
 		return err
 	}
 	if l.partial {
@@ -360,6 +364,29 @@ func (s *standIn) tryLink(name string) error {
 	}
 	_, err := plain.create(name)
 	return err
+}
+
+// addPlugins adds libraries of the project that the linker loads, like the plugin of GCC does
+// for its own libraries. What is there is a placeholder. It returns the paths of others.
+func (s *standIn) addPlugins(r *units.Recipe, paths []string) (others []string, err error) {
+	for _, path := range paths {
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || !s.isBuilt(path) {
+			continue
+		}
+		described, err := s.describe(path)
+		if err != nil {
+			return nil, err
+		}
+		if len(described.Recipes) == 0 {
+			others = append(others, path)
+			continue
+		}
+		if r.Programs == nil {
+			r.Programs = map[string]*units.Input{}
+		}
+		r.Programs[path] = described
+	}
+	return others, nil
 }
 
 // storeOthers stores the contents of files of the project, such as version scripts.
